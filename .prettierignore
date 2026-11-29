@@ -1,5 +1,12 @@
 bun.lock
 dist
 src-tauri
-fixtures
 src/bridge/generated
+# The corpus fixtures/build.ts writes; the generator itself is formatted.
+fixtures/claude
+fixtures/codex
+fixtures/expected.json
+# build.ts rewrites the tables between the generated markers in compact form
+# (|---|), and the hand-written tables match them; Prettier would pad every
+# table, so each regeneration would undo it.
+fixtures/README.md

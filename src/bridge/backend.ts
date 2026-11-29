@@ -1,16 +1,13 @@
 import type { AppInfo } from "./generated/AppInfo";
-import type { EventName } from "./generated/EventName";
-import type { Progress } from "./generated/Progress";
+import type { CoreEvent } from "./generated/CoreEvent";
 
-/** The payload each event the core sends carries, by event name. */
+/** The name of each event the core sends. */
+export type EventName = CoreEvent["event"];
+
+/** The payload each event carries, by event name, as the core declares it. */
 export type EventPayloads = {
-  progress: Progress;
+  [E in CoreEvent as E["event"]]: E["payload"];
 };
-
-// Fails to compile when the core's event names and the payloads above differ.
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const eventsMatch: Same<keyof EventPayloads, EventName> = true;
-void eventsMatch;
 
 /** Stops a subscription. */
 export type Unlisten = () => void;
@@ -18,11 +15,15 @@ export type Unlisten = () => void;
 /**
  * Everything the interface can ask of the core. The real backend calls the
  * Rust core through Tauri; the mock serves the same contract in a plain
- * browser. A failing call rejects with a `BridgeError`.
+ * browser. A failing call rejects with a `BridgeError` naming the core's
+ * command.
  */
 export interface Backend {
   /** The app's version and data folder. */
   appInfo(): Promise<AppInfo>;
+
+  /** Why the library could not be opened, or null when it is open. */
+  libraryProblem(): Promise<string | null>;
 
   /** Calls `handler` with each `event` the core sends, until unlistened. */
   listen<E extends EventName>(
@@ -30,3 +31,12 @@ export interface Backend {
     handler: (payload: EventPayloads[E]) => void,
   ): Promise<Unlisten>;
 }
+
+/** A call the interface can make. */
+export type Command = Exclude<keyof Backend, "listen">;
+
+/** The core's name for each call, as both backends report it. */
+export const COMMANDS: Record<Command, string> = {
+  appInfo: "app_info",
+  libraryProblem: "library_problem",
+};

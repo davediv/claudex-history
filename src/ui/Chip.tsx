@@ -34,9 +34,18 @@ export function Chip({
     </>
   );
   if (!onClick) {
+    // A plain span cannot carry aria-label, so a label is read out instead
+    // of the visible text.
     return (
-      <span className="chip" aria-label={label} title={title}>
-        {content}
+      <span className="chip" title={title}>
+        {label ? (
+          <>
+            <span className="visually-hidden">{label}</span>
+            <span aria-hidden="true">{content}</span>
+          </>
+        ) : (
+          content
+        )}
       </span>
     );
   }

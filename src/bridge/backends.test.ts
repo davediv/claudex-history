@@ -54,7 +54,7 @@ describe("the mock backend", () => {
     const mock = createMockBackend();
     mock.fail("appInfo", "Mock failure.");
     await expect(mock.appInfo()).rejects.toEqual(
-      new BridgeError("appInfo", "Mock failure."),
+      new BridgeError("app_info", "Mock failure."),
     );
   });
 

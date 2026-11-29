@@ -10,8 +10,7 @@ import type { Usage } from "./Usage";
 export type Message = { 
 /**
  * Its place in recorded order within the session, counted from 0 with no
- * gaps. Assigned when a read is assembled
- * ([`SessionRead::assemble`](crate::reader::SessionRead::assemble)).
+ * gaps. Assigned when the session is read ([`read`](crate::reader::read)).
  */
 order: number, 
 /**

@@ -2,11 +2,29 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { BackendContext } from "../bridge";
+import { createMockBackend } from "../bridge/mock";
 import { AppShell } from "./AppShell";
-import { DEFAULT_LAYOUT, LIST, loadLayout, resize, SIDEBAR } from "./layout";
+import {
+  DEFAULT_LAYOUT,
+  LIST,
+  loadLayout,
+  resize,
+  SIDEBAR,
+  toggleSidebar,
+} from "./layout";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
+
+/** The shell against an in-memory backend whose library is open. */
+function renderShell() {
+  return render(
+    <BackendContext value={createMockBackend()}>
+      <AppShell />
+    </BackendContext>,
+  );
+}
 
 function divider(name: string): HTMLElement {
   return screen.getByRole("separator", { name });
@@ -20,7 +38,7 @@ function drag(element: HTMLElement, by: number) {
 
 describe("the app shell", () => {
   it("shows the search field, sidebar, list and detail panes", () => {
-    render(<AppShell />);
+    renderShell();
     expect(screen.getByRole("searchbox", { name: "Search" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Sessions" })).toBeTruthy();
@@ -29,7 +47,7 @@ describe("the app shell", () => {
   });
 
   it("resizes panes by dragging their dividers, within their limits", () => {
-    render(<AppShell />);
+    renderShell();
     const sidebar = divider("Resize sidebar");
     drag(sidebar, 40);
     expect(sidebar.getAttribute("aria-valuenow")).toBe(
@@ -46,7 +64,7 @@ describe("the app shell", () => {
   });
 
   it("resizes a focused divider with the arrow keys", () => {
-    render(<AppShell />);
+    renderShell();
     const list = divider("Resize session list");
     fireEvent.keyDown(list, { key: "ArrowRight" });
     expect(list.getAttribute("aria-valuenow")).toBe(String(LIST.initial + 16));
@@ -56,7 +74,7 @@ describe("the app shell", () => {
 
   it("collapses and expands the sidebar by its button and by Ctrl+Cmd+S", async () => {
     const user = userEvent.setup();
-    render(<AppShell />);
+    renderShell();
     const toggle = screen.getByRole("button", { name: "Hide sidebar" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
@@ -74,7 +92,7 @@ describe("the app shell", () => {
 
   it("moves focus with Tab from the sidebar to the list to the detail pane", async () => {
     const user = userEvent.setup();
-    render(<AppShell />);
+    renderShell();
     const sidebarItems = screen
       .getByRole("navigation", { name: "Sidebar" })
       .querySelectorAll("button");
@@ -91,13 +109,13 @@ describe("the app shell", () => {
   });
 
   it("restores the pane widths and sidebar state after a relaunch", async () => {
-    const first = render(<AppShell />);
+    const first = renderShell();
     drag(divider("Resize sidebar"), 30);
     drag(divider("Resize session list"), 60);
     await userEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
     first.unmount();
 
-    render(<AppShell />);
+    renderShell();
     expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
     expect(divider("Resize sidebar").getAttribute("aria-valuenow")).toBe(
@@ -109,12 +127,44 @@ describe("the app shell", () => {
   });
 });
 
+describe("the app shell's library", () => {
+  it("shows why the library could not be opened", async () => {
+    render(
+      <BackendContext
+        value={createMockBackend({ libraryProblem: "The library is newer." })}
+      >
+        <AppShell />
+      </BackendContext>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("can't open its library");
+    expect(alert.textContent).toContain("The library is newer.");
+  });
+
+  it("shows no notice when the library is open", async () => {
+    render(
+      <BackendContext value={createMockBackend()}>
+        <AppShell />
+      </BackendContext>,
+    );
+    await screen.findByText("No sessions yet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("the shell layout", () => {
-  it("keeps the detail pane at its minimum when the window is narrow", () => {
-    const narrow = resize(DEFAULT_LAYOUT, "list", 600, 900);
-    expect(narrow.list).toBe(900 - DEFAULT_LAYOUT.sidebar - 360);
-    const tooNarrow = resize(DEFAULT_LAYOUT, "list", 600, 500);
-    expect(tooNarrow.list).toBe(LIST.min);
+  it("keeps each pane within its limits and returns the same layout when nothing changes", () => {
+    expect(resize(DEFAULT_LAYOUT, "list", 10_000).list).toBe(LIST.max);
+    expect(resize(DEFAULT_LAYOUT, "sidebar", 0).sidebar).toBe(SIDEBAR.min);
+    const atMax = resize(DEFAULT_LAYOUT, "list", LIST.max);
+    expect(resize(atMax, "list", LIST.max + 50)).toBe(atMax);
+  });
+
+  it("toggles the sidebar", () => {
+    expect(toggleSidebar(DEFAULT_LAYOUT).sidebarCollapsed).toBe(true);
+    expect(toggleSidebar(toggleSidebar(DEFAULT_LAYOUT))).toEqual(
+      DEFAULT_LAYOUT,
+    );
   });
 
   it("falls back to the default layout when the saved one is unreadable", () => {

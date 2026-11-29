@@ -12,8 +12,10 @@ pub mod migrations;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,9 +27,6 @@ use crate::model::{
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
-
-/// The name prefix of every own-data table.
-pub const OWN_DATA_PREFIX: &str = "own_";
 
 /// Why the index could not be opened, read or written.
 #[derive(Debug)]
@@ -143,6 +142,34 @@ pub struct StoredSession {
     pub project_id: Option<i64>,
 }
 
+/// The index as the app holds it: open, or unavailable with the reason the
+/// person is shown — such as a library from a newer version of the app,
+/// which is then left untouched.
+pub enum Library {
+    /// The index is open.
+    Open(Mutex<Index>),
+    /// The index could not be opened, for this reason.
+    Unavailable(String),
+}
+
+impl Library {
+    /// Opens the index in `data_dir`, keeping the reason when it cannot be.
+    pub fn open_in(data_dir: &Path) -> Self {
+        match Index::open_in(data_dir) {
+            Ok(index) => Self::Open(Mutex::new(index)),
+            Err(error) => Self::Unavailable(error.to_string()),
+        }
+    }
+
+    /// Why the index could not be opened, if it could not.
+    pub fn problem(&self) -> Option<&str> {
+        match self {
+            Self::Open(_) => None,
+            Self::Unavailable(reason) => Some(reason),
+        }
+    }
+}
+
 /// The app's index database.
 pub struct Index {
     conn: Connection,
@@ -180,7 +207,7 @@ impl Index {
     /// indexed, and returns its row.
     pub fn upsert_session(&self, session: &Session, state: SessionState) -> Result<i64, DbError> {
         let link = session.subagent.as_ref();
-        let row_id = self.conn.query_row(
+        let row_id = self.conn.prepare_cached(
             "INSERT INTO sessions (
                 source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
                 agent_description, custom_title, generated_title, first_prompt, folder, folders,
@@ -196,6 +223,7 @@ impl Index {
                 started = excluded.started, last_active = excluded.last_active,
                 usage = excluded.usage
             RETURNING id",
+        )?.query_row(
             params![
                 session.source.id(),
                 session.id,
@@ -223,17 +251,17 @@ impl Index {
 
     /// The session `id` from `source`, if indexed.
     pub fn session(&self, source: &Source, id: &str) -> Result<Option<StoredSession>, DbError> {
-        let sql = format!("{SELECT_SESSION} WHERE source = ?1 AND session_id = ?2");
         let found = self
             .conn
-            .query_row(&sql, params![source.id(), id], read_session)
+            .prepare_cached(SESSION_BY_ID)?
+            .query_row(params![source.id(), id], read_session)
             .optional()?;
         Ok(found)
     }
 
     /// The most recently active sessions, newest first.
     pub fn sessions_by_last_active(&self, limit: u32) -> Result<Vec<StoredSession>, DbError> {
-        self.sessions(&by_last_active_sql(), params![limit])
+        self.sessions(SESSIONS_BY_LAST_ACTIVE, params![limit])
     }
 
     /// A project's most recently active sessions, newest first.
@@ -242,7 +270,7 @@ impl Index {
         project_id: i64,
         limit: u32,
     ) -> Result<Vec<StoredSession>, DbError> {
-        self.sessions(&by_project_sql(), params![project_id, limit])
+        self.sessions(SESSIONS_BY_PROJECT, params![project_id, limit])
     }
 
     fn sessions(
@@ -250,7 +278,7 @@ impl Index {
         sql: &str,
         params: impl rusqlite::Params,
     ) -> Result<Vec<StoredSession>, DbError> {
-        let mut statement = self.conn.prepare(sql)?;
+        let mut statement = self.conn.prepare_cached(sql)?;
         let sessions = statement
             .query_map(params, read_session)?
             .collect::<rusqlite::Result<_>>()?;
@@ -260,16 +288,16 @@ impl Index {
     /// Deletes a session and, with it, its messages.
     pub fn delete_session(&self, row_id: i64) -> Result<(), DbError> {
         self.conn
-            .execute("DELETE FROM sessions WHERE id = ?1", [row_id])?;
+            .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
+            .execute([row_id])?;
         Ok(())
     }
 
     /// Puts a session in a project, or in none.
     pub fn set_session_project(&self, row_id: i64, project_id: Option<i64>) -> Result<(), DbError> {
-        self.conn.execute(
-            "UPDATE sessions SET project_id = ?2 WHERE id = ?1",
-            params![row_id, project_id],
-        )?;
+        self.conn
+            .prepare_cached("UPDATE sessions SET project_id = ?2 WHERE id = ?1")?
+            .execute(params![row_id, project_id])?;
         Ok(())
     }
 
@@ -281,13 +309,14 @@ impl Index {
         name: &str,
         remote: Option<&str>,
     ) -> Result<i64, DbError> {
-        let row_id = self.conn.query_row(
-            "INSERT INTO projects (root_path, name, remote) VALUES (?1, ?2, ?3)
-            ON CONFLICT (root_path) DO UPDATE SET name = excluded.name, remote = excluded.remote
-            RETURNING id",
-            params![root_path, name, remote],
-            |row| row.get(0),
-        )?;
+        let row_id = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO projects (root_path, name, remote) VALUES (?1, ?2, ?3)
+                ON CONFLICT (root_path) DO UPDATE SET name = excluded.name, remote = excluded.remote
+                RETURNING id",
+            )?
+            .query_row(params![root_path, name, remote], |row| row.get(0))?;
         Ok(row_id)
     }
 
@@ -300,13 +329,17 @@ impl Index {
         origin: StoreOrigin,
         state: StoreState,
     ) -> Result<i64, DbError> {
-        let row_id = self.conn.query_row(
-            "INSERT INTO stores (source, path, origin, state) VALUES (?1, ?2, ?3, ?4)
-            ON CONFLICT (source, path) DO UPDATE SET origin = excluded.origin, state = excluded.state
-            RETURNING id",
-            params![source.id(), path, to_text(&origin), to_text(&state)],
-            |row| row.get(0),
-        )?;
+        let row_id = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO stores (source, path, origin, state) VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT (source, path) DO UPDATE SET origin = excluded.origin, state = excluded.state
+                RETURNING id",
+            )?
+            .query_row(
+                params![source.id(), path, to_text(&origin), to_text(&state)],
+                |row| row.get(0),
+            )?;
         Ok(row_id)
     }
 
@@ -317,6 +350,7 @@ impl Index {
         session_row: i64,
         messages: &[Message],
     ) -> Result<(), DbError> {
+        let mut encoder = content::Encoder::new()?;
         let tx = self.conn.transaction()?;
         {
             let mut insert = tx.prepare_cached(
@@ -327,7 +361,7 @@ impl Index {
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )?;
             for message in messages {
-                let (content, compressed) = content::encode(&message.kind)?;
+                let (content, compressed) = encoder.encode(&message.kind)?;
                 let usage = message.usage.as_ref();
                 let tokens = usage.map(|usage| usage.tokens);
                 insert.execute(params![
@@ -361,10 +395,13 @@ impl Index {
                 reasoning_tokens
             FROM messages WHERE session_id = ?1 ORDER BY ord",
         )?;
+        let mut decoder = content::Decoder::new()?;
         let mut rows = statement.query([session_row])?;
         let mut messages = Vec::new();
         while let Some(row) = rows.next()? {
-            let content: Vec<u8> = row.get(5)?;
+            let content = row.get_ref(5)?.as_blob().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(5, Type::Blob, Box::new(error))
+            })?;
             let usage = match row.get::<_, Option<u64>>(8)? {
                 None => None,
                 Some(input) => Some(Usage {
@@ -386,7 +423,7 @@ impl Index {
                     .get::<_, Option<String>>(3)?
                     .map(from_text)
                     .transpose()?,
-                kind: content::decode(&content, row.get(6)?)?,
+                kind: decoder.decode(content, row.get(6)?)?,
                 usage,
                 abandoned: row.get(4)?,
             });
@@ -397,8 +434,17 @@ impl Index {
     /// Empties every derived table, keeping own-data tables and the schema's
     /// history, so a rebuild can refill the index (NFR-10).
     pub fn clear_derived(&mut self) -> Result<(), DbError> {
+        // Every derived table is emptied together, so there is nothing for
+        // foreign keys to enforce. With them off, SQLite empties each table
+        // whole instead of row by row, and no cascade can reach own data.
+        self.conn.pragma_update(None, "foreign_keys", false)?;
+        let cleared = self.delete_derived();
+        self.conn.pragma_update(None, "foreign_keys", true)?;
+        cleared
+    }
+
+    fn delete_derived(&mut self) -> Result<(), DbError> {
         let tx = self.conn.transaction()?;
-        tx.pragma_update(None, "defer_foreign_keys", true)?;
         for table in derived_tables(&tx)? {
             tx.execute(&format!("DELETE FROM \"{table}\""), [])?;
         }
@@ -408,33 +454,37 @@ impl Index {
 }
 
 /// The derived tables: every ordinary or virtual table that is neither own
-/// data nor the schema's history. Shadow tables belong to their virtual
-/// table and are cleared through it.
+/// data (`own_`) nor the schema's history. Shadow tables belong to their
+/// virtual table and are cleared through it.
 fn derived_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut statement = conn.prepare(
         "SELECT name FROM pragma_table_list
         WHERE schema = 'main' AND type IN ('table', 'virtual')
             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
-            AND name NOT LIKE ?1 ESCAPE '\\'
+            AND name NOT LIKE 'own\\_%' ESCAPE '\\'
             AND name <> 'migrations'
         ORDER BY name",
     )?;
-    let own = format!("{}%", OWN_DATA_PREFIX.replace('_', "\\_"));
-    statement.query_map([own], |row| row.get(0))?.collect()
+    statement.query_map([], |row| row.get(0))?.collect()
 }
 
-const SELECT_SESSION: &str = "SELECT id, source, session_id, kind, state, project_id,
-    parent_session_id, spawned_by, agent_type, agent_description, custom_title,
-    generated_title, first_prompt, folder, folders, branch, models, started, last_active, usage
-    FROM sessions";
-
-fn by_last_active_sql() -> String {
-    format!("{SELECT_SESSION} ORDER BY last_active DESC LIMIT ?1")
+/// A query over sessions, with the columns [`read_session`] reads.
+macro_rules! select_session {
+    ($tail:literal) => {
+        concat!(
+            "SELECT id, source, session_id, kind, state, project_id, parent_session_id,
+            spawned_by, agent_type, agent_description, custom_title, generated_title,
+            first_prompt, folder, folders, branch, models, started, last_active, usage
+            FROM sessions ",
+            $tail
+        )
+    };
 }
 
-fn by_project_sql() -> String {
-    format!("{SELECT_SESSION} WHERE project_id = ?1 ORDER BY last_active DESC LIMIT ?2")
-}
+const SESSION_BY_ID: &str = select_session!("WHERE source = ?1 AND session_id = ?2");
+const SESSIONS_BY_LAST_ACTIVE: &str = select_session!("ORDER BY last_active DESC LIMIT ?1");
+const SESSIONS_BY_PROJECT: &str =
+    select_session!("WHERE project_id = ?1 ORDER BY last_active DESC LIMIT ?2");
 
 fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
     let subagent = row
@@ -502,7 +552,7 @@ fn from_json<T: DeserializeOwned>(json: String) -> rusqlite::Result<T> {
 }
 
 fn conversion_error(error: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
 }
 
 fn to_time(ms: Option<i64>) -> Option<Timestamp> {

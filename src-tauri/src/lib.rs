@@ -3,6 +3,8 @@ pub mod db;
 pub mod model;
 pub mod paths;
 pub mod reader;
+#[cfg(test)]
+mod test_support;
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_window_state::StateFlags;
@@ -36,20 +38,16 @@ pub fn run() {
         .setup(|app| {
             let data_dir = paths::data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir)?;
-            let index = db::Index::open_in(&data_dir)?;
-            app.manage(std::sync::Mutex::new(index));
+            // A library that cannot be opened is reported in the window,
+            // not by failing to start (DB-P1-001).
+            app.manage(db::Library::open_in(&data_dir));
             app.manage(paths::DataDir(data_dir));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![bridge::app_info])
+        .invoke_handler(tauri::generate_handler![
+            bridge::app_info,
+            bridge::library_problem
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn placeholder() {
-        assert_eq!(1 + 1, 2);
-    }
 }

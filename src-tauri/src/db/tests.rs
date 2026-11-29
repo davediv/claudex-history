@@ -4,13 +4,8 @@ use std::thread;
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{Author, ContextKind, ToolCall, ToolName, ToolOutput, ToolStatus};
-
-const TEST: Source = Source::new("test");
-
-fn at(time: &str) -> Timestamp {
-    format!("2026-11-29T{time}Z").parse().unwrap()
-}
+use crate::model::{Author, ContextKind, ToolCall, ToolName, ToolStatus};
+use crate::test_support::{TEST, at, output, text_at};
 
 fn temp_index() -> (TempDir, Index) {
     let dir = tempfile::tempdir().unwrap();
@@ -26,17 +21,11 @@ fn session(id: &str, last_active: &str) -> Session {
     session
 }
 
-fn text(order: u64, author: Author, text: &str) -> Message {
-    let mut message = Message::new(
-        Some(at("10:00:00")),
-        author,
-        MessageKind::Text {
-            text: text.into(),
-            images: Vec::new(),
-        },
-    );
-    message.order = order;
-    message
+fn text(order: u64, author: Author, body: &str) -> Message {
+    Message {
+        order,
+        ..text_at("10:00:00", author, body)
+    }
 }
 
 fn count(index: &Index, table: &str) -> i64 {
@@ -91,6 +80,24 @@ fn a_db_from_a_newer_version_is_refused_and_left_unmodified() {
             .contains("newer version of Claudex History")
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_db_library_keeps_the_reason_it_cannot_open() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(Library::open_in(dir.path()).problem(), None);
+
+    let path = dir.path().join(FILE_NAME);
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", migrations::latest_version() + 1)
+        .unwrap();
+    let library = Library::open_in(dir.path());
+    let problem = library.problem().expect("a newer database is refused");
+    assert!(
+        problem.contains("newer version of Claudex History"),
+        "{problem}"
+    );
 }
 
 #[test]
@@ -252,10 +259,10 @@ fn a_2mb_tool_output_is_stored_compressed_in_the_db_and_read_back_intact() {
     let row = index
         .upsert_session(&session("s1", "10:00:00"), SessionState::SourcePresent)
         .unwrap();
-    let output: String = (0..90_000)
+    let text_output: String = (0..90_000)
         .map(|line| format!("test {line:05} passed in {}ms\n", line % 97))
         .collect();
-    assert!(output.len() >= 2 * 1024 * 1024);
+    assert!(text_output.len() >= 2 * 1024 * 1024);
     let mut call = ToolCall::new(
         "call-1",
         ToolName::Command,
@@ -263,11 +270,7 @@ fn a_2mb_tool_output_is_stored_compressed_in_the_db_and_read_back_intact() {
         Some("cargo test"),
         serde_json::json!({ "command": "cargo test" }),
     );
-    call.output = Some(ToolOutput {
-        status: ToolStatus::Succeeded,
-        text: output,
-        images: Vec::new(),
-    });
+    call.output = Some(output(ToolStatus::Succeeded, &text_output));
     let mut message = Message::new(
         Some(at("10:00:00")),
         Author::Agent,
@@ -321,10 +324,10 @@ fn listing_db_sessions_by_last_activity_and_by_project_uses_an_index() {
     );
 
     for (sql, index_name) in [
-        (by_last_active_sql(), "sessions_by_last_active"),
-        (by_project_sql(), "sessions_by_project"),
+        (SESSIONS_BY_LAST_ACTIVE, "sessions_by_last_active"),
+        (SESSIONS_BY_PROJECT, "sessions_by_project"),
     ] {
-        let plan = query_plan(&index, &sql);
+        let plan = query_plan(&index, sql);
         assert!(
             plan.contains(&format!("USING INDEX {index_name}")),
             "{sql}\n{plan}"

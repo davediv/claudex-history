@@ -13,6 +13,16 @@ type PaneDividerProps = {
 const STEP = 16;
 
 /**
+ * The width the pane before `divider` is drawn at. The grid can show a pane
+ * narrower than its chosen width, so moves start from what is on screen.
+ */
+function shownWidth(divider: HTMLElement, chosen: number): number {
+  const pane = divider.previousElementSibling;
+  const shown = pane ? Math.round(pane.getBoundingClientRect().width) : 0;
+  return shown > 0 ? shown : chosen;
+}
+
+/**
  * The line between two panes. Dragging it resizes the pane before it; so do
  * the arrow keys once it has focus. It stays out of the Tab order, which runs
  * pane to pane.
@@ -28,7 +38,10 @@ export function PaneDivider({
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    drag.current = { x: event.clientX, width };
+    drag.current = {
+      x: event.clientX,
+      width: shownWidth(event.currentTarget, width),
+    };
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -43,9 +56,10 @@ export function PaneDivider({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const from = shownWidth(event.currentTarget, width);
     const next = {
-      ArrowLeft: width - STEP,
-      ArrowRight: width + STEP,
+      ArrowLeft: from - STEP,
+      ArrowRight: from + STEP,
       Home: min,
       End: max,
     }[event.key];

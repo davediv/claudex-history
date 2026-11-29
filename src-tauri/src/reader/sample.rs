@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::{Position, ReadError, Reader, SessionFile, SessionRead};
+use super::{ReadError, Reader, SessionFile, Translation};
 use crate::model::{Session, SessionKind, Source};
 
 /// The sample reader's source.
@@ -31,21 +31,19 @@ impl Reader for SampleReader {
         Ok(Vec::new())
     }
 
-    fn read(&self, file: &SessionFile, from: Position) -> Result<SessionRead, ReadError> {
-        let session = Session::new(SOURCE, file.id.clone(), SessionKind::Mine);
-        Ok(SessionRead::assemble(
-            session,
-            Vec::new(),
-            from,
-            from.offset,
-        ))
+    fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError> {
+        Ok(Translation {
+            session: Session::new(SOURCE, file.id.clone(), SessionKind::Mine),
+            messages: Vec::new(),
+            offset,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reader::ReadReport;
+    use crate::reader::{Position, ReadReport, read};
 
     fn is_send_and_sync<T: Send + Sync + ?Sized>() {}
 
@@ -67,19 +65,22 @@ mod tests {
             id: "s1".into(),
             path: folder.join("s1.sample"),
             size: 64,
-            modified: "2026-11-29T10:00:00Z".parse().unwrap(),
+            modified: crate::test_support::at("10:00:00"),
             compressed: false,
         };
         let from = Position {
             offset: 64,
             next_order: 7,
         };
-        let read = reader.read(&file, from).unwrap();
+        let result = read(reader, &file, from).unwrap();
 
-        assert!(read.messages.is_empty());
-        assert_eq!(read.position, from);
-        assert_eq!(read.report, ReadReport::default());
-        assert_eq!(read.session, Session::new(SOURCE, "s1", SessionKind::Mine));
-        assert_eq!(read.session.title(), None);
+        assert!(result.messages.is_empty());
+        assert_eq!(result.position, from);
+        assert_eq!(result.report, ReadReport::default());
+        assert_eq!(
+            result.session,
+            Session::new(SOURCE, "s1", SessionKind::Mine)
+        );
+        assert_eq!(result.session.title(), None);
     }
 }

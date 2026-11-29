@@ -39,6 +39,12 @@ describe("shell base components", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("Read middleware.ts")).toBeTruthy();
 
+    rerender(<Chip label="Edited 3 files">+3</Chip>);
+    expect(screen.getByText("Edited 3 files").className).toBe(
+      "visually-hidden",
+    );
+    expect(screen.getByText("+3").closest("[aria-hidden]")).toBeTruthy();
+
     rerender(
       <Chip onClick={onClick} expanded={false}>
         Edit middleware.ts

@@ -6,7 +6,15 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["dist", "src-tauri", "fixtures", "src/bridge/generated"]),
+  globalIgnores([
+    "dist",
+    "src-tauri",
+    "src/bridge/generated",
+    // The corpus fixtures/build.ts writes; the generator itself is linted.
+    "fixtures/claude",
+    "fixtures/codex",
+    "fixtures/expected.json",
+  ]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [
@@ -40,7 +48,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["scripts/**/*.ts", "vite.config.ts"],
+    files: ["scripts/**/*.ts", "vite.config.ts", "fixtures/*.ts"],
     languageOptions: { globals: globals.node },
   },
 ]);

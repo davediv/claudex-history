@@ -42,22 +42,18 @@ fn resolve(
     relocated(override_dir).map_or_else(default_dir, Ok)
 }
 
+/// The relocated data folder, made absolute so the index and the
+/// window-state plugin (which joins it onto its own folder) agree on it.
 fn relocated(override_dir: Option<OsString>) -> Option<PathBuf> {
-    override_dir
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
+    let dir = PathBuf::from(override_dir.filter(|dir| !dir.is_empty())?);
+    Some(std::path::absolute(&dir).unwrap_or(dir))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A mock app built from this app's real configuration and identifier.
-    fn app() -> tauri::App<tauri::test::MockRuntime> {
-        tauri::test::mock_builder()
-            .build(tauri::generate_context!(test = true))
-            .expect("mock app")
-    }
+    use crate::test_support::mock_app as app;
 
     #[test]
     fn override_relocates_the_data_dir() {
@@ -95,6 +91,12 @@ mod tests {
             "/tmp/claudex-test-data/window-state.json"
         );
         assert_eq!(window_state_file_for(None), "window-state.json");
+        let relative = window_state_file_for(Some("dev-data".into()));
+        assert!(relative.starts_with('/'), "{relative}");
+        assert!(
+            relative.ends_with("/dev-data/window-state.json"),
+            "{relative}"
+        );
         assert_eq!(window_state_file_for(Some("".into())), "window-state.json");
     }
 }

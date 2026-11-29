@@ -223,12 +223,7 @@ mod tests {
 
     use super::*;
     use crate::model::{ContextKind, TokenCounts};
-
-    const TEST: Source = Source::new("test");
-
-    fn at(time: &str) -> Timestamp {
-        format!("2026-11-29T{time}Z").parse().unwrap()
-    }
+    use crate::test_support::{TEST, at, text_at};
 
     fn usage(model: &str, input: u64, output: u64) -> Usage {
         Usage {
@@ -239,17 +234,6 @@ mod tests {
                 ..TokenCounts::default()
             },
         }
-    }
-
-    fn text(time: &str, author: Author, text: &str) -> Message {
-        Message::new(
-            Some(at(time)),
-            author,
-            MessageKind::Text {
-                text: text.into(),
-                images: Vec::new(),
-            },
-        )
     }
 
     #[test]
@@ -275,21 +259,21 @@ mod tests {
 
     #[test]
     fn noting_messages_records_times_usage_models_and_the_first_typed_prompt() {
-        let mut reminder = text("10:00:00", Author::Context, "<system-reminder>");
+        let mut reminder = text_at("10:00:00", Author::Context, "<system-reminder>");
         reminder.context = Some(ContextKind::SystemReminder);
-        let mut reply = text("10:02:00", Author::Agent, "On it.");
+        let mut reply = text_at("10:02:00", Author::Agent, "On it.");
         reply.usage = Some(usage("model-a", 100, 20));
-        let mut second_reply = text("10:01:00", Author::Agent, "Done.");
+        let mut second_reply = text_at("10:01:00", Author::Agent, "Done.");
         second_reply.usage = Some(usage("model-a", 50, 10));
-        let mut other_model = text("10:03:00", Author::Agent, "Checked.");
+        let mut other_model = text_at("10:03:00", Author::Agent, "Checked.");
         other_model.usage = Some(usage("model-b", 7, 3));
         let messages = [
             reminder,
-            text("10:00:30", Author::Person, "  \n"),
-            text("10:00:40", Author::Person, "fix the login loop"),
+            text_at("10:00:30", Author::Person, "  \n"),
+            text_at("10:00:40", Author::Person, "fix the login loop"),
             reply,
             second_reply,
-            text("10:04:00", Author::Person, "and the tests"),
+            text_at("10:04:00", Author::Person, "and the tests"),
             other_model,
         ];
 

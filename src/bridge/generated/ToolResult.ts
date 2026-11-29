@@ -3,8 +3,8 @@ import type { ToolOutput } from "./ToolOutput";
 
 /**
  * A tool result read without its call: the call was in an earlier read of a
- * growing file, or is missing. The index attaches it to the call with the
- * same id.
+ * growing file, or is missing. It names the call by id, so whoever holds
+ * that call can attach it.
  */
 export type ToolResult = { 
 /**

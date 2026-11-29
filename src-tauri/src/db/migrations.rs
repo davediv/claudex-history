@@ -1,6 +1,6 @@
 //! Versioned schema migrations, applied in order and recorded.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 /// One step of the schema's history.
 pub struct Migration {
@@ -53,15 +53,9 @@ pub fn migrate(conn: &mut Connection, now_ms: i64) -> rusqlite::Result<Vec<u32>>
 }
 
 /// The migrations recorded as applied: version, name and when.
+#[cfg(test)]
 pub fn recorded(conn: &Connection) -> rusqlite::Result<Vec<(u32, String, i64)>> {
-    let exists: Option<String> = conn
-        .query_row(
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'migrations'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if exists.is_none() {
+    if !conn.table_exists(Some("main"), "migrations")? {
         return Ok(Vec::new());
     }
     let mut statement =

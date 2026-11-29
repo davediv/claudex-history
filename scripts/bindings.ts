@@ -8,7 +8,13 @@
 // not regenerated fails it.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import process from "node:process";
@@ -17,7 +23,8 @@ const root = resolve(import.meta.dirname, "..");
 const committed = join(root, "src/bridge/generated");
 const check = process.argv.includes("--check");
 
-function generate(into: string): void {
+/** Writes the bindings into `into`; false when cargo fails. */
+function generate(into: string): boolean {
   const run = spawnSync(
     "cargo",
     [
@@ -35,10 +42,8 @@ function generate(into: string): void {
       stdio: ["ignore", "ignore", "inherit"],
     },
   );
-  if (run.status !== 0) {
-    console.error("Generating the bridge bindings failed.");
-    process.exit(run.status ?? 1);
-  }
+  if (run.status !== 0) console.error("Generating the bridge bindings failed.");
+  return run.status === 0;
 }
 
 /** Every file under `dir`, by its path relative to `dir`, with its content. */
@@ -56,26 +61,33 @@ function files(dir: string): Map<string, string> {
   return found;
 }
 
-if (!check) {
-  rmSync(committed, { recursive: true, force: true });
-  generate(committed);
-  process.exit(0);
+/** The paths whose content differs between `want` and `have`. */
+function drift(want: string, have: string): string[] {
+  const wanted = files(want);
+  const had = files(have);
+  return [...new Set([...wanted.keys(), ...had.keys()])]
+    .filter((path) => wanted.get(path) !== had.get(path))
+    .sort();
 }
 
+// Generate into a scratch folder first, so a failed build never leaves the
+// committed bindings half-written.
 const fresh = mkdtempSync(join(tmpdir(), "claudex-bindings-"));
 try {
-  generate(fresh);
-  const want = files(fresh);
-  const have = files(committed);
-  const drifted = [...new Set([...want.keys(), ...have.keys()])]
-    .filter((path) => want.get(path) !== have.get(path))
-    .sort();
-  if (drifted.length > 0) {
-    console.error(
-      `The bridge bindings have drifted from the Rust model: ${drifted.join(", ")}.\n` +
-        "Run `bun run bindings` and commit the result.",
-    );
-    process.exit(1);
+  if (!generate(fresh)) {
+    process.exitCode = 1;
+  } else if (!check) {
+    rmSync(committed, { recursive: true, force: true });
+    cpSync(fresh, committed, { recursive: true });
+  } else {
+    const drifted = drift(fresh, committed);
+    if (drifted.length > 0) {
+      console.error(
+        `The bridge bindings have drifted from the Rust model: ${drifted.join(", ")}.\n` +
+          "Run `bun run bindings` and commit the result.",
+      );
+      process.exitCode = 1;
+    }
   }
 } finally {
   rmSync(fresh, { recursive: true, force: true });

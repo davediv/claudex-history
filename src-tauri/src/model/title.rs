@@ -24,9 +24,9 @@ impl TitleCandidates {
     /// [`TITLE_MAX_CHARS`] (D-76). Each is put on one line and a blank one is
     /// passed over; `None` when every candidate is missing or blank.
     pub fn title(&self) -> Option<String> {
-        candidate(self.custom.as_deref(), usize::MAX)
-            .or_else(|| candidate(self.generated.as_deref(), usize::MAX))
-            .or_else(|| candidate(self.first_prompt.as_deref(), TITLE_MAX_CHARS))
+        non_blank_line(self.custom.as_deref(), usize::MAX)
+            .or_else(|| non_blank_line(self.generated.as_deref(), usize::MAX))
+            .or_else(|| non_blank_line(self.first_prompt.as_deref(), TITLE_MAX_CHARS))
     }
 
     /// Folds in the candidates a later read of the same session found: a later
@@ -38,7 +38,9 @@ impl TitleCandidates {
     }
 }
 
-fn candidate(text: Option<&str>, max_chars: usize) -> Option<String> {
+/// `text` put on one line by [`one_line`], or `None` when it is missing or
+/// blank.
+pub fn non_blank_line(text: Option<&str>, max_chars: usize) -> Option<String> {
     text.map(|text| one_line(text, max_chars))
         .filter(|line| !line.is_empty())
 }
@@ -48,8 +50,22 @@ fn candidate(text: Option<&str>, max_chars: usize) -> Option<String> {
 /// ellipsis included, at the last word boundary when one falls in the second
 /// half of what is kept, and mid-word otherwise.
 pub fn one_line(text: &str, max_chars: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= max_chars {
+    // Join the words with single spaces, stopping once past `max_chars`
+    // characters: everything after that would be cut anyway.
+    let mut line = String::new();
+    let mut chars = 0;
+    for word in text.split_whitespace() {
+        if chars > max_chars {
+            break;
+        }
+        if !line.is_empty() {
+            line.push(' ');
+            chars += 1;
+        }
+        line.push_str(word);
+        chars += word.chars().count();
+    }
+    if chars <= max_chars {
         return line;
     }
     let Some(keep) = max_chars.checked_sub(1) else {

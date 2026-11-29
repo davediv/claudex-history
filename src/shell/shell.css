@@ -1,7 +1,11 @@
 .shell {
-  display: grid;
-  grid-template-rows: auto 1fr;
+  display: flex;
+  flex-direction: column;
   height: 100%;
+}
+
+.shell__notice {
+  padding: var(--space-2) var(--space-3) 0;
 }
 
 .shell__top {
@@ -27,7 +31,8 @@
 }
 
 .shell__search:focus-within {
-  border-color: var(--color-focus);
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: 1px;
 }
 
 .shell__search input {
@@ -44,16 +49,27 @@
 }
 
 .shell__panes {
+  /* The list keeps its chosen width while the detail pane, the rest, stays
+     at least --detail-min wide: a narrow window shrinks the list first, down
+     to its own minimum. */
+  --detail-min: 360px;
+  --list-col: clamp(
+    var(--list-min),
+    var(--list-width),
+    100% - var(--side-col) - var(--detail-min) - 2px
+  );
+  --side-col: var(--sidebar-width);
+
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1px var(--list-width) 1px minmax(
-      0,
-      1fr
-    );
+  grid-template-columns: var(--side-col) 1px var(--list-col) 1px minmax(0, 1fr);
+  flex: 1;
   min-height: 0;
 }
 
 .shell__panes[data-sidebar="collapsed"] {
-  grid-template-columns: var(--list-width) 1px minmax(0, 1fr);
+  --side-col: 0px;
+
+  grid-template-columns: var(--list-col) 1px minmax(0, 1fr);
 }
 
 .pane {
@@ -68,14 +84,6 @@
 .pane--sidebar {
   padding: var(--space-2);
   background: var(--color-surface);
-}
-
-.pane--list {
-  background: var(--color-bg);
-}
-
-.pane--detail {
-  background: var(--color-bg);
 }
 
 .pane-divider {

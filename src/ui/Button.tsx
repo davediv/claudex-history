@@ -1,5 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
+import { cx } from "./cx";
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "secondary" | "primary" | "ghost" | "danger";
   children: ReactNode;
@@ -12,8 +14,13 @@ export function Button({
   type = "button",
   ...props
 }: ButtonProps) {
-  const classes = ["button", `button--${variant}`, className].filter(Boolean);
-  return <button type={type} className={classes.join(" ")} {...props} />;
+  return (
+    <button
+      type={type}
+      className={cx("button", `button--${variant}`, className)}
+      {...props}
+    />
+  );
 }
 
 type IconButtonProps = Omit<
@@ -36,7 +43,7 @@ export function IconButton({
   return (
     <button
       type={type}
-      className={className ? `icon-button ${className}` : "icon-button"}
+      className={cx("icon-button", className)}
       aria-label={label}
       title={label}
       {...props}

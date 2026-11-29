@@ -3,9 +3,11 @@
 //! A reader recognises its source's files in a folder, lists the sessions
 //! there, and reads one session from a position into the
 //! [model](crate::model). Everything that knows a file format lives behind
-//! [`Reader`]; adding a source means adding a reader, as [`sample`] shows.
+//! [`Reader`]; adding a source means adding a reader, as the sample reader in
+//! `sample.rs` shows. [`read`] applies the rules every source shares.
 
-pub mod sample;
+#[cfg(test)]
+mod sample;
 
 use std::fmt;
 use std::io;
@@ -39,17 +41,45 @@ pub trait Reader: Send + Sync {
     /// that disappears while listing is left out.
     fn list(&self, folder: &Path) -> Result<Vec<SessionFile>, ReadError>;
 
-    /// Reads `file` from `from` to the end of its last complete record.
+    /// Translates `file` from byte `offset` of its records to the end of its
+    /// last complete record; an unfinished last line is left for a later read.
     ///
-    /// The returned messages are numbered on from `from.next_order`, and the
-    /// returned position is where the next read resumes: an unfinished last
-    /// line is left for a later read. The session describes the records read,
-    /// except its kind and subagent link, which describe the whole session
-    /// whatever position it read from. A record the reader does not
-    /// recognise, and a line that is not a record, become unrecognised
-    /// messages and are counted, and neither stops the read (D-78, NFR-08).
-    /// Readers build the result with [`SessionRead::assemble`].
-    fn read(&self, file: &SessionFile, from: Position) -> Result<SessionRead, ReadError>;
+    /// The messages are in recorded order, with tool calls and their results
+    /// as separate messages. The session describes the records read, except
+    /// its kind and subagent link, which describe the whole session whatever
+    /// offset it read from. A record the reader does not recognise, and a
+    /// line that is not a record, become unrecognised messages, and neither
+    /// stops the read (D-78, NFR-08). Callers go through [`read`].
+    fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError>;
+}
+
+/// What a reader translated from a session file, before the shared rules.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Translation {
+    /// What the records read show about the session.
+    pub session: Session,
+    /// The messages read, in recorded order.
+    pub messages: Vec<Message>,
+    /// The end of the last complete record read: where the next read starts.
+    pub offset: u64,
+}
+
+/// Reads `file` with `reader` from `from`, applying the rules every source
+/// shares: each tool result moves into its call, the messages are numbered on
+/// from `from.next_order`, unrecognised and malformed records are counted,
+/// and the session notes what the messages show.
+pub fn read(
+    reader: &dyn Reader,
+    file: &SessionFile,
+    from: Position,
+) -> Result<SessionRead, ReadError> {
+    let translation = reader.translate(file, from.offset)?;
+    Ok(SessionRead::assemble(
+        translation.session,
+        translation.messages,
+        from,
+        translation.offset,
+    ))
 }
 
 /// A session file a reader listed.
@@ -106,22 +136,10 @@ pub struct SessionRead {
 }
 
 impl SessionRead {
-    /// Assembles a read from what a reader translated, applying the rules
-    /// every source shares.
-    ///
-    /// `messages` are in recorded order, with tool calls and their results as
-    /// separate messages, and `offset` is the end of the last complete record
-    /// read. Each result moves into its call when the call is among
-    /// `messages`, the messages are numbered on from `from.next_order`,
-    /// unrecognised and malformed records are counted, and `session` notes
-    /// what the messages show: their times, usage and models, and the first
-    /// typed prompt.
-    pub fn assemble(
-        mut session: Session,
-        messages: Vec<Message>,
-        from: Position,
-        offset: u64,
-    ) -> Self {
+    /// Applies the shared rules (see [`read`]) to a translation.
+    fn assemble(mut session: Session, messages: Vec<Message>, from: Position, offset: u64) -> Self {
+        // Noted before pairing, so a result's own time still counts.
+        session.note_messages(&messages);
         let mut messages = pair_tool_results(messages);
         let mut report = ReadReport::default();
         let mut next_order = from.next_order;
@@ -130,7 +148,6 @@ impl SessionRead {
             next_order += 1;
             report.count(message);
         }
-        session.note_messages(&messages);
         Self {
             session,
             messages,
@@ -205,25 +222,14 @@ impl std::error::Error for ReadError {
 mod tests {
     use super::*;
     use crate::model::{
-        Author, ContextKind, SessionKind, TokenCounts, ToolCall, ToolName, ToolOutput, ToolResult,
-        ToolStatus, Unrecognised, Usage,
+        Author, ContextKind, SessionKind, TokenCounts, ToolCall, ToolName, ToolResult, ToolStatus,
+        Unrecognised, Usage,
     };
 
-    const TEST: Source = Source::new("test");
+    use crate::test_support::{TEST, at, output};
 
-    fn at(time: &str) -> Timestamp {
-        format!("2026-11-29T{time}Z").parse().unwrap()
-    }
-
-    fn text(author: Author, text: &str) -> Message {
-        Message::new(
-            Some(at("10:00:00")),
-            author,
-            MessageKind::Text {
-                text: text.into(),
-                images: Vec::new(),
-            },
-        )
+    fn text(author: Author, body: &str) -> Message {
+        crate::test_support::text_at("10:00:00", author, body)
     }
 
     fn unrecognised(reason: UnrecognisedReason, raw: &str) -> Message {
@@ -256,11 +262,7 @@ mod tests {
             Author::Agent,
             MessageKind::ToolResult(ToolResult {
                 call_id: "call-1".into(),
-                output: ToolOutput {
-                    status: ToolStatus::Succeeded,
-                    text: "3 pass".into(),
-                    images: Vec::new(),
-                },
+                output: output(ToolStatus::Succeeded, "3 pass"),
             }),
         );
         let from = Position {
@@ -296,6 +298,11 @@ mod tests {
             }
         );
         assert_eq!(read.report, ReadReport::default());
+        assert_eq!(
+            read.session.last_active,
+            Some(at("10:00:09")),
+            "a result's own time counts after it moves into its call"
+        );
     }
 
     #[test]

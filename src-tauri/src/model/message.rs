@@ -12,8 +12,7 @@ use super::{Timestamp, ToolCall, ToolResult, Usage};
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     /// Its place in recorded order within the session, counted from 0 with no
-    /// gaps. Assigned when a read is assembled
-    /// ([`SessionRead::assemble`](crate::reader::SessionRead::assemble)).
+    /// gaps. Assigned when the session is read ([`read`](crate::reader::read)).
     pub order: u64,
     /// When it was recorded; `None` when its record carries no time.
     pub time: Option<Timestamp>,
@@ -226,17 +225,7 @@ pub fn pair_tool_results(messages: Vec<Message>) -> Vec<Message> {
 mod tests {
     use super::*;
     use crate::model::{ToolName, ToolOutput, ToolStatus};
-
-    fn text(author: Author, text: &str) -> Message {
-        Message::new(
-            None,
-            author,
-            MessageKind::Text {
-                text: text.into(),
-                images: Vec::new(),
-            },
-        )
-    }
+    use crate::test_support::{output, text};
 
     fn call(id: &str) -> Message {
         Message::new(
@@ -250,14 +239,6 @@ mod tests {
                 serde_json::json!({ "file_path": "src/main.rs" }),
             )),
         )
-    }
-
-    fn output(status: ToolStatus, text: &str) -> ToolOutput {
-        ToolOutput {
-            status,
-            text: text.into(),
-            images: Vec::new(),
-        }
     }
 
     fn result(id: &str, status: ToolStatus, text: &str) -> Message {
@@ -327,7 +308,7 @@ mod tests {
 
     #[test]
     fn message_kinds_serialise_with_explicit_tags() {
-        let time = "2026-11-29T10:00:00Z".parse::<Timestamp>().unwrap();
+        let time = crate::test_support::at("10:00:00");
         let mut context = Message::new(
             Some(time),
             Author::Context,

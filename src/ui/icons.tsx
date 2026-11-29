@@ -1,12 +1,14 @@
 // A few line icons, drawn inline so the app loads nothing remote.
 import type { ReactNode } from "react";
 
+import { cx } from "./cx";
+
 type IconProps = { className?: string };
 
 function Icon({ className, children }: IconProps & { children: ReactNode }) {
   return (
     <svg
-      className={className ? `icon ${className}` : "icon"}
+      className={cx("icon", className)}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"

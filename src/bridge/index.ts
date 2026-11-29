@@ -6,7 +6,7 @@ import { BridgeError } from "./error";
 import { createMockBackend } from "./mock";
 import { createTauriBackend } from "./tauri";
 
-export type { Backend, EventPayloads, Unlisten } from "./backend";
+export type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
 export { BridgeError } from "./error";
 
 /**

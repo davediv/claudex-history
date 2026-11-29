@@ -1,8 +1,12 @@
-import type { Backend, EventPayloads, Unlisten } from "./backend";
+import {
+  type Backend,
+  type Command,
+  COMMANDS,
+  type EventName,
+  type EventPayloads,
+  type Unlisten,
+} from "./backend";
 import { BridgeError } from "./error";
-import type { EventName } from "./generated/EventName";
-
-type Command = Exclude<keyof Backend, "listen">;
 
 /**
  * A backend that serves the bridge contract from memory, so the interface
@@ -16,19 +20,29 @@ export interface MockBackend extends Backend {
   fail(command: Command, message: string): void;
 }
 
-export function createMockBackend(): MockBackend {
+type MockOptions = {
+  /** Serve the library as unavailable, for this reason. */
+  libraryProblem?: string;
+};
+
+export function createMockBackend(options: MockOptions = {}): MockBackend {
   const failures = new Map<Command, string>();
   const listeners = new Map<EventName, Set<(payload: unknown) => void>>();
 
   async function respond<T>(command: Command, value: T): Promise<T> {
     const failure = failures.get(command);
-    if (failure !== undefined) throw new BridgeError(command, failure);
+    if (failure !== undefined) {
+      throw new BridgeError(COMMANDS[command], failure);
+    }
     return value;
   }
 
   return {
     appInfo: () =>
       respond("appInfo", { version: "0.1.0-mock", dataDir: "/mock/data" }),
+
+    libraryProblem: () =>
+      respond("libraryProblem", options.libraryProblem ?? null),
 
     async listen(event, handler): Promise<Unlisten> {
       const handlers = listeners.get(event) ?? new Set();

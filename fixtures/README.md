@@ -87,10 +87,11 @@ bun fixtures/build.ts
 
 The generator deletes and rewrites `fixtures/claude` and `fixtures/codex`, rewrites
 `expected.json`, and replaces the tables between the `<!-- generated:... -->` markers in this file.
-Change the corpus by editing `build.ts`, never the generated files. It needs `zstd` (single-frame
-output: `zstd -q --single-thread -3`) and `sqlite3` on `PATH`. Running it twice gives identical files
-for a given zstd and sqlite3 version; another version may change the bytes of the `.zst` files or
-the SQLite header without changing their content. It warns if your user name appears in any output.
+Change the corpus by editing `build.ts`, never the generated files. It needs only Bun: the `.zst`
+files are written with `Bun.zstdCompressSync` (one frame each, level 3) and `state_5.sqlite` with
+`bun:sqlite`, which on macOS uses the system SQLite. Running it twice gives identical files for a
+given Bun and SQLite version; another version may change the bytes of the `.zst` files or the SQLite
+header without changing their content. It warns if your user name appears in any output.
 
 ## Sessions
 

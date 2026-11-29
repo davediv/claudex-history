@@ -1,7 +1,8 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
+import { type Backend, useCommand } from "../bridge";
 import { IconButton } from "../ui/Button";
-import { EmptyState } from "../ui/Feedback";
+import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SidebarIcon } from "../ui/icons";
 import {
   LIST,
@@ -10,6 +11,7 @@ import {
   resize,
   saveLayout,
   SIDEBAR,
+  toggleSidebar,
 } from "./layout";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
@@ -27,6 +29,8 @@ function isToggleSidebar(event: KeyboardEvent): boolean {
 
 const SIDEBAR_ITEMS = ["All sessions", "Starred", "Stats"];
 
+const libraryProblem = (backend: Backend) => backend.libraryProblem();
+
 /**
  * The main window: a search field across the top, then the sidebar, the list
  * and the detail pane (D-33). The panes resize by their dividers, the sidebar
@@ -34,7 +38,7 @@ const SIDEBAR_ITEMS = ["All sessions", "Starred", "Stats"];
  */
 export function AppShell() {
   const [layout, setLayout] = useState<Layout>(() => loadLayout());
-  const panes = useRef<HTMLDivElement>(null);
+  const library = useCommand(libraryProblem);
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -42,10 +46,7 @@ export function AppShell() {
     function onKeyDown(event: KeyboardEvent) {
       if (isToggleSidebar(event)) {
         event.preventDefault();
-        setLayout((current) => ({
-          ...current,
-          sidebarCollapsed: !current.sidebarCollapsed,
-        }));
+        setLayout(toggleSidebar);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -53,15 +54,14 @@ export function AppShell() {
   }, []);
 
   function resizePane(pane: "sidebar" | "list", width: number) {
-    setLayout((current) =>
-      resize(current, pane, width, panes.current?.clientWidth ?? 0),
-    );
+    setLayout((current) => resize(current, pane, width));
   }
 
   const collapsed = layout.sidebarCollapsed;
   const widths = {
     "--sidebar-width": `${layout.sidebar}px`,
     "--list-width": `${layout.list}px`,
+    "--list-min": `${LIST.min}px`,
   } as CSSProperties;
 
   return (
@@ -73,12 +73,7 @@ export function AppShell() {
           aria-expanded={!collapsed}
           aria-controls="sidebar"
           aria-keyshortcuts="Control+Meta+S"
-          onClick={() =>
-            setLayout((current) => ({
-              ...current,
-              sidebarCollapsed: !collapsed,
-            }))
-          }
+          onClick={() => setLayout(toggleSidebar)}
         />
         <label className="shell__search">
           <SearchIcon />
@@ -87,8 +82,18 @@ export function AppShell() {
         </label>
       </header>
 
+      {library.status === "ready" && library.data && (
+        <div className="shell__notice">
+          <NoticeBanner
+            tone="error"
+            title="Claudex History can't open its library"
+          >
+            {library.data}
+          </NoticeBanner>
+        </div>
+      )}
+
       <div
-        ref={panes}
         className="shell__panes"
         data-sidebar={collapsed ? "collapsed" : "open"}
         style={widths}

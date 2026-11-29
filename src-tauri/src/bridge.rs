@@ -10,6 +10,7 @@ use std::fmt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
+use crate::db::Library;
 use crate::paths::DataDir;
 
 /// The error a failing command returns to the interface.
@@ -68,28 +69,22 @@ pub fn app_info<R: Runtime>(
     })
 }
 
-/// The events the core sends the interface, by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Why the library could not be opened, if it could not; the interface
+/// shows it in place of the library.
+#[tauri::command]
+pub fn library_problem(library: State<'_, Library>) -> Option<String> {
+    library.problem().map(str::to_owned)
+}
+
+/// The events the core sends the interface, each named by its tag and
+/// carrying its payload. The interface's event names and payload types are
+/// generated from this one declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "camelCase")]
-pub enum EventName {
-    /// A long-running job moved on; the payload is [`Progress`].
-    Progress,
-}
-
-impl EventName {
-    /// The name the event is sent under.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Progress => "progress",
-        }
-    }
-}
-
-/// An event payload, sent under its own name.
-pub trait Event: Serialize + Clone {
-    /// The name it is sent under.
-    const NAME: EventName;
+#[serde(tag = "event", content = "payload", rename_all = "camelCase")]
+pub enum CoreEvent {
+    /// A long-running job moved on.
+    Progress(Progress),
 }
 
 /// How far a long-running job has got.
@@ -105,13 +100,13 @@ pub struct Progress {
     pub total: Option<u64>,
 }
 
-impl Event for Progress {
-    const NAME: EventName = EventName::Progress;
-}
-
-/// Sends `event` to every window.
-pub fn emit<R: Runtime, E: Event>(app: &AppHandle<R>, event: &E) -> tauri::Result<()> {
-    app.emit(E::NAME.as_str(), event)
+/// Sends `event` to every window, under its name and with its payload.
+pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &CoreEvent) -> tauri::Result<()> {
+    let tagged = serde_json::to_value(event)?;
+    let name = tagged["event"]
+        .as_str()
+        .expect("a core event serialises with its name");
+    app.emit(name, &tagged["payload"])
 }
 
 #[cfg(test)]
@@ -119,25 +114,31 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc;
 
-    use tauri::Listener;
-    use tauri::Manager;
-    use tauri::test::{MockRuntime, mock_builder};
+    use tauri::test::MockRuntime;
+    use tauri::{Listener, Manager};
 
     use super::*;
+    use crate::test_support::mock_app;
 
     fn app(data_dir: &str) -> tauri::App<MockRuntime> {
-        let app = mock_builder()
-            .build(tauri::generate_context!(test = true))
-            .expect("mock app");
+        let app = mock_app();
         app.manage(DataDir(PathBuf::from(data_dir)));
         app
     }
 
     #[test]
-    fn event_names_serialise_as_they_are_sent() {
+    fn a_core_event_serialises_tagged_with_its_name_and_payload() {
+        let event = CoreEvent::Progress(Progress {
+            job: "index".into(),
+            done: 1,
+            total: None,
+        });
         assert_eq!(
-            serde_json::to_value(EventName::Progress).unwrap(),
-            EventName::Progress.as_str()
+            serde_json::to_value(event).unwrap(),
+            serde_json::json!({
+                "event": "progress",
+                "payload": { "job": "index", "done": 1, "total": null }
+            })
         );
     }
 
@@ -147,6 +148,16 @@ mod tests {
         let info = app_info(app.handle().clone(), app.state::<DataDir>()).unwrap();
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.data_dir, "/tmp/claudex-bridge-test");
+    }
+
+    #[test]
+    fn library_problem_reports_why_the_library_is_unavailable() {
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Unavailable("The library is newer.".into()));
+        assert_eq!(
+            library_problem(app.state::<Library>()).as_deref(),
+            Some("The library is newer.")
+        );
     }
 
     #[test]
@@ -161,7 +172,7 @@ mod tests {
     fn progress_is_emitted_under_its_name() {
         let app = app("/tmp/claudex-bridge-test");
         let (sender, received) = mpsc::channel();
-        app.listen(EventName::Progress.as_str(), move |event| {
+        app.listen("progress", move |event| {
             sender.send(event.payload().to_owned()).unwrap();
         });
         let progress = Progress {
@@ -169,10 +180,11 @@ mod tests {
             done: 3,
             total: Some(10),
         };
-        emit(app.handle(), &progress).unwrap();
+        emit(app.handle(), &CoreEvent::Progress(progress)).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
         assert_eq!(
-            received.recv().unwrap(),
-            r#"{"job":"index","done":3,"total":10}"#
+            payload,
+            serde_json::json!({ "job": "index", "done": 3, "total": 10 })
         );
     }
 }

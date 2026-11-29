@@ -1,5 +1,7 @@
-// The shell's pane layout: widths within their limits, remembered between
-// launches (D-89).
+// The shell's pane layout: the widths the person chose, within each pane's
+// limits, remembered between launches (D-89). The grid in shell.css fits
+// them to the window, shrinking the list before the detail pane gets
+// narrower than `--detail-min`.
 
 export type Layout = {
   /** The sidebar's width in pixels. */
@@ -9,10 +11,10 @@ export type Layout = {
   sidebarCollapsed: boolean;
 };
 
-export const SIDEBAR = { min: 160, max: 360, initial: 220 } as const;
-export const LIST = { min: 240, max: 640, initial: 340 } as const;
-/** The detail pane never gets narrower than this when space allows. */
-export const DETAIL_MIN = 360;
+type Limits = { min: number; max: number; initial: number };
+
+export const SIDEBAR: Limits = { min: 160, max: 360, initial: 220 };
+export const LIST: Limits = { min: 240, max: 640, initial: 340 };
 
 export const DEFAULT_LAYOUT: Layout = {
   sidebar: SIDEBAR.initial,
@@ -22,38 +24,30 @@ export const DEFAULT_LAYOUT: Layout = {
 
 const STORAGE_KEY = "claudex.layout";
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.round(Math.min(Math.max(value, min), max));
+/** `width` within `limits`, or the pane's initial width if it isn't one. */
+function fit(width: unknown, limits: Limits): number {
+  if (typeof width !== "number" || !Number.isFinite(width)) {
+    return limits.initial;
+  }
+  return Math.round(Math.min(Math.max(width, limits.min), limits.max));
 }
 
-/** The widest the list pane can be in `available` pixels, if known. */
-function listMax(layout: Layout, available: number): number {
-  if (available <= 0) return LIST.max;
-  const sidebar = layout.sidebarCollapsed ? 0 : layout.sidebar;
-  return Math.max(
-    LIST.min,
-    Math.min(LIST.max, available - sidebar - DETAIL_MIN),
-  );
-}
-
-/** `layout` with `pane` set to `width`, kept within the pane's limits. */
+/**
+ * `layout` with `pane` at `width`, within the pane's limits. The same object
+ * comes back when nothing changes, so a drag past a limit renders nothing.
+ */
 export function resize(
   layout: Layout,
   pane: "sidebar" | "list",
   width: number,
-  available = 0,
 ): Layout {
-  if (pane === "sidebar") {
-    const next = { ...layout, sidebar: clamp(width, SIDEBAR.min, SIDEBAR.max) };
-    return {
-      ...next,
-      list: clamp(next.list, LIST.min, listMax(next, available)),
-    };
-  }
-  return {
-    ...layout,
-    list: clamp(width, LIST.min, listMax(layout, available)),
-  };
+  const fitted = fit(width, pane === "sidebar" ? SIDEBAR : LIST);
+  return fitted === layout[pane] ? layout : { ...layout, [pane]: fitted };
+}
+
+/** `layout` with the sidebar shown if hidden, and hidden if shown. */
+export function toggleSidebar(layout: Layout): Layout {
+  return { ...layout, sidebarCollapsed: !layout.sidebarCollapsed };
 }
 
 /** The layout saved by the last session, or the default. */
@@ -61,16 +55,12 @@ export function loadLayout(storage: Storage = localStorage): Layout {
   try {
     const saved: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? "null");
     if (typeof saved !== "object" || saved === null) return DEFAULT_LAYOUT;
-    const { sidebar, list, sidebarCollapsed } = saved as Partial<Layout>;
+    const { sidebar, list, sidebarCollapsed } = saved as Partial<
+      Record<keyof Layout, unknown>
+    >;
     return {
-      sidebar:
-        typeof sidebar === "number"
-          ? clamp(sidebar, SIDEBAR.min, SIDEBAR.max)
-          : SIDEBAR.initial,
-      list:
-        typeof list === "number"
-          ? clamp(list, LIST.min, LIST.max)
-          : LIST.initial,
+      sidebar: fit(sidebar, SIDEBAR),
+      list: fit(list, LIST),
       sidebarCollapsed: sidebarCollapsed === true,
     };
   } catch {

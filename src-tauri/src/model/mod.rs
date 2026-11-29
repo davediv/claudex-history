@@ -17,7 +17,7 @@ pub use message::{
     UnrecognisedReason, pair_tool_results,
 };
 pub use session::{Session, SessionKind, Source, SubagentLink};
-pub use title::{TITLE_MAX_CHARS, TitleCandidates, one_line};
+pub use title::{TITLE_MAX_CHARS, TitleCandidates, non_blank_line, one_line};
 pub use tool::{
     DiffHunk, DiffLine, FileChange, FileEdit, TARGET_MAX_CHARS, ToolCall, ToolName, ToolOutput,
     ToolResult, ToolStatus,

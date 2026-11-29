@@ -3,21 +3,23 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-import type { Backend } from "./backend";
+import { type Backend, type Command, COMMANDS } from "./backend";
 import { BridgeError } from "./error";
 
-async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
+async function call<T>(command: Command, args?: InvokeArgs): Promise<T> {
+  const name = COMMANDS[command];
   try {
-    return await invoke<T>(command, args);
+    return await invoke<T>(name, args);
   } catch (reason) {
-    throw BridgeError.from(command, reason);
+    throw BridgeError.from(name, reason);
   }
 }
 
 /** The backend that calls the Rust core. */
 export function createTauriBackend(): Backend {
   return {
-    appInfo: () => call("app_info"),
+    appInfo: () => call("appInfo"),
+    libraryProblem: () => call("libraryProblem"),
     listen: (event, handler) =>
       listen<Parameters<typeof handler>[0]>(event, ({ payload }) =>
         handler(payload),

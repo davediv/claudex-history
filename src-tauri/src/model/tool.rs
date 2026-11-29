@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Image, one_line};
+use super::{Image, non_blank_line};
 
 /// The longest target a tool call keeps, in characters, ellipsis included.
 pub const TARGET_MAX_CHARS: usize = 200;
@@ -74,9 +74,7 @@ impl ToolCall {
             call_id: call_id.into(),
             name,
             source_name: source_name.into(),
-            target: target
-                .map(|target| one_line(target, TARGET_MAX_CHARS))
-                .filter(|target| !target.is_empty()),
+            target: non_blank_line(target, TARGET_MAX_CHARS),
             input,
             output: None,
             edits: Vec::new(),
@@ -109,8 +107,8 @@ pub enum ToolStatus {
 }
 
 /// A tool result read without its call: the call was in an earlier read of a
-/// growing file, or is missing. The index attaches it to the call with the
-/// same id.
+/// growing file, or is missing. It names the call by id, so whoever holds
+/// that call can attach it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -247,11 +245,10 @@ mod tests {
                 ],
             }],
         });
-        call.output = Some(ToolOutput {
-            status: ToolStatus::Failed,
-            text: "patch did not apply".into(),
-            images: Vec::new(),
-        });
+        call.output = Some(crate::test_support::output(
+            ToolStatus::Failed,
+            "patch did not apply",
+        ));
 
         let json = serde_json::to_value(&call).unwrap();
         assert_eq!(

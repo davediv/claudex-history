@@ -12,9 +12,12 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Claudex History",
         "width": 1200,
-        "height": 760
+        "height": 760,
+        "minWidth": 760,
+        "minHeight": 480
       }
     ],
     "security": {

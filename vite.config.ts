@@ -33,5 +33,7 @@ export default defineConfig(() => ({
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     environment: "jsdom",
+    // Process stylesheets, so tests can read the design tokens (`?raw`).
+    css: true,
   },
 }));

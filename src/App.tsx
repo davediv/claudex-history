@@ -1,7 +1,7 @@
-import "./app-frame.css";
+import { AppShell } from "./shell/AppShell";
 
 function App() {
-  return <main className="app-frame" aria-label="Claudex History" />;
+  return <AppShell />;
 }
 
 export default App;

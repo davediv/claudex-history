@@ -1,0 +1,116 @@
+/*
+ * Design tokens: the one place colour, type, spacing and radius are defined
+ * (D-62). Dark is the default theme; `data-theme="light"` on <html> switches
+ * every colour. Every other stylesheet uses these variables and no raw
+ * colours, which a test checks, along with WCAG AA contrast for each text
+ * pair in both themes (D-90).
+ */
+
+:root {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  --focus-width: 2px;
+  --duration-fast: 120ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+  }
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-bg: #101114;
+  --color-surface: #16181c;
+  --color-surface-raised: #1e2025;
+  --color-surface-selected: #272b35;
+  --color-border: #2a2d34;
+  --color-border-strong: #3d414b;
+
+  --color-text: #e6e7eb;
+  --color-text-secondary: #aeb2ba;
+  --color-text-muted: #969ba5;
+
+  --color-accent: #7b8cff;
+  --color-accent-hover: #93a1ff;
+  --color-on-accent: #0b0d1a;
+  --color-focus: #8fa0ff;
+
+  --color-claude-bg: #3a2418;
+  --color-claude-text: #f2ad86;
+  --color-codex-bg: #12302b;
+  --color-codex-text: #74d4c3;
+
+  --color-info-bg: #18223d;
+  --color-info-text: #a9bbff;
+  --color-success-bg: #142b1d;
+  --color-success-text: #8fd9a8;
+  --color-warning-bg: #33280f;
+  --color-warning-text: #f0c56a;
+  --color-danger-bg: #3a1719;
+  --color-danger-text: #ff9b9f;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --color-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-surface-raised: #eff1f4;
+  --color-surface-selected: #e3e7f3;
+  --color-border: #dfe2e8;
+  --color-border-strong: #c3c8d2;
+
+  --color-text: #16181d;
+  --color-text-secondary: #4b515d;
+  --color-text-muted: #5d6370;
+
+  --color-accent: #4150d2;
+  --color-accent-hover: #3442bd;
+  --color-on-accent: #ffffff;
+  --color-focus: #3346d3;
+
+  --color-claude-bg: #fbe5d8;
+  --color-claude-text: #8a3a12;
+  --color-codex-bg: #d6f1ec;
+  --color-codex-text: #0d5c52;
+
+  --color-info-bg: #e4e9ff;
+  --color-info-text: #2c3aa8;
+  --color-success-bg: #dcf3e3;
+  --color-success-text: #1b6435;
+  --color-warning-bg: #fbefd2;
+  --color-warning-text: #7a5205;
+  --color-danger-bg: #fde2e3;
+  --color-danger-text: #a3242b;
+}

@@ -18,14 +18,34 @@ pub fn data_dir<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
     resolve(std::env::var_os(DATA_DIR_ENV), || app.path().app_data_dir())
 }
 
+/// The file the window-state plugin keeps the window's frame in. The plugin
+/// resolves it against the app's config folder, which on macOS is the data
+/// folder; when `CLAUDEX_DATA_DIR` is set it is an absolute path inside that
+/// folder instead, so a development run keeps its own window frame.
+pub fn window_state_file() -> String {
+    window_state_file_for(std::env::var_os(DATA_DIR_ENV))
+}
+
+const WINDOW_STATE_FILE: &str = "window-state.json";
+
+fn window_state_file_for(override_dir: Option<OsString>) -> String {
+    match relocated(override_dir) {
+        Some(dir) => dir.join(WINDOW_STATE_FILE).to_string_lossy().into_owned(),
+        None => WINDOW_STATE_FILE.to_owned(),
+    }
+}
+
 fn resolve(
     override_dir: Option<OsString>,
     default_dir: impl FnOnce() -> tauri::Result<PathBuf>,
 ) -> tauri::Result<PathBuf> {
-    match override_dir {
-        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
-        _ => default_dir(),
-    }
+    relocated(override_dir).map_or_else(default_dir, Ok)
+}
+
+fn relocated(override_dir: Option<OsString>) -> Option<PathBuf> {
+    override_dir
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
 }
 
 #[cfg(test)]
@@ -66,5 +86,15 @@ mod tests {
             resolve(Some("".into()), || app.path().app_data_dir()).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn the_window_state_file_follows_the_relocated_data_dir() {
+        assert_eq!(
+            window_state_file_for(Some("/tmp/claudex-test-data".into())),
+            "/tmp/claudex-test-data/window-state.json"
+        );
+        assert_eq!(window_state_file_for(None), "window-state.json");
+        assert_eq!(window_state_file_for(Some("".into())), "window-state.json");
     }
 }

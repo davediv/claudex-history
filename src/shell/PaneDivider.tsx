@@ -1,0 +1,75 @@
+import { type KeyboardEvent, type PointerEvent, useRef } from "react";
+
+type PaneDividerProps = {
+  /** Which pane it resizes, for its accessible name. */
+  label: string;
+  /** The pane's current width. */
+  width: number;
+  min: number;
+  max: number;
+  onResize: (width: number) => void;
+};
+
+const STEP = 16;
+
+/**
+ * The line between two panes. Dragging it resizes the pane before it; so do
+ * the arrow keys once it has focus. It stays out of the Tab order, which runs
+ * pane to pane.
+ */
+export function PaneDivider({
+  label,
+  width,
+  min,
+  max,
+  onResize,
+}: PaneDividerProps) {
+  const drag = useRef<{ x: number; width: number } | null>(null);
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = { x: event.clientX, width };
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current) {
+      onResize(drag.current.width + event.clientX - drag.current.x);
+    }
+  }
+
+  function onPointerEnd(event: PointerEvent<HTMLDivElement>) {
+    drag.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const next = {
+      ArrowLeft: width - STEP,
+      ArrowRight: width + STEP,
+      Home: min,
+      End: max,
+    }[event.key];
+    if (next !== undefined) {
+      event.preventDefault();
+      onResize(next);
+    }
+  }
+
+  return (
+    <div
+      className="pane-divider"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuenow={width}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      tabIndex={-1}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+      onKeyDown={onKeyDown}
+    />
+  );
+}

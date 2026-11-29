@@ -1,0 +1,8 @@
+{"id":"c0de0000-0000-7000-8000-000000000010","timestamp":"2025-09-14T12:00:00.000Z","instructions":null}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/tmp/claudex-fixtures/gone-project</cwd>\n  <approval_policy>on-request</approval_policy>\n  <sandbox_mode>workspace-write</sandbox_mode>\n  <network_access>restricted</network_access>\n  <shell>zsh</shell>\n</environment_context>"}]}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"Sketch a README"}]}
+{"record_type":"state"}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Here is a README outline: purpose, install, usage, licence."}]}
+{"record_type":"state"}

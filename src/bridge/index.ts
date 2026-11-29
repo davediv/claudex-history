@@ -1,0 +1,60 @@
+// The one typed client every part of the interface uses to reach the core.
+import { createContext, useContext, useEffect, useState } from "react";
+
+import type { Backend } from "./backend";
+import { BridgeError } from "./error";
+import { createMockBackend } from "./mock";
+import { createTauriBackend } from "./tauri";
+
+export type { Backend, EventPayloads, Unlisten } from "./backend";
+export { BridgeError } from "./error";
+
+/**
+ * The backend for this build: the mock under `vite --mode mock`
+ * (`bun run dev:mock`), otherwise the Rust core. The choice is made at build
+ * time, so a release build carries no mock.
+ */
+export const backend: Backend =
+  import.meta.env.MODE === "mock" ? createMockBackend() : createTauriBackend();
+
+/** Provides the backend to components; tests provide a mock. */
+export const BackendContext = createContext<Backend>(backend);
+
+/** The backend components call. */
+export function useBackend(): Backend {
+  return useContext(BackendContext);
+}
+
+/** Where a command's call has got. */
+export type CommandState<T> =
+  | { status: "loading" }
+  | { status: "ready"; data: T }
+  | { status: "failed"; error: BridgeError };
+
+/**
+ * Calls `command` on the backend and follows its result. `command` must keep
+ * its identity between renders (define it outside the component), or it is
+ * called again on every render.
+ */
+export function useCommand<T>(
+  command: (backend: Backend) => Promise<T>,
+): CommandState<T> {
+  const current = useBackend();
+  const [state, setState] = useState<CommandState<T>>({ status: "loading" });
+  useEffect(() => {
+    let live = true;
+    command(current).then(
+      (data) => live && setState({ status: "ready", data }),
+      (reason: unknown) =>
+        live &&
+        setState({
+          status: "failed",
+          error: BridgeError.from(command.name || "command", reason),
+        }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [command, current]);
+  return state;
+}

@@ -1,0 +1,6 @@
+# TypeScript bindings for the types that cross the bridge, written by ts-rs
+# when its `export_bindings` tests run (`bun run bindings`). Kept at the
+# repository root so cargo finds it from here and from src-tauri.
+[env]
+TS_RS_EXPORT_DIR = { value = "src/bridge/generated", relative = true }
+TS_RS_LARGE_INT = "number"

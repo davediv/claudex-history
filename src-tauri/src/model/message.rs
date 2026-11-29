@@ -8,6 +8,7 @@ use super::{Timestamp, ToolCall, ToolResult, Usage};
 
 /// One entry in a transcript (§5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     /// Its place in recorded order within the session, counted from 0 with no
@@ -47,6 +48,7 @@ impl Message {
 
 /// Who a message came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Author {
     /// The person: only what they typed.
@@ -62,6 +64,7 @@ pub enum Author {
 
 /// The sort of injected text a context message is, for its label (D-77).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum ContextKind {
     /// A reminder the source added to a prompt.
@@ -80,6 +83,7 @@ pub enum ContextKind {
 
 /// What a message is, with its content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -110,6 +114,7 @@ pub enum MessageKind {
 
 /// An image in a message or a tool's output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -132,6 +137,7 @@ pub enum Image {
 
 /// A boundary in a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum MarkerKind {
     /// The conversation so far was compacted into a summary (D-77).
@@ -146,6 +152,7 @@ pub enum MarkerKind {
 
 /// A boundary in a session, with what its source recorded about it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Marker {
     /// What sort of boundary it is.
@@ -158,6 +165,7 @@ pub struct Marker {
 /// A record the reader could not read, kept exactly as recorded so it can be
 /// shown raw and read again by a later version (D-78, NFR-08).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Unrecognised {
     /// Why the reader could not read it.
@@ -171,6 +179,7 @@ pub struct Unrecognised {
 
 /// Why a reader could not read a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum UnrecognisedReason {
     /// The record parsed, but its type or shape is not one the reader knows.

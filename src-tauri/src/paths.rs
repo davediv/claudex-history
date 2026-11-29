@@ -10,7 +10,6 @@ use tauri::{AppHandle, Manager, Runtime};
 pub const DATA_DIR_ENV: &str = "CLAUDEX_DATA_DIR";
 
 /// The app's data folder, resolved once at startup and held as managed state.
-#[allow(dead_code)] // read by the index and archive once they land
 pub struct DataDir(pub PathBuf);
 
 /// The app's data folder: `CLAUDEX_DATA_DIR` when set and non-empty, otherwise

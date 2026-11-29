@@ -12,6 +12,7 @@ use super::{Author, Message, MessageKind, Timestamp, TitleCandidates, Usage};
 /// Each reader declares its own source, so adding a source changes nothing
 /// here (D-30).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(transparent)]
 pub struct Source(Cow<'static, str>);
 
@@ -38,6 +39,7 @@ impl From<String> for Source {
 /// Headless runs behind a filter, and opens subagents from inside their
 /// parent (D-19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionKind {
     /// Started by the person, from the source's CLI or desktop app.
@@ -51,6 +53,7 @@ pub enum SessionKind {
 
 /// What ties a subagent session to the session that started it (D-06, D-80).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentLink {
     /// The id of the parent session, in the same source.
@@ -69,6 +72,7 @@ pub struct SubagentLink {
 /// A read from part-way through a file describes only the records it read;
 /// [`Session::merge`] folds successive reads into one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     /// The source it was read from. With `id`, its identity (D-75).

@@ -7,6 +7,7 @@ pub const TITLE_MAX_CHARS: usize = 80;
 
 /// What a session could be called, as its reader found it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TitleCandidates {
     /// The title the person gave the session, the last one recorded (D-09).

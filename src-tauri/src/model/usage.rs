@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// spent on reasoning. A source that counts cached input inside its input
 /// total is normalised by its reader, so every source adds up the same way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TokenCounts {
     /// Input tokens neither read from nor written to the prompt cache.
@@ -36,6 +37,7 @@ impl AddAssign for TokenCounts {
 
 /// The tokens one reply or turn used, and the model they belong to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     /// The model, as the source names it; `None` when the source did not say.

@@ -2,3 +2,4 @@ bun.lock
 dist
 src-tauri
 fixtures
+src/bridge/generated

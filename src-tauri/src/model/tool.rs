@@ -10,6 +10,7 @@ pub const TARGET_MAX_CHARS: usize = 200;
 /// What a tool does, named the same whichever source recorded the call, so a
 /// chip reads alike across sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolName {
     /// Reads a file.
@@ -36,6 +37,7 @@ pub enum ToolName {
 
 /// One action an agent took, with its result once the reader has seen it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     /// The source's id for the call, which its result and any subagent it
@@ -84,6 +86,7 @@ impl ToolCall {
 
 /// What a tool returned.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOutput {
     /// Whether the call succeeded.
@@ -96,6 +99,7 @@ pub struct ToolOutput {
 
 /// Whether a tool call succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolStatus {
     /// The call did what was asked.
@@ -108,6 +112,7 @@ pub enum ToolStatus {
 /// growing file, or is missing. The index attaches it to the call with the
 /// same id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResult {
     /// The id of the call it answers.
@@ -118,6 +123,7 @@ pub struct ToolResult {
 
 /// One file a tool call changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct FileEdit {
     /// The file's path, as recorded.
@@ -131,6 +137,7 @@ pub struct FileEdit {
 
 /// How a file changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -152,6 +159,7 @@ pub enum FileChange {
 
 /// A run of changed lines, with any context around them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DiffHunk {
     /// The first line's number in the file before the change, when known.
@@ -164,6 +172,7 @@ pub struct DiffHunk {
 
 /// One line of a diff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "op", content = "text", rename_all = "camelCase")]
 pub enum DiffLine {
     /// A line the change kept.

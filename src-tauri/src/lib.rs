@@ -1,5 +1,6 @@
+pub mod bridge;
 pub mod model;
-mod paths;
+pub mod paths;
 pub mod reader;
 
 use tauri::Manager;
@@ -14,6 +15,7 @@ pub fn run() {
             app.manage(paths::DataDir(data_dir));
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![bridge::app_info])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

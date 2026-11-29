@@ -1,4 +1,6 @@
+pub mod model;
 mod paths;
+pub mod reader;
 
 use tauri::Manager;
 

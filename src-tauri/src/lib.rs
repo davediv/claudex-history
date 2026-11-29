@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod db;
 pub mod model;
 pub mod paths;
 pub mod reader;
@@ -12,6 +13,8 @@ pub fn run() {
         .setup(|app| {
             let data_dir = paths::data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir)?;
+            let index = db::Index::open_in(&data_dir)?;
+            app.manage(std::sync::Mutex::new(index));
             app.manage(paths::DataDir(data_dir));
             Ok(())
         })

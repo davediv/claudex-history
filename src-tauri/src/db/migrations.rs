@@ -1,0 +1,112 @@
+//! Versioned schema migrations, applied in order and recorded.
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+/// One step of the schema's history.
+pub struct Migration {
+    /// Its version: the schema's `user_version` once it is applied.
+    pub version: u32,
+    /// What it does, in a few words.
+    pub name: &'static str,
+    /// The SQL it runs.
+    pub sql: &'static str,
+}
+
+/// Every migration, in the order they apply. A new one is only ever added at
+/// the end, with the next version.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "base tables",
+    sql: include_str!("schema/0001_base.sql"),
+}];
+
+/// The newest schema this build understands.
+pub fn latest_version() -> u32 {
+    MIGRATIONS.last().map_or(0, |migration| migration.version)
+}
+
+/// The schema version recorded in the database; 0 for a new one.
+pub fn current_version(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// Applies every migration newer than the database's version, each in its
+/// own transaction, and records it. Returns the versions applied.
+pub fn migrate(conn: &mut Connection, now_ms: i64) -> rusqlite::Result<Vec<u32>> {
+    let mut applied = Vec::new();
+    for migration in MIGRATIONS {
+        if migration.version <= current_version(conn)? {
+            continue;
+        }
+        let tx = conn.transaction()?;
+        record_table(&tx)?;
+        tx.execute_batch(migration.sql)?;
+        tx.execute(
+            "INSERT INTO migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![migration.version, migration.name, now_ms],
+        )?;
+        tx.pragma_update(None, "user_version", migration.version)?;
+        tx.commit()?;
+        applied.push(migration.version);
+    }
+    Ok(applied)
+}
+
+/// The migrations recorded as applied: version, name and when.
+pub fn recorded(conn: &Connection) -> rusqlite::Result<Vec<(u32, String, i64)>> {
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut statement =
+        conn.prepare("SELECT version, name, applied_at FROM migrations ORDER BY version")?;
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect()
+}
+
+fn record_table(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at INTEGER NOT NULL
+        )",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_rise_by_one_from_one() {
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(migration.version as usize, index + 1);
+        }
+        assert_eq!(latest_version(), MIGRATIONS.len() as u32);
+    }
+
+    #[test]
+    fn migrations_apply_in_order_once_and_are_recorded() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 0);
+        assert!(recorded(&conn).unwrap().is_empty());
+
+        let all: Vec<u32> = MIGRATIONS.iter().map(|m| m.version).collect();
+        assert_eq!(migrate(&mut conn, 1_000).unwrap(), all);
+        assert_eq!(current_version(&conn).unwrap(), latest_version());
+        let first = recorded(&conn).unwrap();
+        assert_eq!(first.len(), MIGRATIONS.len());
+        assert_eq!(first[0], (1, "base tables".to_owned(), 1_000));
+
+        assert!(migrate(&mut conn, 2_000).unwrap().is_empty());
+        assert_eq!(recorded(&conn).unwrap(), first);
+    }
+}

@@ -1,0 +1,517 @@
+//! The index: the app's own SQLite database in its data folder (D-93).
+//!
+//! It holds every session and its messages in structured form, so the
+//! transcript, search and stats read from the index alone; the archive and
+//! the stores are needed only to build it. Derived tables can be cleared and
+//! rebuilt without touching the person's own data (NFR-10); see
+//! `schema/0001_base.sql` for how the two are told apart.
+
+mod content;
+pub mod migrations;
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::model::{
+    Message, MessageKind, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates,
+    TokenCounts, Usage,
+};
+
+/// The index's file name in the data folder.
+pub const FILE_NAME: &str = "index.sqlite";
+
+/// The name prefix of every own-data table.
+pub const OWN_DATA_PREFIX: &str = "own_";
+
+/// Why the index could not be opened, read or written.
+#[derive(Debug)]
+pub enum DbError {
+    /// The database was written by a newer version of the app. It is left
+    /// exactly as it was.
+    NewerVersion {
+        /// The database file.
+        path: PathBuf,
+        /// Its schema version.
+        found: u32,
+        /// The newest schema this build reads.
+        supported: u32,
+    },
+    /// SQLite reported an error.
+    Sqlite(rusqlite::Error),
+    /// Stored content could not be encoded or decoded.
+    Content(io::Error),
+}
+
+impl fmt::Display for DbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NewerVersion {
+                path,
+                found,
+                supported,
+            } => write!(
+                f,
+                "The library at {} was written by a newer version of Claudex History \
+                 (schema {found}; this version reads up to {supported}). Update the app to \
+                 open it. The library was left unchanged.",
+                path.display()
+            ),
+            Self::Sqlite(error) => write!(f, "The library database failed: {error}"),
+            Self::Content(error) => write!(f, "A stored message could not be read: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for DbError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NewerVersion { .. } => None,
+            Self::Sqlite(error) => Some(error),
+            Self::Content(error) => Some(error),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sqlite(error)
+    }
+}
+
+impl From<io::Error> for DbError {
+    fn from(error: io::Error) -> Self {
+        Self::Content(error)
+    }
+}
+
+impl From<serde_json::Error> for DbError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Content(error.into())
+    }
+}
+
+/// Where a session's original file stands (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionState {
+    /// Its file is still in the store.
+    SourcePresent,
+    /// Its file is gone; it is served from the archive (D-22).
+    SourceDeleted,
+    /// The person removed it from the app.
+    Removed,
+}
+
+/// How a store was found (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreOrigin {
+    /// The source's default location.
+    Default,
+    /// A location the source was configured to use instead.
+    Relocated,
+    /// A folder the person added in settings (D-67).
+    ExtraFolder,
+}
+
+/// Whether a store's folder is there (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreState {
+    /// The folder exists.
+    Found,
+    /// The folder is gone.
+    Missing,
+}
+
+/// A session as the index holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredSession {
+    /// Its row in the index, which its messages refer to.
+    pub row_id: i64,
+    /// What was read about it.
+    pub session: Session,
+    /// Where its original file stands.
+    pub state: SessionState,
+    /// Its project's row, once resolved.
+    pub project_id: Option<i64>,
+}
+
+/// The app's index database.
+pub struct Index {
+    conn: Connection,
+}
+
+impl Index {
+    /// Opens the index in `data_dir`, creating it on first use.
+    pub fn open_in(data_dir: &Path) -> Result<Self, DbError> {
+        Self::open(&data_dir.join(FILE_NAME))
+    }
+
+    /// Opens the index at `path`, creating it if needed and applying any
+    /// migrations it lacks. A database from a newer version of the app is
+    /// refused before anything is written to it.
+    pub fn open(path: &Path) -> Result<Self, DbError> {
+        let mut conn = Connection::open(path)?;
+        let found = migrations::current_version(&conn)?;
+        let supported = migrations::latest_version();
+        if found > supported {
+            return Err(DbError::NewerVersion {
+                path: path.to_owned(),
+                found,
+                supported,
+            });
+        }
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        migrations::migrate(&mut conn, now_ms())?;
+        Ok(Self { conn })
+    }
+
+    /// Adds `session`, or updates it when its source and id are already
+    /// indexed, and returns its row.
+    pub fn upsert_session(&self, session: &Session, state: SessionState) -> Result<i64, DbError> {
+        let link = session.subagent.as_ref();
+        let row_id = self.conn.query_row(
+            "INSERT INTO sessions (
+                source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
+                agent_description, custom_title, generated_title, first_prompt, folder, folders,
+                branch, models, started, last_active, usage
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            ON CONFLICT (source, session_id) DO UPDATE SET
+                kind = excluded.kind, state = excluded.state,
+                parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
+                agent_type = excluded.agent_type, agent_description = excluded.agent_description,
+                custom_title = excluded.custom_title, generated_title = excluded.generated_title,
+                first_prompt = excluded.first_prompt, folder = excluded.folder,
+                folders = excluded.folders, branch = excluded.branch, models = excluded.models,
+                started = excluded.started, last_active = excluded.last_active,
+                usage = excluded.usage
+            RETURNING id",
+            params![
+                session.source.id(),
+                session.id,
+                to_text(&session.kind),
+                to_text(&state),
+                link.map(|link| &link.parent_id),
+                link.and_then(|link| link.spawned_by.as_ref()),
+                link.and_then(|link| link.agent_type.as_ref()),
+                link.and_then(|link| link.description.as_ref()),
+                session.titles.custom,
+                session.titles.generated,
+                session.titles.first_prompt,
+                session.folder,
+                serde_json::to_string(&session.folders)?,
+                session.branch,
+                serde_json::to_string(&session.models)?,
+                session.started.map(|time| time.timestamp_millis()),
+                session.last_active.map(|time| time.timestamp_millis()),
+                serde_json::to_string(&session.usage)?,
+            ],
+            |row| row.get(0),
+        )?;
+        Ok(row_id)
+    }
+
+    /// The session `id` from `source`, if indexed.
+    pub fn session(&self, source: &Source, id: &str) -> Result<Option<StoredSession>, DbError> {
+        let sql = format!("{SELECT_SESSION} WHERE source = ?1 AND session_id = ?2");
+        let found = self
+            .conn
+            .query_row(&sql, params![source.id(), id], read_session)
+            .optional()?;
+        Ok(found)
+    }
+
+    /// The most recently active sessions, newest first.
+    pub fn sessions_by_last_active(&self, limit: u32) -> Result<Vec<StoredSession>, DbError> {
+        self.sessions(&by_last_active_sql(), params![limit])
+    }
+
+    /// A project's most recently active sessions, newest first.
+    pub fn sessions_by_project(
+        &self,
+        project_id: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredSession>, DbError> {
+        self.sessions(&by_project_sql(), params![project_id, limit])
+    }
+
+    fn sessions(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<StoredSession>, DbError> {
+        let mut statement = self.conn.prepare(sql)?;
+        let sessions = statement
+            .query_map(params, read_session)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(sessions)
+    }
+
+    /// Deletes a session and, with it, its messages.
+    pub fn delete_session(&self, row_id: i64) -> Result<(), DbError> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE id = ?1", [row_id])?;
+        Ok(())
+    }
+
+    /// Puts a session in a project, or in none.
+    pub fn set_session_project(&self, row_id: i64, project_id: Option<i64>) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE sessions SET project_id = ?2 WHERE id = ?1",
+            params![row_id, project_id],
+        )?;
+        Ok(())
+    }
+
+    /// Adds the project rooted at `root_path`, or updates its name and remote,
+    /// and returns its row.
+    pub fn upsert_project(
+        &self,
+        root_path: &str,
+        name: &str,
+        remote: Option<&str>,
+    ) -> Result<i64, DbError> {
+        let row_id = self.conn.query_row(
+            "INSERT INTO projects (root_path, name, remote) VALUES (?1, ?2, ?3)
+            ON CONFLICT (root_path) DO UPDATE SET name = excluded.name, remote = excluded.remote
+            RETURNING id",
+            params![root_path, name, remote],
+            |row| row.get(0),
+        )?;
+        Ok(row_id)
+    }
+
+    /// Adds the store at `path` for `source`, or updates how it was found and
+    /// whether it is there, and returns its row.
+    pub fn upsert_store(
+        &self,
+        source: &Source,
+        path: &str,
+        origin: StoreOrigin,
+        state: StoreState,
+    ) -> Result<i64, DbError> {
+        let row_id = self.conn.query_row(
+            "INSERT INTO stores (source, path, origin, state) VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT (source, path) DO UPDATE SET origin = excluded.origin, state = excluded.state
+            RETURNING id",
+            params![source.id(), path, to_text(&origin), to_text(&state)],
+            |row| row.get(0),
+        )?;
+        Ok(row_id)
+    }
+
+    /// Appends `messages` to a session's, in one transaction. Each keeps its
+    /// order; content is stored compressed when large.
+    pub fn append_messages(
+        &mut self,
+        session_row: i64,
+        messages: &[Message],
+    ) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO messages (
+                    session_id, ord, time, author, context, kind, abandoned, content, compressed,
+                    usage_model, input_tokens, cache_read_tokens, cache_write_tokens,
+                    output_tokens, reasoning_tokens
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            )?;
+            for message in messages {
+                let (content, compressed) = content::encode(&message.kind)?;
+                let usage = message.usage.as_ref();
+                let tokens = usage.map(|usage| usage.tokens);
+                insert.execute(params![
+                    session_row,
+                    message.order,
+                    message.time.map(|time| time.timestamp_millis()),
+                    to_text(&message.author),
+                    message.context.as_ref().map(to_text),
+                    kind_name(&message.kind),
+                    message.abandoned,
+                    content,
+                    compressed,
+                    usage.and_then(|usage| usage.model.as_ref()),
+                    tokens.map(|tokens| tokens.input),
+                    tokens.map(|tokens| tokens.cache_read),
+                    tokens.map(|tokens| tokens.cache_write),
+                    tokens.map(|tokens| tokens.output),
+                    tokens.map(|tokens| tokens.reasoning),
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A session's messages, in order.
+    pub fn messages(&self, session_row: i64) -> Result<Vec<Message>, DbError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT ord, time, author, context, abandoned, content, compressed, usage_model,
+                input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                reasoning_tokens
+            FROM messages WHERE session_id = ?1 ORDER BY ord",
+        )?;
+        let mut rows = statement.query([session_row])?;
+        let mut messages = Vec::new();
+        while let Some(row) = rows.next()? {
+            let content: Vec<u8> = row.get(5)?;
+            let usage = match row.get::<_, Option<u64>>(8)? {
+                None => None,
+                Some(input) => Some(Usage {
+                    model: row.get(7)?,
+                    tokens: TokenCounts {
+                        input,
+                        cache_read: row.get(9)?,
+                        cache_write: row.get(10)?,
+                        output: row.get(11)?,
+                        reasoning: row.get(12)?,
+                    },
+                }),
+            };
+            messages.push(Message {
+                order: row.get(0)?,
+                time: to_time(row.get(1)?),
+                author: from_text(row.get(2)?)?,
+                context: row
+                    .get::<_, Option<String>>(3)?
+                    .map(from_text)
+                    .transpose()?,
+                kind: content::decode(&content, row.get(6)?)?,
+                usage,
+                abandoned: row.get(4)?,
+            });
+        }
+        Ok(messages)
+    }
+
+    /// Empties every derived table, keeping own-data tables and the schema's
+    /// history, so a rebuild can refill the index (NFR-10).
+    pub fn clear_derived(&mut self) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        tx.pragma_update(None, "defer_foreign_keys", true)?;
+        for table in derived_tables(&tx)? {
+            tx.execute(&format!("DELETE FROM \"{table}\""), [])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// The derived tables: every ordinary or virtual table that is neither own
+/// data nor the schema's history. Shadow tables belong to their virtual
+/// table and are cleared through it.
+fn derived_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT name FROM pragma_table_list
+        WHERE schema = 'main' AND type IN ('table', 'virtual')
+            AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+            AND name NOT LIKE ?1 ESCAPE '\\'
+            AND name <> 'migrations'
+        ORDER BY name",
+    )?;
+    let own = format!("{}%", OWN_DATA_PREFIX.replace('_', "\\_"));
+    statement.query_map([own], |row| row.get(0))?.collect()
+}
+
+const SELECT_SESSION: &str = "SELECT id, source, session_id, kind, state, project_id,
+    parent_session_id, spawned_by, agent_type, agent_description, custom_title,
+    generated_title, first_prompt, folder, folders, branch, models, started, last_active, usage
+    FROM sessions";
+
+fn by_last_active_sql() -> String {
+    format!("{SELECT_SESSION} ORDER BY last_active DESC LIMIT ?1")
+}
+
+fn by_project_sql() -> String {
+    format!("{SELECT_SESSION} WHERE project_id = ?1 ORDER BY last_active DESC LIMIT ?2")
+}
+
+fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
+    let subagent = row
+        .get::<_, Option<String>>(6)?
+        .map(|parent_id| -> rusqlite::Result<_> {
+            Ok(SubagentLink {
+                parent_id,
+                spawned_by: row.get(7)?,
+                agent_type: row.get(8)?,
+                description: row.get(9)?,
+            })
+        })
+        .transpose()?;
+    let session = Session {
+        source: Source::from(row.get::<_, String>(1)?),
+        id: row.get(2)?,
+        kind: from_text::<SessionKind>(row.get(3)?)?,
+        subagent,
+        titles: TitleCandidates {
+            custom: row.get(10)?,
+            generated: row.get(11)?,
+            first_prompt: row.get(12)?,
+        },
+        folder: row.get(13)?,
+        folders: from_json(row.get(14)?)?,
+        branch: row.get(15)?,
+        models: from_json(row.get(16)?)?,
+        started: to_time(row.get(17)?),
+        last_active: to_time(row.get(18)?),
+        usage: from_json(row.get(19)?)?,
+    };
+    Ok(StoredSession {
+        row_id: row.get(0)?,
+        session,
+        state: from_text(row.get(4)?)?,
+        project_id: row.get(5)?,
+    })
+}
+
+fn kind_name(kind: &MessageKind) -> &'static str {
+    match kind {
+        MessageKind::Text { .. } => "text",
+        MessageKind::Thinking { .. } => "thinking",
+        MessageKind::ToolCall(_) => "toolCall",
+        MessageKind::ToolResult(_) => "toolResult",
+        MessageKind::Marker(_) => "marker",
+        MessageKind::Unrecognised(_) => "unrecognised",
+    }
+}
+
+/// A fieldless enum as the string it crosses the bridge as.
+fn to_text<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(text)) => text,
+        _ => unreachable!("a fieldless enum serialises as a string"),
+    }
+}
+
+fn from_text<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
+    serde_json::from_value(serde_json::Value::String(text)).map_err(conversion_error)
+}
+
+fn from_json<T: DeserializeOwned>(json: String) -> rusqlite::Result<T> {
+    serde_json::from_str(&json).map_err(conversion_error)
+}
+
+fn conversion_error(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+}
+
+fn to_time(ms: Option<i64>) -> Option<Timestamp> {
+    ms.and_then(Timestamp::from_timestamp_millis)
+}
+
+fn now_ms() -> i64 {
+    Timestamp::from(std::time::SystemTime::now()).timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests;

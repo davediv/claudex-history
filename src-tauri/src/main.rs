@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    claudecode_chat_history_lib::run()
+    claudex_history_lib::run()
 }

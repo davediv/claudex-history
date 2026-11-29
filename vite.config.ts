@@ -1,13 +1,12 @@
 import { defineConfig } from "vite";
-import { sveltekit } from "@sveltejs/kit/vite";
-import { svelteTesting } from "@testing-library/svelte/vite";
-import tailwindcss from "@tailwindcss/vite";
-
+import react from "@vitejs/plugin-react";
+// @ts-expect-error type error without @types/node package
+import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
-  plugins: [sveltekit(), tailwindcss(), svelteTesting()],
+export default defineConfig(() => ({
+  plugins: [react()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -30,19 +29,4 @@ export default defineConfig(async () => ({
       ignored: ["**/src-tauri/**"],
     },
   },
-
-  // Vitest configuration
-  test: {
-    environment: "jsdom",
-    include: ["src/**/*.test.ts"],
-    globals: true,
-    setupFiles: ["./src/lib/test/setup.ts"],
-  },
-
-  // Ensure Vitest uses browser entry points for Svelte
-  resolve: process.env.VITEST
-    ? {
-        conditions: ["browser"],
-      }
-    : undefined,
 }));

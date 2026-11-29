@@ -1,2 +1,0 @@
-{"type":"user","message":{"content":"Hello in multiple languages: 你好 こんにちは 안녕하세요 مرحبا שלום","role":"user"},"timestamp":"2025-01-15T13:00:00Z","uuid":"uuid-u01","sessionId":"session-unicode"}
-{"type":"assistant","message":{"content":"Hello! I see greetings in:\n- Chinese: 你好\n- Japanese: こんにちは\n- Korean: 안녕하세요\n- Arabic: مرحبا\n- Hebrew: שלום\n\nHere's some emoji too: 🌍🎉✨🚀","role":"assistant"},"timestamp":"2025-01-15T13:00:05Z","uuid":"uuid-u02","sessionId":"session-unicode","tokenCount":{"input":30,"output":50}}

@@ -1,25 +1,20 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Claude Code History Viewer",
+  "productName": "claudex-history",
   "version": "0.1.0",
-  "identifier": "com.claudecode.history-viewer",
+  "identifier": "com.div.claudex-history",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "bun run build",
-    "frontendDist": "../build"
+    "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
     "windows": [
       {
-        "label": "main",
-        "title": "Claude Code History Viewer",
+        "title": "claudex-history",
         "width": 800,
-        "height": 600,
-        "resizable": true,
-        "titleBarStyle": "Visible",
-        "theme": "Dark"
+        "height": 600
       }
     ],
     "security": {

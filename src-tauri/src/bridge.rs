@@ -15,8 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
-    DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession, SessionDetail,
-    SessionFilter, SessionPage, Settings, SubagentSummary, Theme, TranscriptPage,
+    DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession, SearchQuery,
+    SearchResults, SessionDetail, SessionFilter, SessionPage, Settings, SubagentSummary, Theme,
+    TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -258,6 +259,62 @@ pub fn rebuild_index(
     read_index(&library, Index::reread_all)?;
     indexing.rescan();
     Ok(())
+}
+
+/// Searches, on a connection to the index of their own, so a newer search
+/// stops the one in flight without touching any other command (NFR-02).
+#[derive(Default)]
+pub struct Searching {
+    /// The number of the newest search asked for.
+    latest: std::sync::atomic::AtomicU64,
+    connection: std::sync::Mutex<Option<Index>>,
+    interrupt: std::sync::Mutex<Option<rusqlite::InterruptHandle>>,
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The messages `query` matches across both sources and every project,
+/// grouped by session and ranked (US-14). `None` when a newer search
+/// replaced it before it finished: its answer would be stale.
+#[tauri::command(async)]
+pub fn search(
+    searching: State<'_, Searching>,
+    library: State<'_, Library>,
+    data_dir: State<'_, DataDir>,
+    query: SearchQuery,
+) -> CommandResult<Option<SearchResults>> {
+    use std::sync::atomic::Ordering;
+    if let Library::Unavailable(reason) = &*library {
+        return Err(CommandError::new(reason.clone()));
+    }
+    let mine = searching.latest.fetch_add(1, Ordering::SeqCst) + 1;
+    // The search in flight, if any, is stale now.
+    if let Some(interrupt) = lock(&searching.interrupt).as_ref() {
+        interrupt.interrupt();
+    }
+    let mut connection = lock(&searching.connection);
+    if searching.latest.load(Ordering::SeqCst) != mine {
+        return Ok(None);
+    }
+    if connection.is_none() {
+        let index = Index::open_in(&data_dir.0)?;
+        *lock(&searching.interrupt) = Some(index.interrupt_handle());
+        *connection = Some(index);
+    }
+    let index = connection.as_ref().expect("opened above");
+    match index.search(&query) {
+        Ok(results) => Ok(Some(results)),
+        Err(DbError::Sqlite(error))
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Every setting, each at its stored value or its default (US-43).
@@ -1053,6 +1110,33 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn the_search_command_answers_on_a_connection_of_its_own() {
+        let (_corpus, data, index) = crate::test_support::indexed_corpus();
+        let app = app(data.path().to_str().unwrap());
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        app.manage(Searching::default());
+        let ask = |text: &str| {
+            search(
+                app.state::<Searching>(),
+                app.state::<Library>(),
+                app.state::<DataDir>(),
+                SearchQuery {
+                    text: text.into(),
+                    filter: SessionFilter::Everything,
+                    order: crate::db::SearchOrder::Relevance,
+                },
+            )
+        };
+        let found = ask("cobalt heron").unwrap().unwrap();
+        assert!(found.groups.len() >= 2);
+        assert!(ask("zzyzx nothing").unwrap().unwrap().groups.is_empty());
+        let json = serde_json::to_value(&found.groups[0]).unwrap();
+        for field in ["session", "hits", "hitCount"] {
+            assert!(json.get(field).is_some(), "a group carries {field}");
+        }
     }
 
     #[test]

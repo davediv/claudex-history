@@ -12,6 +12,7 @@ mod library;
 pub mod migrations;
 mod privacy;
 mod projects;
+mod search;
 mod settings;
 mod subagents;
 mod transcript;
@@ -38,6 +39,9 @@ pub use find::{FindHit, FindPart};
 pub use library::{SessionFilter, SessionPage, SessionRow};
 pub use privacy::{ExcludedProject, RemovedSession};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
+pub use search::{
+    SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, SnippetPiece,
+};
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
 pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
@@ -360,6 +364,12 @@ impl Index {
         migrations::migrate(&mut conn, now_ms())?;
         let folder = path.parent().map(Path::to_owned).unwrap_or_default();
         Ok(Self { conn, folder })
+    }
+
+    /// What stops a statement running on this connection from another
+    /// thread, such as a search a newer one replaces.
+    pub fn interrupt_handle(&self) -> rusqlite::InterruptHandle {
+        self.conn.get_interrupt_handle()
     }
 
     /// The index's connection, for tests that reach past its methods.
@@ -803,6 +813,7 @@ fn insert_messages(
     messages: &[Message],
 ) -> Result<(), DbError> {
     let mut encoder = content::Encoder::new()?;
+    let mut text = conn.prepare_cached(search::INSERT_TEXT)?;
     let mut insert = conn.prepare_cached(
         "INSERT INTO messages (
             session_id, ord, time, author, context, kind, abandoned, content, compressed,
@@ -835,6 +846,7 @@ fn insert_messages(
                 _ => None,
             },
         ])?;
+        search::index_text(&mut text, conn.last_insert_rowid(), message)?;
     }
     Ok(())
 }

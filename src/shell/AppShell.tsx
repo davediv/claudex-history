@@ -1,4 +1,11 @@
-import { type CSSProperties, useCallback, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { type Backend, sessionKey, useBackend, useCommand } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
@@ -11,6 +18,11 @@ import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SettingsIcon, SidebarIcon } from "../ui/icons";
 import { SettingsDialog } from "../settings/Settings";
 import { ExcludeProjectDialog } from "../privacy/ExcludeProjectDialog";
+import type { SearchOrder } from "../bridge/generated/SearchOrder";
+import { hitId, type ListedHit, listedHits } from "../search/hits";
+import { SearchPane } from "../search/SearchPane";
+import { useSearch } from "../search/useSearch";
+import { useIndexStatus } from "./useIndexStatus";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
@@ -35,6 +47,17 @@ function isToggleSidebar(event: KeyboardEvent): boolean {
     !event.altKey &&
     !event.shiftKey &&
     event.key.toLowerCase() === "s"
+  );
+}
+
+/** Cmd+K focuses the search field (D-88). */
+function isFocusSearch(event: KeyboardEvent): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "k"
   );
 }
 
@@ -72,6 +95,22 @@ export function AppShell() {
     /** When it was chosen, for the transcript's timing log (NFR-03). */
     at: number;
   } | null>(null);
+  // A search replaces the list while its field holds text (US-14).
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState<SearchOrder>("relevance");
+  const [activeHit, setActiveHit] = useState(0);
+  const searchField = useRef<HTMLInputElement>(null);
+  const search = useSearch(query, filter, order);
+  const hits = listedHits(search);
+  const searching = query.trim() !== "";
+  const indexing = useIndexStatus()?.running ?? false;
+  // Each new answer starts at its best hit.
+  const answer = search.status === "done" ? search.results : null;
+  const [answered, setAnswered] = useState(answer);
+  if (answer && answered !== answer) {
+    setAnswered(answer);
+    setActiveHit(0);
+  }
   // Kept the same between renders, so the list's rows need not render again.
   const select = useCallback(
     (row: SessionRow) => setSelected({ row, at: performance.now() }),
@@ -105,11 +144,40 @@ export function AppShell() {
       } else if (isOpenSettings(event)) {
         event.preventDefault();
         setSettingsOpen(true);
+      } else if (isFocusSearch(event)) {
+        event.preventDefault();
+        searchField.current?.focus();
+        searchField.current?.select();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  /** Opens the session a hit is in. */
+  function openHit(entry: ListedHit) {
+    select(entry.group.session);
+  }
+
+  /** The search field's keys: arrows move through the hits, Enter opens
+   * one, and Esc clears the search and returns to the list. */
+  function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setQuery("");
+      return;
+    }
+    if (!searching || hits.length === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActiveHit((at) => Math.min(Math.max(at + step, 0), hits.length - 1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const entry = hits[activeHit];
+      if (entry) openHit(entry);
+    }
+  }
 
   function resizePane(pane: "sidebar" | "list", width: number) {
     setLayout((current) => resize(current, pane, width));
@@ -137,7 +205,19 @@ export function AppShell() {
           <label className="shell__search">
             <SearchIcon />
             <span className="visually-hidden">Search</span>
-            <input type="search" placeholder="Search across everything…" />
+            <input
+              ref={searchField}
+              type="search"
+              placeholder="Search across everything…"
+              aria-keyshortcuts="Meta+K"
+              aria-controls={searching ? "search-results" : undefined}
+              aria-activedescendant={
+                searching && hits[activeHit] ? hitId(activeHit) : undefined
+              }
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKeyDown}
+            />
           </label>
           <IconButton
             label="Settings"
@@ -187,16 +267,37 @@ export function AppShell() {
             />
           )}
 
-          <section className="pane pane--list" aria-label="Sessions">
-            <IndexProgress />
-            <SessionList
-              filter={filter}
-              onFilterChange={setFilter}
-              project={project}
-              selected={selected && sessionKey(selected.row)}
-              onSelect={select}
-              onRemove={setRemoving}
-            />
+          <section
+            className="pane pane--list"
+            aria-label={searching ? "Search results" : "Sessions"}
+          >
+            {searching ? (
+              <SearchPane
+                query={query}
+                filter={filter}
+                order={order}
+                onOrderChange={setOrder}
+                state={search}
+                partial={indexing}
+                active={activeHit}
+                onOpen={(entry) => {
+                  setActiveHit(entry.index);
+                  openHit(entry);
+                }}
+              />
+            ) : (
+              <>
+                <IndexProgress />
+                <SessionList
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  project={project}
+                  selected={selected && sessionKey(selected.row)}
+                  onSelect={select}
+                  onRemove={setRemoving}
+                />
+              </>
+            )}
           </section>
           <PaneDivider
             label="Resize session list"

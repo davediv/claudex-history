@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::transcript::shown_query;
 use super::{DbError, Index, each_message};
@@ -14,7 +14,7 @@ use crate::model::{DiffLine, MarkerKind, Message, MessageKind, Source, ToolCall}
 
 /// The part of a message a match is in, as the transcript shows it: the
 /// parts behind a chip open when a match in them is stepped to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum FindPart {
@@ -100,7 +100,7 @@ fn occurrences(text: &str, needle: &str) -> u32 {
 
 /// The text of each part of `message` that the transcript shows, in the
 /// order it shows them.
-fn searchable(message: &Message) -> Vec<(FindPart, Vec<Cow<'_, str>>)> {
+pub(super) fn searchable(message: &Message) -> Vec<(FindPart, Vec<Cow<'_, str>>)> {
     fn one(part: FindPart, text: &str) -> Vec<(FindPart, Vec<Cow<'_, str>>)> {
         vec![(part, vec![Cow::Borrowed(text)])]
     }

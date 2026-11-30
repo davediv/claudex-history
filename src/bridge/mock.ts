@@ -20,6 +20,7 @@ import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { occurrences, outputOf, searchable } from "./messages";
+import { mockSearch } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
 
@@ -567,6 +568,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       excluded = excluded.filter((entry) => entry.root !== root);
       changed();
     },
+
+    search: (query) =>
+      respond(
+        "search",
+        mockSearch(query, {
+          sessions: sessions(),
+          library: library(),
+          transcripts: transcripts(),
+          lists: (row) => lists(query.filter, row),
+        }),
+      ),
 
     settings: () => respond("settings", settings),
 

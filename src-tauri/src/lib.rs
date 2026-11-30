@@ -64,6 +64,7 @@ pub fn run() {
             }
             app.manage(library);
             app.manage(indexer::Indexing::default());
+            app.manage(bridge::Searching::default());
             if open {
                 indexer::watch::start(
                     app.handle(),
@@ -114,7 +115,8 @@ pub fn run() {
             bridge::project_session_count,
             bridge::exclude_project,
             bridge::excluded_projects,
-            bridge::include_project
+            bridge::include_project,
+            bridge::search
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

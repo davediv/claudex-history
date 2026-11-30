@@ -1,7 +1,7 @@
 //! The library's list: the sessions a filter shows, most recently active
 //! first, one page at a time (US-06, US-07).
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use super::{DbError, Index, SessionState, from_text, to_time};
@@ -88,20 +88,27 @@ pub struct SessionPage {
 /// The rows of the list a filter shows (`?1`), newest first, `?2` of them
 /// from `?3` on; sessions active at the same moment keep one order by source
 /// and id, so pages never overlap or skip. `$project` narrows them further.
+/// The columns and tables [`read_row`] reads a row from.
+macro_rules! row_from {
+    () => {
+        "SELECT sessions.source, sessions.session_id, sessions.kind,
+            sessions.custom_title, sessions.generated_title, sessions.first_prompt,
+            sessions.folder, sessions.branch, sessions.last_active,
+            (SELECT count(*) FROM sessions AS child
+                WHERE child.source = sessions.source
+                    AND child.parent_session_id = sessions.session_id
+                    AND child.kind = 'subagent'),
+            projects.id, projects.name, sessions.state
+        FROM sessions
+        LEFT JOIN projects ON projects.id = sessions.project_id"
+    };
+}
+
 macro_rules! rows {
     ($project:literal) => {
         concat!(
-            "SELECT sessions.source, sessions.session_id, sessions.kind,
-                sessions.custom_title, sessions.generated_title, sessions.first_prompt,
-                sessions.folder, sessions.branch, sessions.last_active,
-                (SELECT count(*) FROM sessions AS child
-                    WHERE child.source = sessions.source
-                        AND child.parent_session_id = sessions.session_id
-                        AND child.kind = 'subagent'),
-                projects.id, projects.name, sessions.state
-            FROM sessions
-            LEFT JOIN projects ON projects.id = sessions.project_id
-            WHERE ",
+            row_from!(),
+            " WHERE ",
             listed!(),
             $project,
             " ORDER BY sessions.last_active DESC, sessions.source, sessions.session_id
@@ -113,6 +120,12 @@ macro_rules! rows {
 /// Every project's rows; and one project's (`?4`), read by its index.
 pub(super) const ROWS: &str = rows!("");
 pub(super) const PROJECT_ROWS: &str = rows!(" AND sessions.project_id = ?4");
+/// The row of the session `?2` from the source `?1`.
+const ROW_BY_ID: &str = concat!(
+    row_from!(),
+    " WHERE sessions.source = ?1 AND sessions.session_id = ?2"
+);
+
 /// How many sessions a filter (`?1`) lists in every project, and in one
 /// (`?2`).
 pub(super) const TOTAL: &str = concat!("SELECT count(*) FROM sessions WHERE ", listed!());
@@ -149,6 +162,17 @@ impl Index {
             rows,
             total: self.listed(filter, project)?,
         })
+    }
+
+    /// The session `id` from `source` as the library lists it, whatever its
+    /// kind; `None` when it is not indexed.
+    pub fn session_row_of(&self, source: &Source, id: &str) -> Result<Option<SessionRow>, DbError> {
+        let row = self
+            .conn
+            .prepare_cached(ROW_BY_ID)?
+            .query_row(params![source.id(), id], read_row)
+            .optional()?;
+        Ok(row)
     }
 
     /// How many sessions `filter` lists, in `project` or in all of them.

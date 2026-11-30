@@ -7,6 +7,8 @@ import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
 import type { ProjectList } from "./generated/ProjectList";
 import type { RemovedSession } from "./generated/RemovedSession";
+import type { SearchQuery } from "./generated/SearchQuery";
+import type { SearchResults } from "./generated/SearchResults";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
@@ -193,6 +195,13 @@ export interface Backend {
   /** Includes the excluded project rooted at `root` again. */
   includeProject(root: string): Promise<void>;
 
+  /**
+   * The messages `query` matches across both sources and every project,
+   * grouped by the session the library lists and ranked; null when a newer
+   * search replaced it before it finished.
+   */
+  search(query: SearchQuery): Promise<SearchResults | null>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -246,6 +255,7 @@ export const COMMANDS: Record<Command, string> = {
   excludeProject: "exclude_project",
   excludedProjects: "excluded_projects",
   includeProject: "include_project",
+  search: "search",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

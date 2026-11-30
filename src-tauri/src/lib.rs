@@ -90,7 +90,11 @@ pub fn run() {
             bridge::remove_folder,
             bridge::remove_session,
             bridge::removed_sessions,
-            bridge::restore_session
+            bridge::restore_session,
+            bridge::project_session_count,
+            bridge::exclude_project,
+            bridge::excluded_projects,
+            bridge::include_project
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

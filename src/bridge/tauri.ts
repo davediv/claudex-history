@@ -46,6 +46,10 @@ export function createTauriBackend(): Backend {
     removeSession: (source, id) => call("removeSession", { source, id }),
     removedSessions: () => call("removedSessions"),
     restoreSession: (source, id) => call("restoreSession", { source, id }),
+    projectSessionCount: (project) => call("projectSessionCount", { project }),
+    excludeProject: (project) => call("excludeProject", { project }),
+    excludedProjects: () => call("excludedProjects"),
+    includeProject: (root) => call("includeProject", { root }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     async openUrl(url) {

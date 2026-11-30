@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { sessionKey, useBackend } from "../bridge";
+import type { ExcludedProject } from "../bridge/generated/ExcludedProject";
 import type { RemovedSession } from "../bridge/generated/RemovedSession";
 import { useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
@@ -48,18 +49,20 @@ function RemovedLine({
 
 /**
  * What the person took out of the app (US-40, D-108): removed sessions, each
- * restored from its source file while that is there.
+ * restored from its source file while that is there, and excluded
+ * projects, each included again.
  */
 export function PrivacySection() {
   const backend = useBackend();
   const status = useIndexStatus();
   const [removed, setRemoved] = useState<RemovedSession[] | null>(null);
+  const [excluded, setExcluded] = useState<ExcludedProject[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    backend
-      .removedSessions()
-      .then(setRemoved, (error: Error) => setProblem(error.message));
+    const failed = (error: Error) => setProblem(error.message);
+    backend.removedSessions().then(setRemoved, failed);
+    backend.excludedProjects().then(setExcluded, failed);
   }, [backend]);
   // Listed again as each run ends, and once a session comes back.
   const revision = status ? `${status.running}:${status.written}` : "";
@@ -94,8 +97,46 @@ export function PrivacySection() {
           </p>
         )}
       </div>
+      <div className="settings__row settings__row--stacked">
+        <div className="settings__row-label">Excluded projects</div>
+        <p className="settings__row-description">
+          No session from an excluded project is indexed or archived. Including
+          one reads its sessions again from the source files that still exist.
+        </p>
+        {excluded && excluded.length > 0 ? (
+          <ul className="settings__folders" aria-label="Excluded projects">
+            {excluded.map((project) => (
+              <li key={project.root} className="settings__folder">
+                <span className="settings__folder-state">{project.name}</span>
+                <span
+                  className="settings__folder-path meta"
+                  title={project.root}
+                >
+                  {project.root}
+                </span>
+                <Button
+                  variant="ghost"
+                  aria-label={`Include ${project.name}`}
+                  onClick={() => {
+                    setProblem(null);
+                    backend
+                      .includeProject(project.root)
+                      .then(load, (error: Error) => setProblem(error.message));
+                  }}
+                >
+                  Include
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="settings__row-description">
+            {excluded ? "No project is excluded." : "Loading…"}
+          </p>
+        )}
+      </div>
       {problem && (
-        <NoticeBanner tone="error" title="The session could not be restored">
+        <NoticeBanner tone="error" title="This could not be changed">
           {problem}
         </NoticeBanner>
       )}

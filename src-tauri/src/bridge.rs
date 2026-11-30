@@ -15,8 +15,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
-    DbError, FindHit, Index, Library, ProjectList, RemovedSession, SessionDetail, SessionFilter,
-    SessionPage, Settings, SubagentSummary, Theme, TranscriptPage,
+    DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession, SessionDetail,
+    SessionFilter, SessionPage, Settings, SubagentSummary, Theme, TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -544,6 +544,62 @@ pub fn restore_session(
     if !read_index(&library, |index| index.restore_session(&source, &id))? {
         return Err(CommandError::new(
             "This session is not among those removed.",
+        ));
+    }
+    indexing.rescan();
+    Ok(())
+}
+
+/// How many sessions the project `project` holds, subagents included: the
+/// copies excluding it would delete (D-108).
+#[tauri::command(async)]
+pub fn project_session_count(library: State<'_, Library>, project: i64) -> CommandResult<u32> {
+    read_index(&library, |index| index.project_session_count(project))
+}
+
+/// Keeps the project `project` out of the app (US-39, D-51): the app's
+/// copies of its sessions are deleted, index entries and archive copies
+/// alike, and no session started in its repository, from either source, is
+/// indexed or archived again until it is included. The vendors' files are
+/// not touched (D-20).
+#[tauri::command(async)]
+pub fn exclude_project(
+    library: State<'_, Library>,
+    data_dir: State<'_, DataDir>,
+    indexing: State<'_, Indexing>,
+    project: i64,
+) -> CommandResult<()> {
+    let left = write_index(&library, |index| index.exclude_project(project))?
+        .ok_or_else(|| CommandError::new("This project is not in the library."))?;
+    let archive = Archive::in_data_dir(&data_dir.0);
+    for (source, id) in left {
+        archive.remove(&source, &id).map_err(|error| {
+            CommandError::new(format!(
+                "The project was excluded, but an archive copy could not be deleted: {error}"
+            ))
+        })?;
+    }
+    indexing.rescan();
+    Ok(())
+}
+
+/// The projects the person excluded, most recently first (US-40).
+#[tauri::command(async)]
+pub fn excluded_projects(library: State<'_, Library>) -> CommandResult<Vec<ExcludedProject>> {
+    read_index(&library, Index::excluded_projects)
+}
+
+/// Includes the excluded project rooted at `root` again: its sessions are
+/// indexed again from the source files that still exist (US-40, D-108).
+#[tauri::command(async)]
+pub fn include_project(
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+    root: String,
+) -> CommandResult<()> {
+    if !read_index(&library, |index| index.include_project(&root))? {
+        return Err(CommandError::new(
+            "This project is not among those excluded.",
         ));
     }
     indexing.rescan();

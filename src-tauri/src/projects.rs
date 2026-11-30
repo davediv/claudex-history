@@ -130,6 +130,48 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
+/// The root of the project `folder` puts its sessions in: its repository's
+/// main working folder, a worktree's and a subfolder's included, or the
+/// folder itself outside git; `None` when the folder is not there.
+pub fn project_root(folder: &Path) -> Option<PathBuf> {
+    if !folder.is_dir() {
+        return None;
+    }
+    Some(match find_repository(folder) {
+        Some(repository) => repository.root,
+        None => canonical(folder),
+    })
+}
+
+/// A project kept out of the app, as runs recognise its sessions (D-51).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exclusion {
+    /// Its root.
+    pub root: PathBuf,
+    /// Its repository's remote, if it has one.
+    pub remote: Option<String>,
+}
+
+/// Whether a session started in `folder`, whose source recorded `remote`,
+/// belongs to an excluded project: its project's root is excluded, or, with
+/// the folder gone, its recorded path is inside an excluded root or its
+/// remote is an excluded project's, as it would have joined that project
+/// (D-51, D-95).
+pub fn is_excluded(folder: &str, remote: Option<&str>, exclusions: &[Exclusion]) -> bool {
+    if exclusions.is_empty() {
+        return false;
+    }
+    let path = Path::new(folder);
+    if let Some(root) = project_root(path) {
+        return exclusions.iter().any(|exclusion| exclusion.root == root);
+    }
+    let remote = remote.map(remote_key);
+    exclusions.iter().any(|exclusion| {
+        path.starts_with(&exclusion.root)
+            || remote.is_some() && exclusion.remote.as_deref().map(remote_key) == remote
+    })
+}
+
 /// Puts sessions into projects, remembering where each folder led for as
 /// long as it lives, such as one indexing run: the folder's project, or
 /// `None` when the folder is gone.
@@ -231,6 +273,45 @@ mod tests {
     use crate::test_support::{
         TEST, at, expected_sessions, fixture_repos, indexed_corpus, snapshot, temp_index,
     };
+
+    #[test]
+    fn a_session_folder_is_in_an_excluded_project_by_subfolder_worktree_or_recorded_path() {
+        let root = fixture_repos();
+        let quartz = canonical(&root.join("quartz-app"));
+        let remote = "https://example.com/fixtures/quartz-app.git";
+        let excluded = [Exclusion {
+            root: quartz.clone(),
+            remote: Some(remote.into()),
+        }];
+        for folder in [
+            "quartz-app",
+            "quartz-app/packages/api",
+            "quartz-app-feature",
+        ] {
+            let folder = root.join(folder);
+            assert!(
+                is_excluded(&folder.to_string_lossy(), None, &excluded),
+                "{folder:?}"
+            );
+        }
+        let harbor = root.join("harbor-cli");
+        assert!(!is_excluded(
+            &harbor.to_string_lossy(),
+            Some(remote),
+            &excluded
+        ));
+        // A folder that is gone is placed by its recorded path, or by the
+        // remote that would have joined it to the project (D-95).
+        let gone = quartz.join("deleted/subfolder");
+        assert!(is_excluded(&gone.to_string_lossy(), None, &excluded));
+        assert!(!is_excluded("/elsewhere/quartz-app-copy", None, &excluded));
+        assert!(is_excluded(
+            "/elsewhere/quartz-app-copy",
+            Some("git@example.com:fixtures/quartz-app"),
+            &excluded
+        ));
+        assert!(!is_excluded(&quartz.to_string_lossy(), None, &[]));
+    }
 
     #[test]
     fn project_remotes_compare_by_host_and_path() {

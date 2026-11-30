@@ -7,6 +7,7 @@ import {
   type Unlisten,
 } from "./backend";
 import { BridgeError } from "./error";
+import type { ExcludedProject } from "./generated/ExcludedProject";
 import type { FolderReport } from "./generated/FolderReport";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
@@ -167,11 +168,15 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   let archive = options.archive ?? MOCK_ARCHIVE;
   // Sessions the person removed, most recently first.
   let removed: RemovedSession[] = [];
+  // Projects the person excluded, by id, with what settings list.
+  let excluded: (ExcludedProject & { id: number })[] = [];
+  const allProjects = () => options.projects ?? mockData.projects;
   const library = () =>
     (options.library ?? mockData.library).filter(
       (row) =>
         (!purged || row.state !== "sourceDeleted") &&
-        !removed.some((entry) => sessionKey(entry) === sessionKey(row)),
+        !removed.some((entry) => sessionKey(entry) === sessionKey(row)) &&
+        !excluded.some((project) => project.id === row.projectId),
     );
 
   /** Tells the lists the library changed, as a finished run does. */
@@ -246,12 +251,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     projects(filter) {
       const listed = library().filter((row) => lists(filter, row));
-      const projects = (options.projects ?? mockData.projects).map(
-        (project) => ({
+      const projects = allProjects()
+        .filter((project) => !excluded.some((gone) => gone.id === project.id))
+        .map((project) => ({
           ...project,
           sessions: listed.filter((row) => row.projectId === project.id).length,
-        }),
-      );
+        }));
       return respond("projects", { all: listed.length, projects });
     },
 
@@ -508,6 +513,57 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       }
       await respond("restoreSession", undefined);
       removed = removed.filter((entry) => sessionKey(entry) !== key);
+      changed();
+    },
+
+    projectSessionCount: (project) =>
+      respond(
+        "projectSessionCount",
+        (options.library ?? mockData.library).filter(
+          (row) => row.projectId === project,
+        ).length,
+      ),
+
+    async excludeProject(project) {
+      const found = allProjects().find((entry) => entry.id === project);
+      if (!found || excluded.some((entry) => entry.id === project)) {
+        throw new BridgeError(
+          COMMANDS.excludeProject,
+          "This project is not in the library.",
+        );
+      }
+      await respond("excludeProject", undefined);
+      excluded = [
+        {
+          id: project,
+          root: found.root,
+          name: found.name,
+          excludedAt: new Date().toISOString(),
+        },
+        ...excluded,
+      ];
+      changed();
+    },
+
+    excludedProjects: () =>
+      respond(
+        "excludedProjects",
+        excluded.map(({ root, name, excludedAt }) => ({
+          root,
+          name,
+          excludedAt,
+        })),
+      ),
+
+    async includeProject(root) {
+      if (!excluded.some((entry) => entry.root === root)) {
+        throw new BridgeError(
+          COMMANDS.includeProject,
+          "This project is not among those excluded.",
+        );
+      }
+      await respond("includeProject", undefined);
+      excluded = excluded.filter((entry) => entry.root !== root);
       changed();
     },
 

@@ -173,3 +173,100 @@ describe("removing a session", () => {
     expect(option(TITLE)).toBeTruthy();
   });
 });
+
+function sidebarProject(name: string): HTMLElement | undefined {
+  const sidebar = screen.getByRole("navigation", { name: "Sidebar" });
+  return within(sidebar)
+    .queryAllByRole("button")
+    .find(
+      (button) => button.querySelector(".sidebar__label")?.textContent === name,
+    );
+}
+
+describe("excluding a project", () => {
+  const QUARTZ = mockData.projects.find((p) => p.name === "quartz-app")!;
+  const inQuartz = mockData.library.filter(
+    (row) => row.projectId === QUARTZ.id,
+  );
+
+  it("asks first from the project's context menu, naming the copies it deletes", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+    fireEvent.contextMenu(sidebarProject("quartz-app")!, {
+      clientX: 20,
+      clientY: 200,
+    });
+    await user.click(
+      screen.getByRole("menuitem", { name: "Exclude project…" }),
+    );
+
+    const confirm = screen.getByRole("alertdialog", {
+      name: "Exclude “quartz-app” from Claudex History?",
+    });
+    await waitFor(() =>
+      expect(confirm.textContent).toContain(
+        `copies of ${inQuartz.length} sessions in this project will be deleted`,
+      ),
+    );
+    expect(confirm.textContent).toContain("a subfolder or worktree included");
+    expect(document.activeElement).toBe(
+      within(confirm).getByRole("button", { name: "Cancel" }),
+    );
+    await user.click(within(confirm).getByRole("button", { name: "Exclude" }));
+
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
+    for (const row of inQuartz) {
+      if (row.title) expect(option(row.title)).toBeUndefined();
+    }
+  });
+
+  it("opens the menu from the keyboard, and returns to All when the open project goes", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+    await user.click(sidebarProject("quartz-app")!);
+    expect(sidebarProject("quartz-app")!.getAttribute("aria-current")).toBe(
+      "page",
+    );
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Exclude project…" }),
+    );
+    const confirm = screen.getByRole("alertdialog");
+    await waitFor(() =>
+      expect(
+        (
+          within(confirm).getByRole("button", {
+            name: "Exclude",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    await user.click(within(confirm).getByRole("button", { name: "Exclude" }));
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
+    expect(sidebarProject("All")!.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("is listed in Settings and included again from there", async () => {
+    const user = userEvent.setup();
+    const backend = renderShell();
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+    await backend.excludeProject(QUARTZ.id);
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
+
+    const privacy = await openRemovedSessions(user);
+    const list = await within(privacy).findByRole("list", {
+      name: "Excluded projects",
+    });
+    expect(list.textContent).toContain(QUARTZ.root);
+    await user.click(
+      within(list).getByRole("button", { name: "Include quartz-app" }),
+    );
+    expect(
+      await within(privacy).findByText("No project is excluded."),
+    ).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+  });
+});

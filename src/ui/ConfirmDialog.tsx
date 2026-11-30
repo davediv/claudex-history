@@ -13,6 +13,8 @@ type ConfirmDialogProps = {
   onCancel: () => void;
   /** While the action runs, both buttons wait. */
   busy?: boolean;
+  /** Whether confirming waits on something, such as a count to show. */
+  confirmDisabled?: boolean;
   /** Why the action failed, shown in the dialog. */
   problem?: string | null;
 };
@@ -28,6 +30,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   busy = false,
+  confirmDisabled = false,
   problem,
 }: ConfirmDialogProps) {
   const dialog = useRef<HTMLDivElement>(null);
@@ -57,7 +60,11 @@ export function ConfirmDialog({
           <Button ref={cancel} disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button
+            variant="danger"
+            disabled={busy || confirmDisabled}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </Button>
         </div>

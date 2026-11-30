@@ -1,16 +1,18 @@
-//! Privacy controls: sessions the person took out of the app (US-38,
-//! US-40, D-51, D-108). A removed session and its subagents leave the index,
-//! and are listed in an own-data table that keeps them out of every later
-//! run, relaunch and rebuild until restored.
+//! Privacy controls: sessions and projects the person took out of the app
+//! (US-38, US-39, US-40, D-51, D-108). A removed session and its subagents,
+//! or every session of an excluded project, leave the index and are listed
+//! in an own-data table that keeps them out of every later run, relaunch
+//! and rebuild until restored or included again.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 use super::{DbError, Index, now_ms, to_time};
 use crate::model::{Source, Timestamp, TitleCandidates};
+use crate::projects::Exclusion;
 
 /// A session the person removed, as settings list it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -30,6 +32,19 @@ pub struct RemovedSession {
     /// Whether its source file is still there to index it again from; a
     /// session whose file is gone cannot be restored (D-108).
     pub restorable: bool,
+}
+
+/// A project the person excluded, as settings list it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedProject {
+    /// Its root: its repository's main working folder, or the folder.
+    pub root: String,
+    /// Its name.
+    pub name: String,
+    /// When it was excluded.
+    pub excluded_at: Option<Timestamp>,
 }
 
 /// A session leaving the index as it is removed.
@@ -170,5 +185,117 @@ impl Index {
             )?
             .execute(params![source.id(), id])?;
         Ok(listed)
+    }
+
+    /// How many sessions the project at `project_id` holds, subagents
+    /// included: the copies excluding it deletes.
+    pub fn project_session_count(&self, project_id: i64) -> Result<u32, DbError> {
+        let count = self
+            .conn
+            .prepare_cached("SELECT count(*) FROM sessions WHERE project_id = ?1")?
+            .query_row([project_id], |row| row.get(0))?;
+        Ok(count)
+    }
+
+    /// Keeps the project at `project_id` out of the app (US-39, D-51): it
+    /// is listed as excluded, and its sessions, with their subagents, leave
+    /// the index, as does the project. Returns the sessions that left, by
+    /// source and id, so their archive copies can be deleted; `None` when
+    /// there is no such project.
+    pub fn exclude_project(
+        &mut self,
+        project_id: i64,
+    ) -> Result<Option<Vec<(Source, String)>>, DbError> {
+        let tx = self.conn.transaction()?;
+        let Some((root, name, remote)) = tx
+            .prepare_cached("SELECT root_path, name, remote FROM projects WHERE id = ?1")?
+            .query_row([project_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        tx.execute(
+            "INSERT INTO own_excluded_projects (root_path, name, remote, excluded_at)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT (root_path) DO UPDATE SET excluded_at = excluded.excluded_at",
+            params![root, name, remote, now_ms()],
+        )?;
+        // The project's sessions, and the subagents they started wherever
+        // those were placed.
+        let leaving: Vec<(Source, String)> = tx
+            .prepare(
+                "SELECT source, session_id FROM sessions WHERE project_id = ?1
+                UNION
+                SELECT child.source, child.session_id FROM sessions AS child
+                JOIN sessions AS parent ON parent.source = child.source
+                    AND parent.session_id = child.parent_session_id
+                WHERE parent.project_id = ?1 AND child.kind = 'subagent'",
+            )?
+            .query_map([project_id], |row| {
+                Ok((Source::from(row.get::<_, String>(0)?), row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        {
+            let mut delete =
+                tx.prepare("DELETE FROM sessions WHERE source = ?1 AND session_id = ?2")?;
+            for (source, id) in &leaving {
+                delete.execute(params![source.id(), id])?;
+            }
+        }
+        tx.execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
+        tx.commit()?;
+        Ok(Some(leaving))
+    }
+
+    /// The projects the person excluded, most recently first.
+    pub fn excluded_projects(&self) -> Result<Vec<ExcludedProject>, DbError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT root_path, name, excluded_at FROM own_excluded_projects
+            ORDER BY excluded_at DESC, root_path",
+        )?;
+        let excluded = statement
+            .query_map([], |row| {
+                Ok(ExcludedProject {
+                    root: row.get(0)?,
+                    name: row.get(1)?,
+                    excluded_at: to_time(row.get(2)?),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(excluded)
+    }
+
+    /// The projects excluded, as runs recognise their sessions: what they
+    /// keep out.
+    pub fn exclusions(&self) -> Result<Vec<Exclusion>, DbError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT root_path, remote FROM own_excluded_projects ORDER BY root_path",
+        )?;
+        let exclusions = statement
+            .query_map([], |row| {
+                Ok(Exclusion {
+                    root: PathBuf::from(row.get::<_, String>(0)?),
+                    remote: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(exclusions)
+    }
+
+    /// Lets the project rooted at `root` be indexed again: the next run
+    /// reads its sessions from the source files still there (US-40).
+    /// Whether it was excluded.
+    pub fn include_project(&self, root: &str) -> Result<bool, DbError> {
+        let included = self
+            .conn
+            .prepare_cached("DELETE FROM own_excluded_projects WHERE root_path = ?1")?
+            .execute([root])?;
+        Ok(included > 0)
     }
 }

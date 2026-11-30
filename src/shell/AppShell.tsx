@@ -2,6 +2,7 @@ import { type CSSProperties, useCallback, useEffect, useState } from "react";
 
 import { type Backend, sessionKey, useCommand } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
+import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { SessionList } from "../library/SessionList";
 import { Sidebar } from "../library/Sidebar";
@@ -9,6 +10,7 @@ import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SettingsIcon, SidebarIcon } from "../ui/icons";
 import { SettingsDialog } from "../settings/Settings";
+import { ExcludeProjectDialog } from "../privacy/ExcludeProjectDialog";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
@@ -63,6 +65,8 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The session the person asked to remove, while they confirm (US-38).
   const [removing, setRemoving] = useState<SessionRow | null>(null);
+  // The project the person asked to exclude, while they confirm (US-39).
+  const [excluding, setExcluding] = useState<ProjectSummary | null>(null);
   const [selected, setSelected] = useState<{
     row: SessionRow;
     /** When it was chosen, for the transcript's timing log (NFR-03). */
@@ -153,6 +157,7 @@ export function AppShell() {
               filter={filter}
               project={project}
               onSelectProject={setProject}
+              onExclude={setExcluding}
             />
           </nav>
           {!collapsed && (
@@ -206,6 +211,19 @@ export function AppShell() {
             )}
           </section>
         </div>
+        {excluding && (
+          <ExcludeProjectDialog
+            project={excluding}
+            onCancel={() => setExcluding(null)}
+            onExcluded={(gone) => {
+              setExcluding(null);
+              setProject((current) => (current === gone.id ? null : current));
+              setSelected((current) =>
+                current?.row.projectId === gone.id ? null : current,
+              );
+            }}
+          />
+        )}
         {removing && (
           <RemoveSessionDialog
             session={removing}

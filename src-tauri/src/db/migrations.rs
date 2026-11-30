@@ -65,6 +65,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "removed sessions",
         sql: include_str!("schema/0010_removed_sessions.sql"),
     },
+    Migration {
+        version: 11,
+        name: "excluded projects",
+        sql: include_str!("schema/0011_excluded_projects.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

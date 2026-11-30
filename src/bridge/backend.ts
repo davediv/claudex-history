@@ -1,4 +1,5 @@
 import type { AppInfo } from "./generated/AppInfo";
+import type { ExcludedProject } from "./generated/ExcludedProject";
 import type { FindHit } from "./generated/FindHit";
 import type { FolderReport } from "./generated/FolderReport";
 import type { CoreEvent } from "./generated/CoreEvent";
@@ -173,6 +174,25 @@ export interface Backend {
   /** Indexes a removed session again from its source file. */
   restoreSession(source: Source, id: string): Promise<void>;
 
+  /**
+   * How many sessions the project `project` holds, subagents included: the
+   * copies excluding it deletes.
+   */
+  projectSessionCount(project: number): Promise<number>;
+
+  /**
+   * Keeps the project `project` out of the app: the app's copies of its
+   * sessions are deleted, and no session from its repository is indexed or
+   * archived again until it is included.
+   */
+  excludeProject(project: number): Promise<void>;
+
+  /** The projects excluded, most recently first. */
+  excludedProjects(): Promise<ExcludedProject[]>;
+
+  /** Includes the excluded project rooted at `root` again. */
+  includeProject(root: string): Promise<void>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -222,6 +242,10 @@ export const COMMANDS: Record<Command, string> = {
   removeSession: "remove_session",
   removedSessions: "removed_sessions",
   restoreSession: "restore_session",
+  projectSessionCount: "project_session_count",
+  excludeProject: "exclude_project",
+  excludedProjects: "excluded_projects",
+  includeProject: "include_project",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

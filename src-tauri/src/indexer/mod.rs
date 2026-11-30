@@ -16,6 +16,10 @@
 //! asks for it (`Index::reread_all`): from its file, or, once its source is
 //! deleted, from its archive copy (D-50, D-93, NFR-10).
 //!
+//! A session the person removed is not read again, and one started in a
+//! project they excluded is read only to learn its folder, then left out:
+//! neither is indexed or archived (D-51).
+//!
 //! As it goes, a run puts each session it reads into its project
 //! (`projects.rs`) when its folder is there, so the sidebar fills with the
 //! list, and the rest once every session is read (D-95).
@@ -31,6 +35,8 @@
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod exclude_tests;
 #[cfg(test)]
 mod folders_tests;
 #[cfg(test)]
@@ -59,7 +65,7 @@ use crate::db::{
     ArchiveRead, DbError, FileStamp, Index, ReadState, RecordedRead, SessionState, Settings,
 };
 use crate::model::{MessageKind, Source};
-use crate::projects::Resolver;
+use crate::projects::{Exclusion, Resolver};
 use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
 use stores::{Store, StoreReport};
 
@@ -133,6 +139,8 @@ enum Outcome {
     Read(i64),
     Resumed(i64),
     Unchanged,
+    /// It belongs to an excluded project, and was left out.
+    Excluded,
     Failed(ReadError),
 }
 
@@ -159,10 +167,14 @@ impl RunOptions {
 }
 
 /// What runs remember between them: when each session's file was first
-/// found missing.
+/// found missing, and which files were read and left out as belonging to an
+/// excluded project, so they are not read again until they change or the
+/// excluded projects do.
 #[derive(Debug, Default)]
 pub struct Memory {
     missing_since: HashMap<(Source, String), Instant>,
+    left_out: HashMap<(Source, String), FileStamp>,
+    left_out_for: Vec<Exclusion>,
 }
 
 /// What a run did, and what it left for a later run.
@@ -240,6 +252,11 @@ pub fn index_run(
 
     // A session the person removed is not read again (D-51).
     let removed = index.removed_keys()?;
+    let excluded = index.exclusions()?;
+    if memory.left_out_for != excluded {
+        memory.left_out.clear();
+        memory.left_out_for = excluded.clone();
+    }
     found.retain(|(_, file)| !removed.contains(&(file.source.clone(), file.id.clone())));
     // One copy of each session, whichever store it was found in (D-75), the
     // most recently active first, so the library fills from the top.
@@ -298,7 +315,14 @@ pub fn index_run(
         let state = states
             .get(&file.source)
             .and_then(|states| states.get(&file.id));
-        let row = match index_file(index, store, store_rows[*at], file, state)? {
+        let key = (file.source.clone(), file.id.clone());
+        let stamp = FileStamp::of(file);
+        let outcome = if memory.left_out.get(&key) == Some(&stamp) {
+            Outcome::Excluded
+        } else {
+            index_file(index, store, store_rows[*at], file, state, &excluded)?
+        };
+        let row = match outcome {
             Outcome::Read(row) => {
                 summary.read += 1;
                 resolver.place(index, row)?;
@@ -317,6 +341,12 @@ pub fn index_run(
                     index.set_state(state.row_id, SessionState::SourcePresent)?;
                 }
                 Some(state.row_id)
+            }
+            Outcome::Excluded => {
+                // Not a session of the library's.
+                summary.sessions -= 1;
+                memory.left_out.insert(key, stamp);
+                None
             }
             Outcome::Failed(error) => {
                 eprintln!("Claudex History: {error}");
@@ -473,6 +503,7 @@ fn index_file(
     store_row: i64,
     file: &SessionFile,
     state: Option<&ReadState>,
+    excluded: &[Exclusion],
 ) -> Result<Outcome, DbError> {
     let stamp = FileStamp::of(file);
     // A session an older reader read, or one a rebuild asked for, is read
@@ -508,6 +539,12 @@ fn index_file(
         }
         None => (read.session, read.report),
     };
+    // A session started in an excluded project is left out (D-51).
+    if session.folder.as_deref().is_some_and(|folder| {
+        crate::projects::is_excluded(folder, session.remote.as_deref(), excluded)
+    }) {
+        return Ok(Outcome::Excluded);
+    }
     let row = index.record_read(&RecordedRead {
         session: &session,
         store_row,

@@ -9,11 +9,12 @@
 use std::fmt;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::db::{
     DbError, FindHit, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
-    SubagentSummary, TranscriptPage,
+    Settings, SubagentSummary, Theme, TranscriptPage,
 };
 use crate::indexer::{IndexStatus, Indexing};
 use crate::model::{Message, Source};
@@ -61,13 +62,21 @@ fn read_index<T>(
     library: &Library,
     read: impl FnOnce(&Index) -> Result<T, DbError>,
 ) -> CommandResult<T> {
+    write_index(library, |index| read(index))
+}
+
+/// Runs `write` on the index, as [`read_index`] runs a read.
+fn write_index<T>(
+    library: &Library,
+    write: impl FnOnce(&mut Index) -> Result<T, DbError>,
+) -> CommandResult<T> {
     match library {
         Library::Open(index) => {
             // A command that panicked mid-read leaves the index usable.
-            let index = index
+            let mut index = index
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            Ok(read(&index)?)
+            Ok(write(&mut index)?)
         }
         Library::Unavailable(reason) => Err(CommandError::new(reason.clone())),
     }
@@ -233,6 +242,40 @@ pub fn transcript_find(
     .ok_or_else(not_indexed)
 }
 
+/// Every setting, each at its stored value or its default (US-43).
+#[tauri::command(async)]
+pub fn settings(library: State<'_, Library>) -> CommandResult<Settings> {
+    read_index(&library, Index::settings)
+}
+
+/// Sets each setting `changes` names to its value, all or none, and returns
+/// every setting as it now stands. The app follows the change at once, and
+/// every window hears it in the `settings` event.
+#[tauri::command(async)]
+pub fn update_settings<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    changes: Map<String, Value>,
+) -> CommandResult<Settings> {
+    let settings = write_index(&library, |index| index.update_settings(&changes))?;
+    apply_settings(&app, &settings);
+    let _ = emit(&app, &CoreEvent::Settings(settings.clone()));
+    Ok(settings)
+}
+
+/// Makes the app follow the settings the core acts on: the windows' own
+/// theme, so their title bars match the interface's (D-109).
+pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    let theme = match settings.theme {
+        Theme::Dark => Some(tauri::Theme::Dark),
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::System => None,
+    };
+    for window in app.webview_windows().values() {
+        let _ = window.set_theme(theme);
+    }
+}
+
 /// The events the core sends the interface, each named by its tag and
 /// carrying its payload. The interface's event names and payload types are
 /// generated from this one declaration.
@@ -244,6 +287,8 @@ pub enum CoreEvent {
     Progress(Progress),
     /// Indexing moved on: where it stands now, whole.
     IndexStatus(IndexStatus),
+    /// A setting changed: every setting as it now stands.
+    Settings(Settings),
 }
 
 /// How far a long-running job has got.
@@ -410,6 +455,39 @@ mod tests {
         let error =
             session_page(app.state::<Library>(), SessionFilter::Mine, None, 0, 10).unwrap_err();
         assert_eq!(error.message, "The library is newer.");
+    }
+
+    #[test]
+    fn the_settings_commands_read_and_write_settings_and_announce_the_change() {
+        let (_data, index) = crate::test_support::temp_index();
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        assert_eq!(settings(app.state::<Library>()).unwrap().theme, Theme::Dark);
+        let (sender, received) = mpsc::channel();
+        app.listen("settings", move |event| {
+            sender.send(event.payload().to_owned()).unwrap();
+        });
+        let changes = serde_json::json!({ "theme": "light" });
+        let changed = update_settings(
+            app.handle().clone(),
+            app.state::<Library>(),
+            changes.as_object().unwrap().clone(),
+        )
+        .unwrap();
+        assert_eq!(changed.theme, Theme::Light);
+        assert_eq!(settings(app.state::<Library>()).unwrap(), changed);
+        let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
+        assert_eq!(payload, serde_json::json!({ "theme": "light" }));
+
+        let refused = update_settings(
+            app.handle().clone(),
+            app.state::<Library>(),
+            serde_json::json!({ "theme": 3 })
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        assert!(refused.is_err());
     }
 
     #[test]

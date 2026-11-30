@@ -34,6 +34,21 @@ describe("the Tauri backend", () => {
     });
   });
 
+  it("sends only the settings that change, and returns every setting", async () => {
+    let asked: unknown;
+    mockIPC((command, args) => {
+      asked = { command, args };
+      return { theme: "light" };
+    });
+    await expect(
+      createTauriBackend().updateSettings({ theme: "light" }),
+    ).resolves.toEqual({ theme: "light" });
+    expect(asked).toEqual({
+      command: "update_settings",
+      args: { changes: { theme: "light" } },
+    });
+  });
+
   it("turns a failing command into a typed error with the core's message", async () => {
     mockIPC(() => {
       throw { message: "The data folder is not readable." };

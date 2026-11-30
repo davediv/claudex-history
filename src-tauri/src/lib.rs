@@ -44,6 +44,14 @@ pub fn run() {
             // not by failing to start (DB-P1-001).
             let library = db::Library::open_in(&data_dir);
             let open = library.problem().is_none();
+            if let db::Library::Open(index) = &library
+                && let Ok(settings) = index
+                    .lock()
+                    .map_err(drop)
+                    .and_then(|index| index.settings().map_err(drop))
+            {
+                bridge::apply_settings(app.handle(), &settings);
+            }
             app.manage(library);
             app.manage(indexer::Indexing::default());
             if open {
@@ -65,7 +73,9 @@ pub fn run() {
             bridge::transcript_message,
             bridge::unrecognised_records,
             bridge::subagents,
-            bridge::transcript_find
+            bridge::transcript_find,
+            bridge::settings,
+            bridge::update_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

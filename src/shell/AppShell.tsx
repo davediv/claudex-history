@@ -7,7 +7,9 @@ import { SessionList } from "../library/SessionList";
 import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
-import { SearchIcon, SidebarIcon } from "../ui/icons";
+import { SearchIcon, SettingsIcon, SidebarIcon } from "../ui/icons";
+import { SettingsDialog } from "../settings/Settings";
+import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
 import {
   LIST,
@@ -33,6 +35,17 @@ function isToggleSidebar(event: KeyboardEvent): boolean {
   );
 }
 
+/** Cmd+, opens settings, as in every Mac app (D-109). */
+function isOpenSettings(event: KeyboardEvent): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key === ","
+  );
+}
+
 const libraryProblem = (backend: Backend) => backend.libraryProblem();
 
 /**
@@ -46,6 +59,7 @@ export function AppShell() {
   // The filter governs every list of sessions (D-57); it starts at Mine.
   const [filter, setFilter] = useState<SessionFilter>("mine");
   const [project, setProject] = useState<number | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selected, setSelected] = useState<{
     row: SessionRow;
     /** When it was chosen, for the transcript's timing log (NFR-03). */
@@ -64,6 +78,9 @@ export function AppShell() {
       if (isToggleSidebar(event)) {
         event.preventDefault();
         setLayout(toggleSidebar);
+      } else if (isOpenSettings(event)) {
+        event.preventDefault();
+        setSettingsOpen(true);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -82,100 +99,112 @@ export function AppShell() {
   } as CSSProperties;
 
   return (
-    <div className="shell">
-      <header className="shell__top">
-        <IconButton
-          label={collapsed ? "Show sidebar" : "Hide sidebar"}
-          icon={<SidebarIcon />}
-          aria-expanded={!collapsed}
-          aria-controls="sidebar"
-          aria-keyshortcuts="Control+Meta+S"
-          onClick={() => setLayout(toggleSidebar)}
-        />
-        <label className="shell__search">
-          <SearchIcon />
-          <span className="visually-hidden">Search</span>
-          <input type="search" placeholder="Search across everything…" />
-        </label>
-      </header>
-
-      {library.status === "ready" && library.data && (
-        <div className="shell__notice">
-          <NoticeBanner
-            tone="error"
-            title="Claudex History can't open its library"
-          >
-            {library.data}
-          </NoticeBanner>
-        </div>
-      )}
-
-      <div
-        className="shell__panes"
-        data-sidebar={collapsed ? "collapsed" : "open"}
-        style={widths}
-      >
-        <nav
-          id="sidebar"
-          className="pane pane--sidebar"
-          aria-label="Sidebar"
-          hidden={collapsed}
-        >
-          <Sidebar
-            filter={filter}
-            project={project}
-            onSelectProject={setProject}
+    <SettingsProvider>
+      <div className="shell">
+        <header className="shell__top">
+          <IconButton
+            label={collapsed ? "Show sidebar" : "Hide sidebar"}
+            icon={<SidebarIcon />}
+            aria-expanded={!collapsed}
+            aria-controls="sidebar"
+            aria-keyshortcuts="Control+Meta+S"
+            onClick={() => setLayout(toggleSidebar)}
           />
-        </nav>
-        {!collapsed && (
-          <PaneDivider
-            label="Resize sidebar"
-            width={layout.sidebar}
-            min={SIDEBAR.min}
-            max={SIDEBAR.max}
-            onResize={(width) => resizePane("sidebar", width)}
+          <label className="shell__search">
+            <SearchIcon />
+            <span className="visually-hidden">Search</span>
+            <input type="search" placeholder="Search across everything…" />
+          </label>
+          <IconButton
+            label="Settings"
+            icon={<SettingsIcon />}
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Meta+,"
+            onClick={() => setSettingsOpen(true)}
           />
+        </header>
+
+        {library.status === "ready" && library.data && (
+          <div className="shell__notice">
+            <NoticeBanner
+              tone="error"
+              title="Claudex History can't open its library"
+            >
+              {library.data}
+            </NoticeBanner>
+          </div>
         )}
 
-        <section className="pane pane--list" aria-label="Sessions">
-          <IndexProgress />
-          <SessionList
-            filter={filter}
-            onFilterChange={setFilter}
-            project={project}
-            selected={selected && sessionKey(selected.row)}
-            onSelect={select}
-          />
-        </section>
-        <PaneDivider
-          label="Resize session list"
-          width={layout.list}
-          min={LIST.min}
-          max={LIST.max}
-          onResize={(width) => resizePane("list", width)}
-        />
-
-        <section
-          className="pane pane--detail"
-          aria-label="Transcript"
-          // An open transcript's messages take focus instead.
-          tabIndex={selected ? undefined : 0}
+        <div
+          className="shell__panes"
+          data-sidebar={collapsed ? "collapsed" : "open"}
+          style={widths}
         >
-          {selected ? (
-            <Transcript
-              key={sessionKey(selected.row)}
-              source={selected.row.source}
-              id={selected.row.id}
-              openedAt={selected.at}
+          <nav
+            id="sidebar"
+            className="pane pane--sidebar"
+            aria-label="Sidebar"
+            hidden={collapsed}
+          >
+            <Sidebar
+              filter={filter}
+              project={project}
+              onSelectProject={setProject}
             />
-          ) : (
-            <EmptyState
-              title="No session open"
-              description="Choose a session to read its transcript."
+          </nav>
+          {!collapsed && (
+            <PaneDivider
+              label="Resize sidebar"
+              width={layout.sidebar}
+              min={SIDEBAR.min}
+              max={SIDEBAR.max}
+              onResize={(width) => resizePane("sidebar", width)}
             />
           )}
-        </section>
+
+          <section className="pane pane--list" aria-label="Sessions">
+            <IndexProgress />
+            <SessionList
+              filter={filter}
+              onFilterChange={setFilter}
+              project={project}
+              selected={selected && sessionKey(selected.row)}
+              onSelect={select}
+            />
+          </section>
+          <PaneDivider
+            label="Resize session list"
+            width={layout.list}
+            min={LIST.min}
+            max={LIST.max}
+            onResize={(width) => resizePane("list", width)}
+          />
+
+          <section
+            className="pane pane--detail"
+            aria-label="Transcript"
+            // An open transcript's messages take focus instead.
+            tabIndex={selected ? undefined : 0}
+          >
+            {selected ? (
+              <Transcript
+                key={sessionKey(selected.row)}
+                source={selected.row.source}
+                id={selected.row.id}
+                openedAt={selected.at}
+              />
+            ) : (
+              <EmptyState
+                title="No session open"
+                description="Choose a session to read its transcript."
+              />
+            )}
+          </section>
+        </div>
+        {settingsOpen && (
+          <SettingsDialog onClose={() => setSettingsOpen(false)} />
+        )}
       </div>
-    </div>
+    </SettingsProvider>
   );
 }

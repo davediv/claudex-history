@@ -11,6 +11,7 @@ mod find;
 mod library;
 pub mod migrations;
 mod projects;
+mod settings;
 mod subagents;
 mod transcript;
 
@@ -35,6 +36,7 @@ use crate::reader::{Position, ReadReport, SessionFile};
 pub use find::{FindHit, FindPart};
 pub use library::{SessionFilter, SessionPage, SessionRow};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
+pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
 pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
 
@@ -72,6 +74,8 @@ pub enum DbError {
     Sqlite(rusqlite::Error),
     /// Stored content could not be encoded or decoded.
     Content(io::Error),
+    /// A setting was given a name or value it cannot take; nothing changed.
+    InvalidSetting(String),
 }
 
 impl fmt::Display for DbError {
@@ -90,6 +94,7 @@ impl fmt::Display for DbError {
             ),
             Self::Sqlite(error) => write!(f, "The library database failed: {error}"),
             Self::Content(error) => write!(f, "A stored message could not be read: {error}"),
+            Self::InvalidSetting(reason) => f.write_str(reason),
         }
     }
 }
@@ -97,7 +102,7 @@ impl fmt::Display for DbError {
 impl std::error::Error for DbError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NewerVersion { .. } => None,
+            Self::NewerVersion { .. } | Self::InvalidSetting(_) => None,
             Self::Sqlite(error) => Some(error),
             Self::Content(error) => Some(error),
         }

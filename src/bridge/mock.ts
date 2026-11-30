@@ -13,6 +13,7 @@ import type { ProjectSummary } from "./generated/ProjectSummary";
 import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
+import type { Settings } from "./generated/Settings";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { occurrences, outputOf, searchable } from "./messages";
 import { sessionKey } from "./keys";
@@ -33,6 +34,9 @@ export type MockData = {
   projects: ProjectSummary[];
   transcripts: Record<string, Message[]>;
 };
+
+/** Every setting at its default, as on a fresh install. */
+export const DEFAULT_SETTINGS: Settings = { theme: "dark" };
 
 /** The data the mock serves unless a test gives its own. */
 export const mockData = data as MockData;
@@ -65,6 +69,8 @@ type MockOptions = {
   transcripts?: Record<string, Message[]>;
   /** Serve these sessions, which name the subagents, instead of the corpus's. */
   sessions?: Session[];
+  /** Start from these stored settings instead of the defaults. */
+  settings?: Partial<Settings>;
 };
 
 /** Whether `filter` lists `row`, as the core decides it. */
@@ -121,6 +127,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const library = () => options.library ?? mockData.library;
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
+  let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
+
+  function emit<E extends EventName>(event: E, payload: EventPayloads[E]) {
+    for (const handler of listeners.get(event) ?? []) handler(payload);
+  }
 
   async function respond<T>(command: Command, value: T): Promise<T> {
     const failure = failures.get(command);
@@ -293,6 +304,18 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return respond("transcriptMessage", message);
     },
 
+    settings: () => respond("settings", settings),
+
+    async updateSettings(changes) {
+      const updated = await respond("updateSettings", {
+        ...settings,
+        ...changes,
+      });
+      settings = updated;
+      emit("settings", updated);
+      return updated;
+    },
+
     openUrl: (url) =>
       respond(
         "openUrl",
@@ -307,9 +330,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return () => void handlers.delete(listener);
     },
 
-    emit(event, payload) {
-      for (const handler of listeners.get(event) ?? []) handler(payload);
-    },
+    emit,
 
     fail(command, message) {
       failures.set(command, message);

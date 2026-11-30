@@ -7,6 +7,7 @@ import type { ProjectList } from "./generated/ProjectList";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
+import type { Settings } from "./generated/Settings";
 import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { TranscriptPage } from "./generated/TranscriptPage";
@@ -111,6 +112,15 @@ export interface Backend {
     order: number,
   ): Promise<Message>;
 
+  /** Every setting, each at its stored value or its default. */
+  settings(): Promise<Settings>;
+
+  /**
+   * Sets each setting `changes` names, all or none, and returns every setting
+   * as it now stands. Every window hears the change in the `settings` event.
+   */
+  updateSettings(changes: Partial<Settings>): Promise<Settings>;
+
   /**
    * Opens `url` in the default browser. Only ever called when the person
    * clicks a link: nothing in a transcript is fetched on its own (NFR-07).
@@ -140,5 +150,7 @@ export const COMMANDS: Record<Command, string> = {
   unrecognisedRecords: "unrecognised_records",
   subagents: "subagents",
   transcriptFind: "transcript_find",
+  settings: "settings",
+  updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",
 };

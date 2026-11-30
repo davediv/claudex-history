@@ -104,6 +104,18 @@ export interface Backend {
   ): Promise<FindHit[]>;
 
   /**
+   * Where the message at `order` in the session `id` from `source` is among
+   * those its transcript shows, with `context` or without: how many come
+   * before it.
+   */
+  transcriptPosition(
+    source: Source,
+    id: string,
+    context: boolean,
+    order: number,
+  ): Promise<number>;
+
+  /**
    * The subagents the session `id` from `source` started, each tied to the
    * call that spawned it when found, with its message count.
    */
@@ -256,6 +268,7 @@ export const COMMANDS: Record<Command, string> = {
   excludedProjects: "excluded_projects",
   includeProject: "include_project",
   search: "search",
+  transcriptPosition: "transcript_position",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

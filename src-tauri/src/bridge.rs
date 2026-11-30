@@ -717,6 +717,23 @@ pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
     }
 }
 
+/// Where the message at `order` in the session `id` from `source` is among
+/// those its transcript shows, with `context` or without: how many come
+/// before it, so a search hit opens on it (US-15).
+#[tauri::command(async)]
+pub fn transcript_position(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    context: bool,
+    order: u64,
+) -> CommandResult<u32> {
+    read_index(&library, |index| {
+        index.transcript_position(&source, &id, context, order)
+    })?
+    .ok_or_else(not_indexed)
+}
+
 /// The events the core sends the interface, each named by its tag and
 /// carrying its payload. The interface's event names and payload types are
 /// generated from this one declaration.

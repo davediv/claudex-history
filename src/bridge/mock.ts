@@ -327,13 +327,25 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       );
     },
 
+    async transcriptPosition(source, id, context, order) {
+      const shown = transcriptOf("transcriptPosition", source, id).filter(
+        (message) => shows(context, message),
+      );
+      return respond(
+        "transcriptPosition",
+        shown.filter((message) => message.order < order).length,
+      );
+    },
+
     async subagents(source, id) {
       const parent = transcriptOf("subagents", source, id);
       // Codex ties a subagent to its call by the task name the call returned.
       const tasks = new Map<string, string>();
+      const orders = new Map<string, number>();
       for (const message of parent) {
         const kind = message.kind;
         if (kind.type !== "toolCall" || kind.name !== "agent") continue;
+        orders.set(kind.callId, message.order);
         try {
           const task: unknown = JSON.parse(kind.output?.text ?? "").task_name;
           if (typeof task === "string") tasks.set(task, kind.callId);
@@ -355,18 +367,22 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
               (a.started ?? "").localeCompare(b.started ?? "") ||
               a.id.localeCompare(b.id),
           )
-          .map((session) => ({
-            id: session.id,
-            callId:
+          .map((session) => {
+            const callId =
               session.subagent?.spawnedBy ??
               tasks.get(session.subagent?.task ?? "") ??
-              null,
-            agentType: session.subagent?.agentType ?? null,
-            description: session.subagent?.description ?? null,
-            messages: (transcripts()[sessionKey(session)] ?? []).filter(
-              (message) => message.author !== "context",
-            ).length,
-          })),
+              null;
+            return {
+              id: session.id,
+              callId,
+              callOrder: callId === null ? null : (orders.get(callId) ?? null),
+              agentType: session.subagent?.agentType ?? null,
+              description: session.subagent?.description ?? null,
+              messages: (transcripts()[sessionKey(session)] ?? []).filter(
+                (message) => message.author !== "context",
+              ).length,
+            };
+          }),
       );
     },
 

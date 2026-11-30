@@ -21,7 +21,13 @@ import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
-import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
+import {
+  BEHIND_CHIP,
+  FindContext,
+  type FindState,
+  NO_FIND,
+  type Occurrence,
+} from "./find";
 import { FindBar } from "./FindBar";
 import {
   attemptKey,
@@ -30,6 +36,7 @@ import {
   useChips,
   useSubagents,
 } from "./hooks";
+import { type SearchTarget, TargetContext } from "./target";
 import { useFind } from "./useFind";
 import { recordLabel } from "./tools";
 import "./transcript.css";
@@ -46,6 +53,8 @@ type TranscriptProps = {
   openedAt?: number;
   /** Asks to take the session out of the app (US-38). */
   onRemove?: () => void;
+  /** A message to open on, from a search hit, highlighted (US-15). */
+  target?: SearchTarget | null;
 };
 
 /**
@@ -59,7 +68,9 @@ export function Transcript({
   id,
   openedAt,
   onRemove,
+  target = null,
 }: TranscriptProps) {
+  const backend = useBackend();
   // The open transcript reads again once each indexing run ends.
   const revision = runRevision(useIndexStatus());
   // Injected text stays hidden until asked for (D-77).
@@ -114,6 +125,59 @@ export function Transcript({
   const find = useFind(source, id, context, bringIntoView);
   const { show: showFind } = find;
 
+  // A search hit opens the transcript on its message, highlighted (US-15):
+  // in this session, or in a subagent whose chip it opens (D-80).
+  const [landed, setLanded] = useState<{
+    target: SearchTarget;
+    mark: FindState;
+  } | null>(null);
+  const land = useRef({ bringIntoView, chips, virtualizer });
+  useEffect(() => {
+    land.current = { bringIntoView, chips, virtualizer };
+  });
+  // The virtualizer can scroll once it knows how many messages there are.
+  const counted = pager.total !== null;
+  useEffect(() => {
+    if (!target || !counted) return;
+    let live = true;
+    const failed = () => undefined;
+    if (target.sessionId === id) {
+      backend
+        .transcriptPosition(source, id, context, target.order)
+        .then((index) => {
+          if (!live) return;
+          const active = {
+            index,
+            order: target.order,
+            part: target.part,
+            nth: 0,
+          };
+          setLanded({ target, mark: { needle: target.needle, active } });
+          land.current.bringIntoView(active, target.needle);
+        }, failed);
+    } else if (subagents) {
+      const subagent = [...subagents.values()].find(
+        (summary) => summary.id === target.sessionId,
+      );
+      const callOrder = subagent?.callOrder;
+      if (callOrder === null || callOrder === undefined) return;
+      backend
+        .transcriptPosition(source, id, context, callOrder)
+        .then((index) => {
+          if (!live) return;
+          land.current.chips.reveal(callOrder);
+          land.current.virtualizer.scrollToIndex(index, { align: "start" });
+          setLanded({ target, mark: NO_FIND });
+        }, failed);
+    }
+    return () => {
+      live = false;
+    };
+  }, [backend, source, id, context, target, subagents, counted]);
+  const searchMark =
+    target && landed?.target === target ? landed.mark : NO_FIND;
+  const marked = find.open ? find.state : searchMark;
+
   // Cmd+F finds in the open transcript.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -129,7 +193,7 @@ export function Transcript({
   // Once the current match is on the page, it is scrolled to its middle.
   const scrolledTo = useRef<Occurrence | null>(null);
   useLayoutEffect(() => {
-    const active = find.state.active;
+    const active = marked.active;
     if (!active || scrolledTo.current === active) return;
     const mark = scroller.current?.querySelector("[data-find-active]");
     if (mark) {
@@ -201,37 +265,41 @@ export function Transcript({
         aria-label="Messages"
         hidden={!pager.total}
       >
-        <FindContext value={find.state}>
-          <div
-            className="transcript__rows"
-            style={{ height: virtualizer.getTotalSize() }}
+        <FindContext value={marked}>
+          <TargetContext
+            value={target && target.sessionId !== id ? target : null}
           >
-            {items.map((item) => (
-              <div
-                key={item.key}
-                ref={virtualizer.measureElement}
-                data-index={item.index}
-                className="transcript__row"
-                style={{ transform: `translateY(${item.start}px)` }}
-              >
-                {pager.rowAt(item.index) ? (
-                  <Entry
-                    rows={pager}
-                    index={item.index}
-                    source={source}
-                    chips={chips}
-                    subagents={subagents}
-                  />
-                ) : (
-                  <div
-                    className="transcript__pending"
-                    style={{ height: ESTIMATE }}
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-            ))}
-          </div>
+            <div
+              className="transcript__rows"
+              style={{ height: virtualizer.getTotalSize() }}
+            >
+              {items.map((item) => (
+                <div
+                  key={item.key}
+                  ref={virtualizer.measureElement}
+                  data-index={item.index}
+                  className="transcript__row"
+                  style={{ transform: `translateY(${item.start}px)` }}
+                >
+                  {pager.rowAt(item.index) ? (
+                    <Entry
+                      rows={pager}
+                      index={item.index}
+                      source={source}
+                      chips={chips}
+                      subagents={subagents}
+                    />
+                  ) : (
+                    <div
+                      className="transcript__pending"
+                      style={{ height: ESTIMATE }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </TargetContext>
         </FindContext>
       </div>
     </div>

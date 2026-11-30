@@ -18,6 +18,9 @@ pub struct SubagentSummary {
     pub id: String,
     /// The id of the call in the parent that spawned it, when found.
     pub call_id: Option<String>,
+    /// The order of that call's message in the parent, when found: where a
+    /// search hit inside the subagent opens it (D-80).
+    pub call_order: Option<u64>,
     /// The sort of agent, as the source names it.
     pub agent_type: Option<String>,
     /// What it was asked to do, or its name, in a line.
@@ -53,6 +56,7 @@ impl Index {
                     SubagentSummary {
                         id: row.get(0)?,
                         call_id: row.get(1)?,
+                        call_order: None,
                         agent_type: row.get(2)?,
                         description: row.get(3)?,
                         messages: row.get(4)?,
@@ -61,40 +65,55 @@ impl Index {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        // Codex names a subagent by the task its spawning call returned, not
-        // by the call's id: read those calls only when one needs it.
-        if children
-            .iter()
-            .any(|(child, task)| child.call_id.is_none() && task.is_some())
-        {
-            let tasks = self.spawn_tasks(parent)?;
-            for (child, task) in &mut children {
-                if child.call_id.is_none() {
-                    child.call_id = task.as_ref().and_then(|task| tasks.get(task).cloned());
-                }
+        if children.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let calls = self.spawning_calls(parent)?;
+        for (child, task) in &mut children {
+            // Codex names a subagent by the task its spawning call returned,
+            // not by the call's id.
+            if child.call_id.is_none() {
+                child.call_id = task
+                    .as_ref()
+                    .and_then(|task| calls.tasks.get(task).cloned());
             }
+            child.call_order = child
+                .call_id
+                .as_ref()
+                .and_then(|call| calls.orders.get(call).copied());
         }
         Ok(Some(children.into_iter().map(|(child, _)| child).collect()))
     }
 
-    /// The task name each subagent-spawning call in a session returned, as
-    /// Codex's `spawn_agent` does (`{"task_name": …}`), mapped to the call's
-    /// id.
-    fn spawn_tasks(&self, session_row: i64) -> Result<HashMap<String, String>, DbError> {
+    /// The subagent-spawning calls in a session: each call's message order
+    /// by its id, and the task name each returned, as Codex's `spawn_agent`
+    /// does (`{"task_name": …}`), mapped to the call's id.
+    fn spawning_calls(&self, session_row: i64) -> Result<SpawningCalls, DbError> {
         let mut statement = self.conn.prepare_cached(select_messages!(
             "WHERE session_id = ?1 AND kind = 'toolCall' ORDER BY ord"
         ))?;
-        let calls = read_messages(statement.query([session_row])?)?;
-        Ok(calls
-            .into_iter()
-            .filter_map(|message| match message.kind {
-                MessageKind::ToolCall(call) if call.name == ToolName::Agent => {
-                    Some((task_of(&call)?, call.call_id))
-                }
-                _ => None,
-            })
-            .collect())
+        let mut calls = SpawningCalls::default();
+        for message in read_messages(statement.query([session_row])?)? {
+            let MessageKind::ToolCall(call) = message.kind else {
+                continue;
+            };
+            if call.name != ToolName::Agent {
+                continue;
+            }
+            if let Some(task) = task_of(&call) {
+                calls.tasks.insert(task, call.call_id.clone());
+            }
+            calls.orders.insert(call.call_id, message.order);
+        }
+        Ok(calls)
     }
+}
+
+/// A session's subagent-spawning calls (see [`Index::spawning_calls`]).
+#[derive(Default)]
+struct SpawningCalls {
+    orders: HashMap<String, u64>,
+    tasks: HashMap<String, String>,
 }
 
 /// The task name a spawning call returned, if its output names one.
@@ -162,6 +181,32 @@ mod tests {
             nested[0].call_id.as_deref(),
             Some("call_FX0200000000000003")
         );
+    }
+
+    #[test]
+    fn each_subagent_names_the_order_of_its_spawning_call_in_its_parent() {
+        let (_corpus, _data, index) = indexed_corpus();
+        for (source, parent) in [
+            ("claudeCode", "c1a0de00-0000-4000-8000-000000000001"),
+            ("codex", "c0de0000-0000-7000-8000-000000000001"),
+        ] {
+            let source = Source::from(source.to_owned());
+            let row = index.session_row(&source, parent).unwrap().unwrap();
+            let messages = index.messages(row).unwrap();
+            for child in index.subagents(&source, parent).unwrap().unwrap() {
+                let order = child.call_order.expect("its call is found");
+                let call = messages
+                    .iter()
+                    .find(|message| message.order == order)
+                    .unwrap();
+                match &call.kind {
+                    MessageKind::ToolCall(call) => {
+                        assert_eq!(Some(&call.call_id), child.call_id.as_ref());
+                    }
+                    other => panic!("not a call: {other:?}"),
+                }
+            }
+        }
     }
 
     #[test]

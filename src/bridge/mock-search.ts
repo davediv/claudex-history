@@ -138,21 +138,30 @@ export function mockSearch(
   const rows = new Map(corpus.library.map((row) => [sessionKey(row), row]));
   const groups = new Map<string, SearchGroup>();
 
-  for (const session of corpus.sessions) {
+  const sessions = new Map(
+    corpus.sessions.map((session) => [sessionKey(session), session]),
+  );
+  // Every transcript is searched: a session the corpus does not describe,
+  // such as a generated one, is listed as itself.
+  for (const [key, messages] of Object.entries(corpus.transcripts)) {
+    const split = key.indexOf(":");
+    const source = key.slice(0, split);
+    const id = key.slice(split + 1);
+    const session = sessions.get(key);
     const listedId =
-      session.kind === "subagent" ? session.subagent?.parentId : session.id;
+      session?.kind === "subagent" ? session.subagent?.parentId : id;
     if (!listedId) continue;
-    const row = rows.get(sessionKey({ source: session.source, id: listedId }));
+    const row = rows.get(sessionKey({ source, id: listedId }));
     if (!row || !corpus.lists(row)) continue;
-    for (const message of corpus.transcripts[sessionKey(session)] ?? []) {
+    for (const message of messages) {
       for (const { part, texts } of searchable(message)) {
         const kind = kindOf(message, part);
         if (!kind || !kinds.includes(kind)) continue;
         const text = texts.join("\n");
         if (!patterns.every((pattern) => text.match(pattern))) continue;
         const hit: SearchHit = {
-          sessionId: session.id,
-          inSubagent: session.id !== listedId,
+          sessionId: id,
+          inSubagent: id !== listedId,
           order: message.order,
           part,
           kind,

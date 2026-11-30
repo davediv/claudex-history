@@ -121,6 +121,31 @@ impl Index {
         }))
     }
 
+    /// Where the message at `order` in the session `id` from `source` is
+    /// among the messages its transcript shows, with `context` or without:
+    /// how many shown come before it. `None` when the session is not
+    /// indexed.
+    pub fn transcript_position(
+        &self,
+        source: &Source,
+        id: &str,
+        context: bool,
+        order: u64,
+    ) -> Result<Option<u32>, DbError> {
+        let Some(row) = self.session_row(source, id)? else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "SELECT count(*) FROM messages WHERE session_id = ?1 AND ord < ?2 AND {}",
+            shown(context)
+        );
+        let before = self
+            .conn
+            .prepare_cached(&sql)?
+            .query_row(params![row, order], |row| row.get(0))?;
+        Ok(Some(before))
+    }
+
     /// Up to `limit` of the messages the transcript of the session `id`
     /// from `source` shows, with `context` or without, from `offset` on, and
     /// how many it shows in all. `None` when the session is not indexed.
@@ -243,6 +268,30 @@ mod tests {
             .transcript_page(&CLAUDE, id, false, offset, limit)
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn a_messages_position_is_how_many_shown_messages_come_before_it() {
+        let (_corpus, _data, index) = indexed_corpus();
+        for context in [false, true] {
+            let rows = index
+                .transcript_page(&CLAUDE, MAIN, context, 0, 500)
+                .unwrap()
+                .unwrap()
+                .rows;
+            for (at, entry) in rows.iter().enumerate() {
+                let position = index
+                    .transcript_position(&CLAUDE, MAIN, context, entry.message.order)
+                    .unwrap();
+                assert_eq!(position, Some(at as u32));
+            }
+        }
+        assert_eq!(
+            index
+                .transcript_position(&CLAUDE, "nope", false, 0)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

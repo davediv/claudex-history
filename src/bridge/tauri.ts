@@ -51,6 +51,8 @@ export function createTauriBackend(): Backend {
     excludedProjects: () => call("excludedProjects"),
     includeProject: (root) => call("includeProject", { root }),
     search: (query) => call("search", { query }),
+    transcriptPosition: (source, id, context, order) =>
+      call("transcriptPosition", { source, id, context, order }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     async openUrl(url) {

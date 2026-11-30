@@ -22,6 +22,7 @@ import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import { hitId, type ListedHit, listedHits } from "../search/hits";
 import { SearchPane } from "../search/SearchPane";
 import { useSearch } from "../search/useSearch";
+import type { SearchTarget } from "../transcript/target";
 import { useIndexStatus } from "./useIndexStatus";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
@@ -111,11 +112,14 @@ export function AppShell() {
     setAnswered(answer);
     setActiveHit(0);
   }
+  // The message a search hit opened the transcript on (US-15).
+  const [target, setTarget] = useState<SearchTarget | null>(null);
+  const requests = useRef(0);
   // Kept the same between renders, so the list's rows need not render again.
-  const select = useCallback(
-    (row: SessionRow) => setSelected({ row, at: performance.now() }),
-    [],
-  );
+  const select = useCallback((row: SessionRow) => {
+    setTarget(null);
+    setSelected({ row, at: performance.now() });
+  }, []);
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -154,9 +158,30 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  /** Opens the session a hit is in. */
-  function openHit(entry: ListedHit) {
-    select(entry.group.session);
+  /**
+   * Opens a hit on its message, highlighted: in the open transcript when
+   * the hit is in its session, without reading it again.
+   */
+  function openHit({ group, hit }: ListedHit) {
+    const row = group.session;
+    if (!selected || sessionKey(selected.row) !== sessionKey(row)) {
+      setSelected({ row, at: performance.now() });
+    }
+    requests.current += 1;
+    setTarget({
+      sessionId: hit.sessionId,
+      order: hit.order,
+      part: hit.part,
+      needle:
+        hit.snippet.find((piece) => piece.matched)?.text.toLowerCase() ?? "",
+      request: requests.current,
+    });
+  }
+
+  /** Clears the search, and the highlight it left in the transcript. */
+  function clearSearch() {
+    setQuery("");
+    setTarget(null);
   }
 
   /** The search field's keys: arrows move through the hits, Enter opens
@@ -164,7 +189,7 @@ export function AppShell() {
   function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
-      setQuery("");
+      clearSearch();
       return;
     }
     if (!searching || hits.length === 0) return;
@@ -215,7 +240,10 @@ export function AppShell() {
                 searching && hits[activeHit] ? hitId(activeHit) : undefined
               }
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                if (event.target.value.trim() === "") setTarget(null);
+              }}
               onKeyDown={onSearchKeyDown}
             />
           </label>
@@ -320,6 +348,7 @@ export function AppShell() {
                 id={selected.row.id}
                 openedAt={selected.at}
                 onRemove={() => setRemoving(selected.row)}
+                target={target}
               />
             ) : (
               <EmptyState

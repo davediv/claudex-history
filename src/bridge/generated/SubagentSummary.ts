@@ -13,6 +13,11 @@ id: string,
  */
 callId: string | null, 
 /**
+ * The order of that call's message in the parent, when found: where a
+ * search hit inside the subagent opens it (D-80).
+ */
+callOrder: number | null, 
+/**
  * The sort of agent, as the source names it.
  */
 agentType: string | null, 

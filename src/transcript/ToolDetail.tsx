@@ -6,6 +6,7 @@ import type { ToolOutput } from "../bridge/generated/ToolOutput";
 import { Button } from "../ui/Button";
 import { Diff } from "./Diff";
 import { LongText } from "./LongText";
+import { Marked } from "./Marked";
 import { SessionImage } from "./Markdown";
 import { commandOf, inputText } from "./tools";
 
@@ -39,13 +40,17 @@ export function ToolDetail({
     <div className="tool-detail">
       {command !== null ? (
         <Section title="Command">
-          <pre className="tool-detail__code">$ {command}</pre>
+          <pre className="tool-detail__code">
+            $ <Marked text={command} part="command" />
+          </pre>
         </Section>
       ) : call.edits.length > 0 ? (
         <Diff edits={call.edits} />
       ) : (
         <Section title="Input">
-          <pre className="tool-detail__code">{inputText(call.input)}</pre>
+          <pre className="tool-detail__code">
+            <Marked text={inputText(call.input)} part="input" />
+          </pre>
         </Section>
       )}
       <Output {...output} />
@@ -83,7 +88,7 @@ function Output({ output, outputChars, whole, onShowAll }: CutOutput) {
   return (
     <Section title={failed ? "Output · failed" : "Output"}>
       {shown.text ? (
-        <LongText text={shown.text} />
+        <LongText text={shown.text} part="output" />
       ) : (
         <p className="tool-detail__note">The output is empty.</p>
       )}

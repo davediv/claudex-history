@@ -15,6 +15,7 @@ import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
+import { occurrences, searchable } from "../transcript/find";
 import data from "./mock-data.json";
 
 /**
@@ -68,6 +69,16 @@ type MockOptions = {
 function lists(filter: SessionFilter, row: SessionRow): boolean {
   if (row.kind === "subagent") return false;
   return filter === "everything" || row.kind === filter;
+}
+
+/**
+ * Whether a transcript shows `message`, with `context` or without: without,
+ * only the person's and the agent's messages and the markers between them.
+ */
+function shows(context: boolean, message: Message): boolean {
+  return (
+    context || message.author !== "context" || message.kind.type === "marker"
+  );
 }
 
 /** The most characters of a tool's output a transcript page carries. */
@@ -183,12 +194,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         `${source}:${id}`
       ];
       if (!transcript) throw notIndexed("transcriptPage");
-      const shown = transcript.filter(
-        (message) =>
-          context ||
-          message.author !== "context" ||
-          message.kind.type === "marker",
-      );
+      const shown = transcript.filter((message) => shows(context, message));
       const entries = shown
         .slice(offset, offset + Math.min(limit, MAX_PAGE))
         .map(entry);
@@ -207,6 +213,29 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return respond(
         "unrecognisedRecords",
         transcript.filter((message) => message.kind.type === "unrecognised"),
+      );
+    },
+
+    async transcriptFind(source, id, context, query) {
+      const transcript = (options.transcripts ?? mockData.transcripts)[
+        `${source}:${id}`
+      ];
+      if (!transcript) throw notIndexed("transcriptFind");
+      const needle = query.toLowerCase();
+      const shown = transcript.filter((message) => shows(context, message));
+      return respond(
+        "transcriptFind",
+        shown.flatMap((message, index) =>
+          searchable(message).flatMap(({ part, texts }) => {
+            const count = texts.reduce(
+              (sum, text) => sum + occurrences(text, needle),
+              0,
+            );
+            return count > 0
+              ? [{ index, order: message.order, part, count }]
+              : [];
+          }),
+        ),
       );
     },
 

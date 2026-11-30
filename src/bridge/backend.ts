@@ -1,4 +1,5 @@
 import type { AppInfo } from "./generated/AppInfo";
+import type { FindHit } from "./generated/FindHit";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
@@ -83,6 +84,18 @@ export interface Backend {
   unrecognisedRecords(source: Source, id: string): Promise<Message[]>;
 
   /**
+   * Every place `query` occurs, ignoring case, in the transcript of the
+   * session `id` from `source`, shown with `context` or without: each part of
+   * a message it occurs in, collapsed or off screen, and how often.
+   */
+  transcriptFind(
+    source: Source,
+    id: string,
+    context: boolean,
+    query: string,
+  ): Promise<FindHit[]>;
+
+  /**
    * The subagents the session `id` from `source` started, each tied to the
    * call that spawned it when found, with its message count.
    */
@@ -126,6 +139,7 @@ export const COMMANDS: Record<Command, string> = {
   transcriptMessage: "transcript_message",
   unrecognisedRecords: "unrecognised_records",
   subagents: "subagents",
+  transcriptFind: "transcript_find",
   openUrl: "plugin:opener|open_url",
 };
 

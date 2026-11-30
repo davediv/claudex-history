@@ -10,8 +10,18 @@ import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
+import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { Entry } from "./Entry";
-import { fetchTranscript, useChips, useSubagents } from "./hooks";
+import { BEHIND_CHIP, FindContext, type Occurrence, occurrences } from "./find";
+import { FindBar } from "./FindBar";
+import {
+  attemptKey,
+  attemptStart,
+  fetchTranscript,
+  useChips,
+  useSubagents,
+} from "./hooks";
+import { useFind } from "./useFind";
 import { recordLabel } from "./tools";
 import "./transcript.css";
 
@@ -62,6 +72,55 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
   const shown = pager.rowAt(0) !== undefined;
   useFirstContentLog(shown, openedAt);
 
+  /**
+   * Brings the match stepped to into view: its message scrolled to, the
+   * chip, rewound attempt or cut output it is behind opened (US-13).
+   */
+  function bringIntoView(match: Occurrence) {
+    virtualizer.scrollToIndex(match.index, { align: "center" });
+    void pager.row(match.index).then((entry) => {
+      if (!entry) return;
+      if (BEHIND_CHIP.has(match.part)) chips.reveal(match.order);
+      if (entry.message.abandoned) {
+        chips.reveal(attemptKey(attemptStart(pager, match.index)));
+      }
+      if (
+        match.part === "output" &&
+        entry.outputChars !== null &&
+        !chips.whole.has(match.order) &&
+        match.nth >= occurrences(outputText(entry), find.state.needle)
+      ) {
+        chips.showAll(match.order);
+      }
+    });
+  }
+  const find = useFind(source, id, context, bringIntoView);
+  const { show: showFind } = find;
+
+  // Cmd+F finds in the open transcript.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.metaKey && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        showFind();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showFind]);
+
+  // Once the current match is on the page, it is scrolled to its middle.
+  const scrolledTo = useRef<Occurrence | null>(null);
+  useLayoutEffect(() => {
+    const active = find.state.active;
+    if (!active || scrolledTo.current === active) return;
+    const mark = scroller.current?.querySelector("[data-find-active]");
+    if (mark) {
+      mark.scrollIntoView?.({ block: "center" });
+      scrolledTo.current = active;
+    }
+  });
+
   return (
     <div className="transcript">
       <TranscriptHeader
@@ -72,6 +131,20 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
         onExpandAll={chips.expandAll}
         onCollapseAll={chips.collapseAll}
       />
+      {find.open && (
+        <FindBar
+          query={find.query}
+          onQueryChange={find.setQuery}
+          current={find.current}
+          total={find.matches?.length ?? null}
+          onStep={find.step}
+          onClose={() => {
+            find.close();
+            scroller.current?.focus();
+          }}
+          focusRequest={find.focusRequest}
+        />
+      )}
       {detail && detail.unrecognised + detail.malformed > 0 && (
         <UnreadNotice detail={detail} />
       )}
@@ -100,36 +173,38 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
         aria-label="Messages"
         hidden={!pager.total}
       >
-        <div
-          className="transcript__rows"
-          style={{ height: virtualizer.getTotalSize() }}
-        >
-          {items.map((item) => (
-            <div
-              key={item.key}
-              ref={virtualizer.measureElement}
-              data-index={item.index}
-              className="transcript__row"
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              {pager.rowAt(item.index) ? (
-                <Entry
-                  rows={pager}
-                  index={item.index}
-                  source={source}
-                  chips={chips}
-                  subagents={subagents}
-                />
-              ) : (
-                <div
-                  className="transcript__pending"
-                  style={{ height: ESTIMATE }}
-                  aria-hidden="true"
-                />
-              )}
-            </div>
-          ))}
-        </div>
+        <FindContext value={find.state}>
+          <div
+            className="transcript__rows"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {items.map((item) => (
+              <div
+                key={item.key}
+                ref={virtualizer.measureElement}
+                data-index={item.index}
+                className="transcript__row"
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                {pager.rowAt(item.index) ? (
+                  <Entry
+                    rows={pager}
+                    index={item.index}
+                    source={source}
+                    chips={chips}
+                    subagents={subagents}
+                  />
+                ) : (
+                  <div
+                    className="transcript__pending"
+                    style={{ height: ESTIMATE }}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </FindContext>
       </div>
     </div>
   );
@@ -252,6 +327,14 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
       )}
     </div>
   );
+}
+
+/** The output a transcript entry carries, as far as it was not cut. */
+function outputText({ message }: TranscriptEntry): string {
+  const kind = message.kind;
+  if (kind.type === "toolCall") return kind.output?.text ?? "";
+  if (kind.type === "toolResult") return kind.output.text;
+  return "";
 }
 
 /** The header's facts about the session `id` from `source`, once fetched. */

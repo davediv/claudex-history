@@ -7,6 +7,7 @@
 //! `schema/0001_base.sql` for how the two are told apart.
 
 mod content;
+mod find;
 mod library;
 pub mod migrations;
 mod projects;
@@ -31,6 +32,7 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionFile};
 
+pub use find::{FindHit, FindPart};
 pub use library::{SessionFilter, SessionPage, SessionRow};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
 pub use subagents::SubagentSummary;

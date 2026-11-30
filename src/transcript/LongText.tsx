@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
+
+import type { FindPart } from "../bridge/generated/FindPart";
+import { HitsContext, occurrences } from "./find";
+import { Marked } from "./Marked";
 
 /** How much text is added to the page at a time. */
 const CHUNK = 64 * 1024;
@@ -8,7 +12,8 @@ const CHUNK = 64 * 1024;
  * piece at a time with a pause between pieces, so the interface keeps
  * answering while it fills in.
  */
-export function LongText({ text }: { text: string }) {
+export function LongText({ text, part }: { text: string; part: FindPart }) {
+  const { needle } = useContext(HitsContext);
   const chunks = useMemo(() => {
     const pieces = [];
     for (let at = 0; at < text.length; at += CHUNK) {
@@ -27,7 +32,15 @@ export function LongText({ text }: { text: string }) {
   return (
     <pre className="tool-detail__text" aria-busy={shown < chunks.length}>
       {chunks.slice(0, shown).map((chunk, at) => (
-        <span key={at}>{chunk}</span>
+        <span key={at}>
+          <Marked
+            text={chunk}
+            part={part}
+            offset={chunks
+              .slice(0, at)
+              .reduce((sum, before) => sum + occurrences(before, needle), 0)}
+          />
+        </span>
       ))}
     </pre>
   );

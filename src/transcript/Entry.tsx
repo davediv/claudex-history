@@ -1,11 +1,7 @@
 import type { Source } from "../bridge/generated/Source";
 import type { SubagentSummary } from "../bridge/generated/SubagentSummary";
-import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
-import type { Chips } from "./hooks";
+import { attemptKey, attemptStart, type Chips, type Rows } from "./hooks";
 import { MessageView } from "./MessageView";
-
-/** Where a list's messages come from: those that have arrived, by index. */
-export type Rows = { rowAt(index: number): TranscriptEntry | undefined };
 
 type EntryProps = {
   rows: Rows;
@@ -53,22 +49,4 @@ export function Entry({ rows, index, source, chips, subagents }: EntryProps) {
       }
     />
   );
-}
-
-/**
- * The order of the first message of the rewound attempt the message at
- * `index` belongs to, as far back as its messages have arrived (D-55).
- */
-function attemptStart(rows: Rows, index: number): number {
-  let start = index;
-  while (rows.rowAt(start - 1)?.message.abandoned) start -= 1;
-  return rows.rowAt(start)!.message.order;
-}
-
-/**
- * The key a rewound attempt's open state goes by: apart from its first
- * message's own chip, which goes by that message's order.
- */
-function attemptKey(order: number): number {
-  return -1 - order;
 }

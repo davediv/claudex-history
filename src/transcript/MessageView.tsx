@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useContext, useMemo } from "react";
 
 import type { ContextKind } from "../bridge/generated/ContextKind";
 import type { Marker } from "../bridge/generated/Marker";
@@ -11,7 +11,9 @@ import { formatClock, formatFull } from "../library/time";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
 import { Markdown, SessionImage } from "./Markdown";
+import { FindContext, HitsContext } from "./find";
 import type { ChipBase } from "./hooks";
+import { Marked } from "./Marked";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { ResultDetail, ToolDetail, type Whole } from "./ToolDetail";
 import { type ChipNote, chipNote, noteText, recordLabel } from "./tools";
@@ -90,6 +92,15 @@ export const MessageView = memo(function MessageView({
   const { source } = chip;
   const { message } = entry;
   const kind = message.kind;
+  const { needle, active } = useContext(FindContext);
+  const mine = active?.order === message.order ? active : null;
+  const hits = useMemo(
+    () => ({
+      needle,
+      active: mine && { part: mine.part, nth: mine.nth },
+    }),
+    [needle, mine],
+  );
   // Turn boundaries are plumbing: nothing to read.
   if (
     kind.type === "marker" &&
@@ -129,7 +140,9 @@ export const MessageView = memo(function MessageView({
       {shown && named && <h3 className="message__author">{author}</h3>}
       {shown && (
         <div className="message__body">
-          <MessageBody entry={entry} {...chip} />
+          <HitsContext value={hits}>
+            <MessageBody entry={entry} {...chip} />
+          </HitsContext>
         </div>
       )}
       {message.time && (
@@ -169,7 +182,11 @@ function MessageBody({
     case "text":
       // Injected text is shown as recorded, never rendered as the person's.
       if (message.author === "context") {
-        return <pre className="context-text">{kind.text}</pre>;
+        return (
+          <pre className="context-text">
+            <Marked text={kind.text} part="text" />
+          </pre>
+        );
       }
       return (
         <>
@@ -189,7 +206,11 @@ function MessageBody({
           <Chip expanded={open} onClick={toggle}>
             Thinking
           </Chip>
-          {open && <div className="thinking">{kind.text}</div>}
+          {open && (
+            <div className="thinking">
+              <Marked text={kind.text} part="thinking" />
+            </div>
+          )}
         </>
       );
     case "toolCall": {
@@ -246,7 +267,11 @@ function MessageBody({
           <Chip expanded={open} onClick={toggle}>
             {recordLabel(kind)}
           </Chip>
-          {open && <pre className="context-text">{kind.raw}</pre>}
+          {open && (
+            <pre className="context-text">
+              <Marked text={kind.raw} part="raw" />
+            </pre>
+          )}
         </>
       );
   }
@@ -326,7 +351,11 @@ function MarkerView({
     return (
       <p className="marker">
         <span className="marker__label">Turn stopped</span>
-        {marker.text && <span className="marker__note">{marker.text}</span>}
+        {marker.text && (
+          <span className="marker__note">
+            <Marked text={marker.text} part="text" />
+          </span>
+        )}
       </p>
     );
   }
@@ -337,7 +366,7 @@ function MarkerView({
       </Chip>
       {open && marker.text && (
         <div className="marker__summary">
-          <Markdown text={marker.text} />
+          <Markdown text={marker.text} part="summary" />
         </div>
       )}
     </div>

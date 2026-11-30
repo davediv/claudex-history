@@ -74,7 +74,7 @@ pub struct TranscriptPage {
 const WITHOUT_CONTEXT: &str = "(author <> 'context' OR kind = 'marker')";
 
 /// The condition on messages a transcript shows, with context or without.
-fn shown(context: bool) -> &'static str {
+pub(super) fn shown(context: bool) -> &'static str {
     if context { "1" } else { WITHOUT_CONTEXT }
 }
 

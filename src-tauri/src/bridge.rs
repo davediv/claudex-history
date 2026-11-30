@@ -12,7 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::{
-    DbError, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
+    DbError, FindHit, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
     SubagentSummary, TranscriptPage,
 };
 use crate::indexer::{IndexStatus, Indexing};
@@ -214,6 +214,23 @@ pub fn subagents(
     id: String,
 ) -> CommandResult<Vec<SubagentSummary>> {
     read_index(&library, |index| index.subagents(&source, &id))?.ok_or_else(not_indexed)
+}
+
+/// Every place `query` occurs, ignoring case, in the transcript of the
+/// session `id` from `source`, shown with `context` or without: each message
+/// part it occurs in, collapsed or off screen, and how often (US-13).
+#[tauri::command(async)]
+pub fn transcript_find(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    context: bool,
+    query: String,
+) -> CommandResult<Vec<FindHit>> {
+    read_index(&library, |index| {
+        index.transcript_find(&source, &id, context, &query)
+    })?
+    .ok_or_else(not_indexed)
 }
 
 /// The events the core sends the interface, each named by its tag and

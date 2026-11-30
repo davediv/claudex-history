@@ -71,6 +71,16 @@ export function useChips(source: Source, id: string, base?: ChipBase) {
     [backend, source, id],
   );
 
+  /** Opens the chip at `order`, if it is closed. */
+  const reveal = useCallback((order: number) => {
+    setOpen((state) => {
+      if (state.all !== state.toggled.has(order)) return state;
+      const toggled = new Set(state.toggled);
+      if (!toggled.delete(order)) toggled.add(order);
+      return { ...state, toggled };
+    });
+  }, []);
+
   const all = (value: boolean) =>
     setOpen(({ round }) => ({
       all: value,
@@ -86,6 +96,7 @@ export function useChips(source: Source, id: string, base?: ChipBase) {
     /** What a nested transcript's chips start from and follow. */
     base: useMemo(() => ({ all: allNow, round }), [allNow, round]),
     toggle,
+    reveal,
     whole,
     showAll,
   };
@@ -134,4 +145,25 @@ export function useSubagents(
     };
   }, [backend, source, id]);
   return found?.key === `${source}:${id}` ? found.byCall : null;
+}
+
+/** Where a list's messages come from: those that have arrived, by index. */
+export type Rows = { rowAt(index: number): TranscriptEntry | undefined };
+
+/**
+ * The order of the first message of the rewound attempt the message at
+ * `index` belongs to, as far back as its messages have arrived (D-55).
+ */
+export function attemptStart(rows: Rows, index: number): number {
+  let start = index;
+  while (rows.rowAt(start - 1)?.message.abandoned) start -= 1;
+  return rows.rowAt(start)!.message.order;
+}
+
+/**
+ * The key a rewound attempt's open state goes by: apart from its first
+ * message's own chip, which goes by that message's order.
+ */
+export function attemptKey(order: number): number {
+  return -1 - order;
 }

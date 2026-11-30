@@ -4,6 +4,7 @@ import type { Source } from "../bridge/generated/Source";
 import { usePager } from "../bridge/pager";
 import { Button } from "../ui/Button";
 import { Entry } from "./Entry";
+import { FindContext, type FindState } from "./find";
 import {
   type ChipBase,
   fetchTranscript,
@@ -13,6 +14,8 @@ import {
 
 /** The messages a nested transcript fetches, and shows, at a time. */
 const NESTED_PAGE = 100;
+
+const NO_FIND: FindState = { needle: "", active: null };
 
 /**
  * A subagent's transcript, opened in place inside its parent's (US-11,
@@ -53,21 +56,26 @@ export function SubagentTranscript({
   }
 
   return (
-    <section className="subagent" aria-label="Subagent transcript">
-      {pager.total === null && !pager.error && (
-        <p className="tool-detail__note">Loading the subagent’s transcript…</p>
-      )}
-      {pager.total === null && pager.error && (
-        <p className="tool-detail__note" role="alert">
-          The subagent’s transcript could not be loaded: {pager.error.message}
-        </p>
-      )}
-      {entries}
-      {total > shown && (
-        <Button onClick={() => setLimit((count) => count + NESTED_PAGE)}>
-          Show {Math.min(NESTED_PAGE, total - shown)} more messages
-        </Button>
-      )}
-    </section>
+    // Find steps through its parent's messages only.
+    <FindContext value={NO_FIND}>
+      <section className="subagent" aria-label="Subagent transcript">
+        {pager.total === null && !pager.error && (
+          <p className="tool-detail__note">
+            Loading the subagent’s transcript…
+          </p>
+        )}
+        {pager.total === null && pager.error && (
+          <p className="tool-detail__note" role="alert">
+            The subagent’s transcript could not be loaded: {pager.error.message}
+          </p>
+        )}
+        {entries}
+        {total > shown && (
+          <Button onClick={() => setLimit((count) => count + NESTED_PAGE)}>
+            Show {Math.min(NESTED_PAGE, total - shown)} more messages
+          </Button>
+        )}
+      </section>
+    </FindContext>
   );
 }

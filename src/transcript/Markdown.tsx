@@ -2,14 +2,17 @@
 // raw HTML stays text, no image is fetched from the network, and a link opens
 // in the default browser only when clicked (NFR-07).
 
-import { type MouseEvent, memo, type ReactNode } from "react";
+import { type MouseEvent, memo, type ReactNode, useContext } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 import { useBackend } from "../bridge";
+import type { FindPart } from "../bridge/generated/FindPart";
 import type { Image } from "../bridge/generated/Image";
+import { HitsContext } from "./find";
+import { rehypeMark } from "./rehype-mark";
 
 /** A link that opens in the default browser, and only when clicked. */
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
@@ -64,15 +67,31 @@ type MarkdownProps = {
   text: string;
   /** Keep single line breaks, as typed. */
   typed?: boolean;
+  /** The part of its message the text is, for find's marks. */
+  part?: FindPart;
 };
 
 /** `text` from a session, as safe Markdown with highlighted code. */
-export const Markdown = memo(function Markdown({ text, typed }: MarkdownProps) {
+export const Markdown = memo(function Markdown({
+  text,
+  typed,
+  part = "text",
+}: MarkdownProps) {
+  const { needle, active } = useContext(HitsContext);
+  const plugins: Options["rehypePlugins"] = needle
+    ? [
+        rehypeHighlight,
+        [
+          rehypeMark,
+          { needle, active: active?.part === part ? active.nth : -1 },
+        ],
+      ]
+    : rehypePlugins;
   return (
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={typed ? PERSON : AGENT}
-        rehypePlugins={rehypePlugins}
+        rehypePlugins={plugins}
         components={components}
       >
         {text}

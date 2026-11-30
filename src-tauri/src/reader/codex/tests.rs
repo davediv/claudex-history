@@ -2,9 +2,8 @@
 //! generated rollouts. The fixture store is read in place and never written;
 //! tests that change a store work on a copy in a temporary folder.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs::{self, File};
-use std::hash::{DefaultHasher, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -17,6 +16,7 @@ use crate::model::{
     TokenCounts, ToolName, ToolStatus, UnrecognisedReason,
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
+use crate::test_support::{copy_tree, fixtures, snapshot};
 
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 const SUBAGENT: &str = "c0de0000-0000-7000-8000-000000000002";
@@ -28,10 +28,6 @@ const ARCHIVED: &str = "c0de0000-0000-7000-8000-000000000008";
 const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
 const LEGACY: &str = "c0de0000-0000-7000-8000-000000000010";
 const GHOST: &str = "c0de0000-0000-7000-8000-000000000099";
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
-}
 
 /// The fixture Codex store, read in place.
 fn store() -> PathBuf {
@@ -99,20 +95,6 @@ fn after_lines(records: &[u8], count: usize) -> u64 {
     end as u64
 }
 
-/// Copies the folder tree at `from` into `to`.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
 /// A copy of the fixture store in a temporary folder, to change freely.
 fn store_copy() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -120,38 +102,8 @@ fn store_copy() -> tempfile::TempDir {
     dir
 }
 
-/// Each path under a folder, with its content hash (files only) and modified
-/// time.
-type Snapshot = BTreeMap<PathBuf, (Option<u64>, SystemTime)>;
-
 /// A message kind's name in the fixture figures, and how to tell it.
 type KindFigure = (&'static str, fn(&MessageKind) -> bool);
-
-/// Every file and folder under `root`, with a hash of each file's content
-/// and each entry's modified time: two snapshots differ when anything was
-/// created, changed or deleted there (NFR-01).
-fn snapshot(root: &Path) -> Snapshot {
-    fn visit(root: &Path, dir: &Path, into: &mut Snapshot) {
-        let metadata = fs::metadata(dir).unwrap();
-        let relative = dir.strip_prefix(root).unwrap().to_owned();
-        into.insert(relative, (None, metadata.modified().unwrap()));
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                visit(root, &path, into);
-            } else {
-                let mut hasher = DefaultHasher::new();
-                hasher.write(&fs::read(&path).unwrap());
-                let modified = fs::metadata(&path).unwrap().modified().unwrap();
-                let relative = path.strip_prefix(root).unwrap().to_owned();
-                into.insert(relative, (Some(hasher.finish()), modified));
-            }
-        }
-    }
-    let mut entries = BTreeMap::new();
-    visit(root, root, &mut entries);
-    entries
-}
 
 /// Messages other than malformed lines, which the fixture figures leave out.
 fn counted(read: &SessionRead) -> Vec<&Message> {

@@ -13,6 +13,7 @@ import {
   SIDEBAR,
   toggleSidebar,
 } from "./layout";
+import { IndexProgress } from "./IndexProgress";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
@@ -131,6 +132,7 @@ export function AppShell() {
         )}
 
         <section className="pane pane--list" aria-label="Sessions" tabIndex={0}>
+          <IndexProgress />
           <EmptyState
             title="No sessions yet"
             description="Sessions from Claude Code and Codex appear here once they are indexed."

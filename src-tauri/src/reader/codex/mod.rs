@@ -97,7 +97,7 @@ impl Reader for CodexReader {
         let mut sessions: BTreeMap<String, SessionFile> = BTreeMap::new();
         walk_rollouts(folder, &mut |file| {
             match sessions.get(&file.id) {
-                Some(kept) if !preferred(&file, kept) => {}
+                Some(kept) if !file.is_preferred_to(kept) => {}
                 _ => {
                     sessions.insert(file.id.clone(), file);
                 }
@@ -136,12 +136,6 @@ impl Reader for CodexReader {
             offset: lines.offset(),
         })
     }
-}
-
-/// Whether `file` is preferred over `kept`, a listing of the same session:
-/// plain over compressed, then newer (D-75). On a tie the one kept stays.
-fn preferred(file: &SessionFile, kept: &SessionFile) -> bool {
-    (!file.compressed, file.modified) > (!kept.compressed, kept.modified)
 }
 
 /// The store a rollout belongs to: the folder holding `sessions/` or

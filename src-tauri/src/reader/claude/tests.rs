@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -19,7 +18,8 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    GENERATED_FOLDER, GeneratedSession, MemoryUse, measure_memory, write_claude_session,
+    GENERATED_FOLDER, GeneratedSession, MemoryUse, copy_tree, fixtures, measure_memory, snapshot,
+    write_claude_session,
 };
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
@@ -36,12 +36,12 @@ const MB: usize = 1024 * 1024;
 
 /// The fixture Claude Code store.
 fn store() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/claude")
+    fixtures().join("claude")
 }
 
 /// The figures the fixture README gives for each Claude Code session.
 fn figures() -> Vec<Value> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/expected.json");
+    let path = fixtures().join("expected.json");
     let expected: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     expected["sessions"]
         .as_array()
@@ -190,47 +190,6 @@ fn tool_result(uuid: &str, parent: &str, call: &str, text: &str) -> Value {
         Some(parent),
         json!({ "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": call, "content": text }] } }),
     )
-}
-
-/// Copies `from` into `to`, recursively.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// Every file under `folder` with its size, modified time and content hash.
-fn snapshot(folder: &Path) -> BTreeMap<PathBuf, (u64, SystemTime, u64)> {
-    let mut files = BTreeMap::new();
-    let mut folders = vec![folder.to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                let metadata = fs::metadata(&path).unwrap();
-                let mut hasher = DefaultHasher::new();
-                fs::read(&path).unwrap().hash(&mut hasher);
-                files.insert(
-                    path,
-                    (
-                        metadata.len(),
-                        metadata.modified().unwrap(),
-                        hasher.finish(),
-                    ),
-                );
-            }
-        }
-    }
-    files
 }
 
 #[test]

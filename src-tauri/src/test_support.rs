@@ -46,8 +46,68 @@ pub fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
         .expect("mock app")
 }
 
+pub use folders::{copy_tree, fixtures, snapshot};
 pub use generated::{GENERATED_FOLDER, GeneratedSession, write_claude_session};
 pub use memory::{MemoryUse, measure_memory};
+
+/// The fixture corpus, and folder trees to copy and compare.
+mod folders {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::hash::{DefaultHasher, Hasher};
+    use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
+
+    /// The fixture corpus (`fixtures/` at the repository root). Tests read
+    /// it in place and never write there; copy it to change it.
+    pub fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
+    }
+
+    /// Copies the folder tree at `from` into `to`.
+    pub fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Each path under a folder, with its content hash (files only) and
+    /// modified time.
+    pub type Snapshot = BTreeMap<PathBuf, (Option<u64>, SystemTime)>;
+
+    /// Every file and folder under `root`, with a hash of each file's
+    /// content and each entry's modified time: two snapshots differ when
+    /// anything was created, changed or deleted there (NFR-01).
+    pub fn snapshot(root: &Path) -> Snapshot {
+        fn visit(root: &Path, dir: &Path, into: &mut Snapshot) {
+            let metadata = fs::metadata(dir).unwrap();
+            let relative = dir.strip_prefix(root).unwrap().to_owned();
+            into.insert(relative, (None, metadata.modified().unwrap()));
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(root, &path, into);
+                } else {
+                    let mut hasher = DefaultHasher::new();
+                    hasher.write(&fs::read(&path).unwrap());
+                    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+                    let relative = path.strip_prefix(root).unwrap().to_owned();
+                    into.insert(relative, (Some(hasher.finish()), modified));
+                }
+            }
+        }
+        let mut entries = BTreeMap::new();
+        visit(root, root, &mut entries);
+        entries
+    }
+}
 
 /// Heap use per thread, for tests that assert how much memory a read holds
 /// (NFR-11).

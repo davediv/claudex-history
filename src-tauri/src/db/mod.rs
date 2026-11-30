@@ -24,6 +24,7 @@ use crate::model::{
     Message, MessageKind, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates,
     TokenCounts, Usage,
 };
+use crate::reader::{Position, ReadReport, SessionFile};
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
@@ -109,6 +110,7 @@ pub enum SessionState {
 
 /// How a store was found (§5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum StoreOrigin {
     /// The source's default location.
@@ -121,6 +123,7 @@ pub enum StoreOrigin {
 
 /// Whether a store's folder is there (§5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum StoreState {
     /// The folder exists.
@@ -140,6 +143,77 @@ pub struct StoredSession {
     pub state: SessionState,
     /// Its project's row, once resolved.
     pub project_id: Option<i64>,
+}
+
+/// A store as the index records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredStore {
+    /// The source whose sessions it holds.
+    pub source: Source,
+    /// Its folder.
+    pub path: String,
+    /// How it was found.
+    pub origin: StoreOrigin,
+    /// Whether its folder was there when last looked at.
+    pub state: StoreState,
+    /// How many sessions it held when last listed.
+    pub sessions: u64,
+}
+
+/// Which file a session was read from, as it was then: when the file still
+/// matches, it has nothing new to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStamp {
+    /// Where the file is.
+    pub path: String,
+    /// Its size on disk, in bytes.
+    pub size: u64,
+    /// When it was last modified, in milliseconds since the Unix epoch.
+    pub modified: i64,
+}
+
+impl FileStamp {
+    /// The stamp of a listed session file.
+    pub fn of(file: &SessionFile) -> Self {
+        Self {
+            path: file.path.to_string_lossy().into_owned(),
+            size: file.size,
+            modified: file.modified.timestamp_millis(),
+        }
+    }
+}
+
+/// How far a session has been read, and from which file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadState {
+    /// The session's row.
+    pub row_id: i64,
+    /// The file it was last read from; `None` before its first read.
+    pub file: Option<FileStamp>,
+    /// Where the next read of that file resumes.
+    pub position: Position,
+    /// The records its reads so far could not read.
+    pub report: ReadReport,
+}
+
+/// One read of a session file, to record (see [`Index::record_read`]).
+#[derive(Debug, Clone, Copy)]
+pub struct RecordedRead<'a> {
+    /// The session as now known, every read so far folded together.
+    pub session: &'a Session,
+    /// The store its file was listed in.
+    pub store_row: Option<i64>,
+    /// The file it was read from.
+    pub file: &'a SessionFile,
+    /// The messages this read found.
+    pub messages: &'a [Message],
+    /// Where the next read resumes.
+    pub position: Position,
+    /// The records every read so far could not read.
+    pub report: ReadReport,
+    /// Whether this read started over, so the messages stored before it are
+    /// replaced rather than added to.
+    pub replace: bool,
 }
 
 /// The index as the app holds it: open, or unavailable with the reason the
@@ -206,47 +280,7 @@ impl Index {
     /// Adds `session`, or updates it when its source and id are already
     /// indexed, and returns its row.
     pub fn upsert_session(&self, session: &Session, state: SessionState) -> Result<i64, DbError> {
-        let link = session.subagent.as_ref();
-        let row_id = self.conn.prepare_cached(
-            "INSERT INTO sessions (
-                source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
-                agent_description, custom_title, generated_title, first_prompt, folder, folders,
-                branch, models, started, last_active, usage
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-            ON CONFLICT (source, session_id) DO UPDATE SET
-                kind = excluded.kind, state = excluded.state,
-                parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
-                agent_type = excluded.agent_type, agent_description = excluded.agent_description,
-                custom_title = excluded.custom_title, generated_title = excluded.generated_title,
-                first_prompt = excluded.first_prompt, folder = excluded.folder,
-                folders = excluded.folders, branch = excluded.branch, models = excluded.models,
-                started = excluded.started, last_active = excluded.last_active,
-                usage = excluded.usage
-            RETURNING id",
-        )?.query_row(
-            params![
-                session.source.id(),
-                session.id,
-                to_text(&session.kind),
-                to_text(&state),
-                link.map(|link| &link.parent_id),
-                link.and_then(|link| link.spawned_by.as_ref()),
-                link.and_then(|link| link.agent_type.as_ref()),
-                link.and_then(|link| link.description.as_ref()),
-                session.titles.custom,
-                session.titles.generated,
-                session.titles.first_prompt,
-                session.folder,
-                serde_json::to_string(&session.folders)?,
-                session.branch,
-                serde_json::to_string(&session.models)?,
-                session.started.map(|time| time.timestamp_millis()),
-                session.last_active.map(|time| time.timestamp_millis()),
-                serde_json::to_string(&session.usage)?,
-            ],
-            |row| row.get(0),
-        )?;
-        Ok(row_id)
+        upsert_session(&self.conn, session, state)
     }
 
     /// The session `id` from `source`, if indexed.
@@ -320,27 +354,56 @@ impl Index {
         Ok(row_id)
     }
 
-    /// Adds the store at `path` for `source`, or updates how it was found and
-    /// whether it is there, and returns its row.
+    /// Adds the store at `path` for `source`, or updates how it was found,
+    /// whether it is there and how many sessions it holds, and returns its
+    /// row.
     pub fn upsert_store(
         &self,
         source: &Source,
         path: &str,
         origin: StoreOrigin,
         state: StoreState,
+        sessions: u64,
     ) -> Result<i64, DbError> {
         let row_id = self
             .conn
             .prepare_cached(
-                "INSERT INTO stores (source, path, origin, state) VALUES (?1, ?2, ?3, ?4)
-                ON CONFLICT (source, path) DO UPDATE SET origin = excluded.origin, state = excluded.state
+                "INSERT INTO stores (source, path, origin, state, session_count)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT (source, path) DO UPDATE SET origin = excluded.origin,
+                    state = excluded.state, session_count = excluded.session_count
                 RETURNING id",
             )?
             .query_row(
-                params![source.id(), path, to_text(&origin), to_text(&state)],
+                params![
+                    source.id(),
+                    path,
+                    to_text(&origin),
+                    to_text(&state),
+                    sessions
+                ],
                 |row| row.get(0),
             )?;
         Ok(row_id)
+    }
+
+    /// Every store recorded, by source and folder.
+    pub fn stores(&self) -> Result<Vec<StoredStore>, DbError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT source, path, origin, state, session_count FROM stores ORDER BY source, path",
+        )?;
+        let stores = statement
+            .query_map([], |row| {
+                Ok(StoredStore {
+                    source: Source::from(row.get::<_, String>(0)?),
+                    path: row.get(1)?,
+                    origin: from_text(row.get(2)?)?,
+                    state: from_text(row.get(3)?)?,
+                    sessions: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(stores)
     }
 
     /// Appends `messages` to a session's, in one transaction. Each keeps its
@@ -350,41 +413,80 @@ impl Index {
         session_row: i64,
         messages: &[Message],
     ) -> Result<(), DbError> {
-        let mut encoder = content::Encoder::new()?;
         let tx = self.conn.transaction()?;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO messages (
-                    session_id, ord, time, author, context, kind, abandoned, content, compressed,
-                    usage_model, input_tokens, cache_read_tokens, cache_write_tokens,
-                    output_tokens, reasoning_tokens
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            )?;
-            for message in messages {
-                let (content, compressed) = encoder.encode(&message.kind)?;
-                let usage = message.usage.as_ref();
-                let tokens = usage.map(|usage| usage.tokens);
-                insert.execute(params![
-                    session_row,
-                    message.order,
-                    message.time.map(|time| time.timestamp_millis()),
-                    to_text(&message.author),
-                    message.context.as_ref().map(to_text),
-                    kind_name(&message.kind),
-                    message.abandoned,
-                    content,
-                    compressed,
-                    usage.and_then(|usage| usage.model.as_ref()),
-                    tokens.map(|tokens| tokens.input),
-                    tokens.map(|tokens| tokens.cache_read),
-                    tokens.map(|tokens| tokens.cache_write),
-                    tokens.map(|tokens| tokens.output),
-                    tokens.map(|tokens| tokens.reasoning),
-                ])?;
-            }
-        }
+        insert_messages(&tx, session_row, messages)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// How far the session `id` from `source` has been read, and from which
+    /// file, if it is indexed.
+    pub fn read_state(&self, source: &Source, id: &str) -> Result<Option<ReadState>, DbError> {
+        let found = self
+            .conn
+            .prepare_cached(
+                "SELECT id, file_path, file_size, file_modified, read_offset, next_order,
+                    unrecognised_count, malformed_count
+                FROM sessions WHERE source = ?1 AND session_id = ?2",
+            )?
+            .query_row(params![source.id(), id], |row| {
+                let file = match (row.get(1)?, row.get(2)?, row.get(3)?) {
+                    (Some(path), Some(size), Some(modified)) => Some(FileStamp {
+                        path,
+                        size,
+                        modified,
+                    }),
+                    _ => None,
+                };
+                Ok(ReadState {
+                    row_id: row.get(0)?,
+                    file,
+                    position: Position {
+                        offset: row.get(4)?,
+                        next_order: row.get(5)?,
+                    },
+                    report: ReadReport {
+                        unrecognised: row.get(6)?,
+                        malformed: row.get(7)?,
+                    },
+                })
+            })
+            .optional()?;
+        Ok(found)
+    }
+
+    /// Records one read of a session file in one transaction: the session as
+    /// now known, the messages read (replacing those stored before when the
+    /// read started over), the file it came from, where the next read
+    /// resumes, and what its reads could not read. Returns the session's row.
+    pub fn record_read(&mut self, read: &RecordedRead<'_>) -> Result<i64, DbError> {
+        let tx = self.conn.transaction()?;
+        let row_id = upsert_session(&tx, read.session, SessionState::SourcePresent)?;
+        if read.replace {
+            tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
+                .execute([row_id])?;
+        }
+        insert_messages(&tx, row_id, read.messages)?;
+        let file = FileStamp::of(read.file);
+        tx.prepare_cached(
+            "UPDATE sessions SET store_id = ?2, file_path = ?3, file_size = ?4,
+                file_modified = ?5, read_offset = ?6, next_order = ?7,
+                unrecognised_count = ?8, malformed_count = ?9
+            WHERE id = ?1",
+        )?
+        .execute(params![
+            row_id,
+            read.store_row,
+            file.path,
+            file.size,
+            file.modified,
+            read.position.offset,
+            read.position.next_order,
+            read.report.unrecognised,
+            read.report.malformed,
+        ])?;
+        tx.commit()?;
+        Ok(row_id)
     }
 
     /// A session's messages, in order.
@@ -451,6 +553,98 @@ impl Index {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Adds `session`, or updates it when its source and id are already indexed,
+/// and returns its row.
+fn upsert_session(
+    conn: &Connection,
+    session: &Session,
+    state: SessionState,
+) -> Result<i64, DbError> {
+    let link = session.subagent.as_ref();
+    let row_id = conn
+        .prepare_cached(
+            "INSERT INTO sessions (
+            source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
+            agent_description, custom_title, generated_title, first_prompt, folder, folders,
+            branch, models, started, last_active, usage
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+        ON CONFLICT (source, session_id) DO UPDATE SET
+            kind = excluded.kind, state = excluded.state,
+            parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
+            agent_type = excluded.agent_type, agent_description = excluded.agent_description,
+            custom_title = excluded.custom_title, generated_title = excluded.generated_title,
+            first_prompt = excluded.first_prompt, folder = excluded.folder,
+            folders = excluded.folders, branch = excluded.branch, models = excluded.models,
+            started = excluded.started, last_active = excluded.last_active,
+            usage = excluded.usage
+        RETURNING id",
+        )?
+        .query_row(
+            params![
+                session.source.id(),
+                session.id,
+                to_text(&session.kind),
+                to_text(&state),
+                link.map(|link| &link.parent_id),
+                link.and_then(|link| link.spawned_by.as_ref()),
+                link.and_then(|link| link.agent_type.as_ref()),
+                link.and_then(|link| link.description.as_ref()),
+                session.titles.custom,
+                session.titles.generated,
+                session.titles.first_prompt,
+                session.folder,
+                serde_json::to_string(&session.folders)?,
+                session.branch,
+                serde_json::to_string(&session.models)?,
+                session.started.map(|time| time.timestamp_millis()),
+                session.last_active.map(|time| time.timestamp_millis()),
+                serde_json::to_string(&session.usage)?,
+            ],
+            |row| row.get(0),
+        )?;
+    Ok(row_id)
+}
+
+/// Inserts `messages` into a session's. Each keeps its order; content is
+/// stored compressed when large.
+fn insert_messages(
+    conn: &Connection,
+    session_row: i64,
+    messages: &[Message],
+) -> Result<(), DbError> {
+    let mut encoder = content::Encoder::new()?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO messages (
+            session_id, ord, time, author, context, kind, abandoned, content, compressed,
+            usage_model, input_tokens, cache_read_tokens, cache_write_tokens,
+            output_tokens, reasoning_tokens
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+    )?;
+    for message in messages {
+        let (content, compressed) = encoder.encode(&message.kind)?;
+        let usage = message.usage.as_ref();
+        let tokens = usage.map(|usage| usage.tokens);
+        insert.execute(params![
+            session_row,
+            message.order,
+            message.time.map(|time| time.timestamp_millis()),
+            to_text(&message.author),
+            message.context.as_ref().map(to_text),
+            kind_name(&message.kind),
+            message.abandoned,
+            content,
+            compressed,
+            usage.and_then(|usage| usage.model.as_ref()),
+            tokens.map(|tokens| tokens.input),
+            tokens.map(|tokens| tokens.cache_read),
+            tokens.map(|tokens| tokens.cache_write),
+            tokens.map(|tokens| tokens.output),
+            tokens.map(|tokens| tokens.reasoning),
+        ])?;
+    }
+    Ok(())
 }
 
 /// The derived tables: every ordinary or virtual table that is neither own

@@ -369,6 +369,7 @@ fn clearing_the_db_empties_derived_tables_and_keeps_own_data() {
             "/stores/test",
             StoreOrigin::Default,
             StoreState::Found,
+            1,
         )
         .unwrap();
     let project = index

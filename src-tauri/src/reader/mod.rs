@@ -104,6 +104,15 @@ pub struct SessionFile {
     pub compressed: bool,
 }
 
+impl SessionFile {
+    /// Whether this copy of a session wins over `other`, a copy of the same
+    /// session found elsewhere: the plain copy over a compressed one, then
+    /// the newest (D-75).
+    pub fn is_preferred_to(&self, other: &SessionFile) -> bool {
+        (!self.compressed, self.modified) > (!other.compressed, other.modified)
+    }
+}
+
 /// Where a read of a session file starts, and where the next one resumes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

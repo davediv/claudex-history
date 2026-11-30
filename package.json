@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
+    "dev:fixtures": "bun scripts/dev-fixtures.ts",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
@@ -14,7 +15,8 @@
     "lint": "eslint --max-warnings 0 .",
     "typecheck": "bun scripts/bindings.ts --check && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
-    "bindings": "bun scripts/bindings.ts"
+    "bindings": "bun scripts/bindings.ts",
+    "mock:data": "bun scripts/mock-data.ts"
   },
   "dependencies": {
     "react": "^19.1.0",

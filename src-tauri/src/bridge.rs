@@ -11,6 +11,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::Library;
+use crate::indexer::{IndexStatus, Indexing};
 use crate::paths::DataDir;
 
 /// The error a failing command returns to the interface.
@@ -76,6 +77,14 @@ pub fn library_problem(library: State<'_, Library>) -> Option<String> {
     library.problem().map(str::to_owned)
 }
 
+/// Where indexing stands: the stores found, how far the current run has
+/// got, and what the last run did. The interface asks once when it starts and
+/// follows the `indexStatus` event from then on.
+#[tauri::command]
+pub fn index_status(indexing: State<'_, Indexing>) -> IndexStatus {
+    indexing.status()
+}
+
 /// The events the core sends the interface, each named by its tag and
 /// carrying its payload. The interface's event names and payload types are
 /// generated from this one declaration.
@@ -85,6 +94,8 @@ pub fn library_problem(library: State<'_, Library>) -> Option<String> {
 pub enum CoreEvent {
     /// A long-running job moved on.
     Progress(Progress),
+    /// Indexing moved on: where it stands now, whole.
+    IndexStatus(IndexStatus),
 }
 
 /// How far a long-running job has got.

@@ -260,7 +260,7 @@ pub(super) fn list(folder: &Path) -> Result<Vec<SessionFile>, ReadError> {
                 entry.insert(file);
             }
             Entry::Occupied(mut entry) => {
-                if preferred(&file, entry.get()) {
+                if file.is_preferred_to(entry.get()) {
                     entry.insert(file);
                 }
             }
@@ -282,15 +282,4 @@ pub(super) fn list(folder: &Path) -> Result<Vec<SessionFile>, ReadError> {
         (session, layout.subagent, file.path.clone())
     });
     Ok(files)
-}
-
-/// Whether `file` is the copy of a session to read over `other`: the plain
-/// copy over a compressed one, then the newest (D-75). Ties keep the first in
-/// path order.
-fn preferred(file: &SessionFile, other: &SessionFile) -> bool {
-    match (file.compressed, other.compressed) {
-        (false, true) => true,
-        (true, false) => false,
-        _ => file.modified > other.modified,
-    }
 }

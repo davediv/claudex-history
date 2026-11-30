@@ -20,6 +20,7 @@ export function createTauriBackend(): Backend {
   return {
     appInfo: () => call("appInfo"),
     libraryProblem: () => call("libraryProblem"),
+    indexStatus: () => call("indexStatus"),
     listen: (event, handler) =>
       listen<Parameters<typeof handler>[0]>(event, ({ payload }) =>
         handler(payload),

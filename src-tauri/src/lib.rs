@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod db;
+pub mod indexer;
 pub mod model;
 pub mod paths;
 pub mod reader;
@@ -40,13 +41,21 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             // A library that cannot be opened is reported in the window,
             // not by failing to start (DB-P1-001).
-            app.manage(db::Library::open_in(&data_dir));
+            let library = db::Library::open_in(&data_dir);
+            let open = library.problem().is_none();
+            app.manage(library);
+            app.manage(indexer::Indexing::default());
+            if open {
+                let stores = indexer::find_stores(&indexer::stores::Environment::current());
+                indexer::start(app.handle(), data_dir.clone(), stores)?;
+            }
             app.manage(paths::DataDir(data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             bridge::app_info,
-            bridge::library_problem
+            bridge::library_problem,
+            bridge::index_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

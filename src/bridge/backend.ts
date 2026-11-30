@@ -1,5 +1,6 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { CoreEvent } from "./generated/CoreEvent";
+import type { IndexStatus } from "./generated/IndexStatus";
 
 /** The name of each event the core sends. */
 export type EventName = CoreEvent["event"];
@@ -25,6 +26,12 @@ export interface Backend {
   /** Why the library could not be opened, or null when it is open. */
   libraryProblem(): Promise<string | null>;
 
+  /**
+   * Where indexing stands: the stores found, how far the current run has got,
+   * and what the last run did. The `indexStatus` event carries the same.
+   */
+  indexStatus(): Promise<IndexStatus>;
+
   /** Calls `handler` with each `event` the core sends, until unlistened. */
   listen<E extends EventName>(
     event: E,
@@ -39,4 +46,5 @@ export type Command = Exclude<keyof Backend, "listen">;
 export const COMMANDS: Record<Command, string> = {
   appInfo: "app_info",
   libraryProblem: "library_problem",
+  indexStatus: "index_status",
 };

@@ -14,11 +14,18 @@ pub struct Migration {
 
 /// Every migration, in the order they apply. A new one is only ever added at
 /// the end, with the next version.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "base tables",
-    sql: include_str!("schema/0001_base.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "base tables",
+        sql: include_str!("schema/0001_base.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "store session counts",
+        sql: include_str!("schema/0002_store_session_count.sql"),
+    },
+];
 
 /// The newest schema this build understands.
 pub fn latest_version() -> u32 {

@@ -2,6 +2,8 @@ bun.lock
 dist
 src-tauri
 src/bridge/generated
+# Written by `bun run mock:data`.
+src/bridge/mock-data.json
 # The corpus fixtures/build.ts writes; the generator itself is formatted.
 fixtures/claude
 fixtures/codex

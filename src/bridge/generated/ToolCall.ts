@@ -28,6 +28,12 @@ sourceName: string,
  */
 target: string | null, 
 /**
+ * For a command call, the command it ran in full, as the source
+ * recorded it; `None` for any other call. Content stored before it was
+ * kept reads back without it.
+ */
+command: string | null, 
+/**
  * The call's input, as recorded.
  */
 input: JsonValue, 

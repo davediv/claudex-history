@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "subagent task",
         sql: include_str!("schema/0005_subagent_task.sql"),
     },
+    Migration {
+        version: 6,
+        name: "shown messages",
+        sql: include_str!("schema/0006_shown_messages.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

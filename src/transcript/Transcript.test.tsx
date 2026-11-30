@@ -9,7 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type Backend, BackendContext, BridgeError } from "../bridge";
+import {
+  type Backend,
+  BackendContext,
+  BridgeError,
+  sessionKey,
+} from "../bridge";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { generateSession } from "../bridge/mock-generate";
 import { Transcript } from "./Transcript";
@@ -213,7 +218,7 @@ describe("a transcript", () => {
     const long = generateSession(5_000);
     const backend = createMockBackend({
       library: [long.row],
-      transcripts: { [`claudeCode:${long.row.id}`]: long.transcript },
+      transcripts: { [sessionKey(long.row)]: long.transcript },
     });
     renderTranscript(long.row.id, backend);
     await untilShown();
@@ -422,7 +427,7 @@ describe("a transcript's chips", () => {
       long.row.id,
       createMockBackend({
         library: [long.row],
-        transcripts: { [`claudeCode:${long.row.id}`]: long.transcript },
+        transcripts: { [sessionKey(long.row)]: long.transcript },
       }),
     );
     await untilShown();

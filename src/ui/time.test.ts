@@ -8,7 +8,7 @@ function ago(ms: number): string {
   return formatAgo(new Date(now - ms).toISOString(), now);
 }
 
-describe("the library's relative time", () => {
+describe("relative time", () => {
   it("counts minutes, hours, days and weeks, then shows the date", () => {
     expect(ago(20_000)).toBe("now");
     expect(ago(5 * 60_000)).toBe("5m");

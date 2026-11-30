@@ -27,8 +27,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Message, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates, TokenCounts,
-    Usage,
+    Message, MessageKind, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates,
+    TokenCounts, Usage,
 };
 use crate::reader::{Position, ReadReport, SessionFile};
 
@@ -318,6 +318,16 @@ impl Index {
             .query_row(params![source.id(), id], read_session)
             .optional()?;
         Ok(found)
+    }
+
+    /// The row of the session `id` from `source`, if indexed.
+    pub fn session_row(&self, source: &Source, id: &str) -> Result<Option<i64>, DbError> {
+        let row = self
+            .conn
+            .prepare_cached("SELECT id FROM sessions WHERE source = ?1 AND session_id = ?2")?
+            .query_row(params![source.id(), id], |row| row.get(0))
+            .optional()?;
+        Ok(row)
     }
 
     /// The most recently active sessions, newest first.
@@ -627,8 +637,8 @@ fn insert_messages(
         "INSERT INTO messages (
             session_id, ord, time, author, context, kind, abandoned, content, compressed,
             usage_model, input_tokens, cache_read_tokens, cache_write_tokens,
-            output_tokens, reasoning_tokens
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            output_tokens, reasoning_tokens, marker
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     for message in messages {
         let (content, compressed) = encoder.encode(&message.kind)?;
@@ -650,6 +660,10 @@ fn insert_messages(
             tokens.map(|tokens| tokens.cache_write),
             tokens.map(|tokens| tokens.output),
             tokens.map(|tokens| tokens.reasoning),
+            match &message.kind {
+                MessageKind::Marker(marker) => Some(to_text(&marker.kind)),
+                _ => None,
+            },
         ])?;
     }
     Ok(())
@@ -671,9 +685,19 @@ fn derived_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
 }
 
 /// The messages a query over messages selected, decoding each one's content.
-fn read_messages(mut rows: rusqlite::Rows<'_>) -> Result<Vec<Message>, DbError> {
-    let mut decoder = content::Decoder::new()?;
+fn read_messages(rows: rusqlite::Rows<'_>) -> Result<Vec<Message>, DbError> {
     let mut messages = Vec::new();
+    each_message(rows, |message| messages.push(message))?;
+    Ok(messages)
+}
+
+/// Hands each message a query over messages selected to `visit`, decoded one
+/// at a time, so a whole session is never held at once.
+fn each_message(
+    mut rows: rusqlite::Rows<'_>,
+    mut visit: impl FnMut(Message),
+) -> Result<(), DbError> {
+    let mut decoder = content::Decoder::new()?;
     while let Some(row) = rows.next()? {
         let content = row.get_ref(5)?.as_blob().map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(5, Type::Blob, Box::new(error))
@@ -691,7 +715,7 @@ fn read_messages(mut rows: rusqlite::Rows<'_>) -> Result<Vec<Message>, DbError> 
                 },
             }),
         };
-        messages.push(Message {
+        visit(Message {
             order: row.get(0)?,
             time: to_time(row.get(1)?),
             author: from_text(row.get(2)?)?,
@@ -704,7 +728,7 @@ fn read_messages(mut rows: rusqlite::Rows<'_>) -> Result<Vec<Message>, DbError> 
             abandoned: row.get(4)?,
         });
     }
-    Ok(messages)
+    Ok(())
 }
 
 /// A query over sessions, with the columns [`read_session`] reads.

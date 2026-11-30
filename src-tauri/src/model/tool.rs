@@ -51,6 +51,11 @@ pub struct ToolCall {
     /// What the call acted on, on one line: a path, a command, a pattern, an
     /// address or a query.
     pub target: Option<String>,
+    /// For a command call, the command it ran in full, as the source
+    /// recorded it; `None` for any other call. Content stored before it was
+    /// kept reads back without it.
+    #[serde(default)]
+    pub command: Option<String>,
     /// The call's input, as recorded.
     pub input: serde_json::Value,
     /// The call's result; `None` until the reader has seen it.
@@ -62,7 +67,8 @@ pub struct ToolCall {
 
 impl ToolCall {
     /// A call with no output or edits yet. The target is put on one line and
-    /// shortened to [`TARGET_MAX_CHARS`]; a blank one becomes `None`.
+    /// shortened to [`TARGET_MAX_CHARS`]; a blank one becomes `None`. A
+    /// command call's target is its command, which is also kept in full.
     pub fn new(
         call_id: impl Into<String>,
         name: ToolName,
@@ -75,6 +81,9 @@ impl ToolCall {
             name,
             source_name: source_name.into(),
             target: non_blank_line(target, TARGET_MAX_CHARS),
+            command: target
+                .filter(|command| name == ToolName::Command && !command.trim().is_empty())
+                .map(str::to_owned),
             input,
             output: None,
             edits: Vec::new(),
@@ -197,6 +206,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_command_call_keeps_its_command_in_full_and_reads_back_without_it() {
+        let script = format!("cd /work &&\n{}", "bun test ".repeat(40));
+        let call = ToolCall::new(
+            "c1",
+            ToolName::Command,
+            "Bash",
+            Some(&script),
+            serde_json::json!({ "command": script }),
+        );
+        assert_eq!(call.command.as_deref(), Some(script.as_str()));
+        assert!(call.target.unwrap().chars().count() <= TARGET_MAX_CHARS);
+        let read = ToolCall::new(
+            "c2",
+            ToolName::Read,
+            "Read",
+            Some("a.rs"),
+            serde_json::json!({}),
+        );
+        assert_eq!(read.command, None);
+
+        let mut stored = serde_json::to_value(&read).unwrap();
+        stored.as_object_mut().unwrap().remove("command");
+        assert_eq!(serde_json::from_value::<ToolCall>(stored).unwrap(), read);
+    }
+
+    #[test]
     fn a_tool_call_target_is_put_on_one_line() {
         let call = ToolCall::new(
             "call-1",
@@ -266,6 +301,7 @@ mod tests {
                 "name": "edit",
                 "sourceName": "apply_patch",
                 "target": "src/old.ts",
+                "command": null,
                 "input": "*** Begin Patch",
                 "output": { "status": "failed", "text": "patch did not apply", "images": [] },
                 "edits": [{

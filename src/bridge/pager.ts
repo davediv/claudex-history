@@ -7,8 +7,8 @@ import type { Backend } from "./backend";
 import { BridgeError } from "./error";
 import { useBackend } from "./index";
 
-/** A run of a list, as the core serves it. */
-export type Page<T> = { offset: number; rows: readonly T[]; total: number };
+/** A run of a list, as the core serves it, and the list's length. */
+export type Page<T> = { rows: readonly T[]; total: number };
 
 /**
  * Fetches up to `limit` rows of the list `query` names, from `offset` on.

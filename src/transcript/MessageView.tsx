@@ -7,19 +7,23 @@ import type { Source } from "../bridge/generated/Source";
 import type { SubagentSummary } from "../bridge/generated/SubagentSummary";
 import type { ToolCall } from "../bridge/generated/ToolCall";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
-import { formatClock, formatFull } from "../library/time";
+import { formatClock, formatFull } from "../ui/time";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
-import { Markdown, SessionImage } from "./Markdown";
+import { plural } from "../ui/plural";
+import { knownSource } from "../ui/sources";
+import { Markdown, SessionImages } from "./Markdown";
 import { FindContext, HitsContext } from "./find";
 import type { ChipBase } from "./hooks";
 import { Marked } from "./Marked";
 import { SubagentTranscript } from "./SubagentTranscript";
-import { ResultDetail, ToolDetail, type Whole } from "./ToolDetail";
+import {
+  type CutOutput,
+  ResultDetail,
+  ToolDetail,
+  type Whole,
+} from "./ToolDetail";
 import { type ChipNote, chipNote, noteText, recordLabel } from "./tools";
-
-/** What the agent of each known source is called in a transcript. */
-const AGENTS: Record<string, string> = { claudeCode: "Claude", codex: "Codex" };
 
 /** How each sort of context is labelled (D-77). */
 const CONTEXT: Record<ContextKind, string> = {
@@ -37,13 +41,13 @@ const CONTEXT: Record<ContextKind, string> = {
  */
 function authorName(message: Message, source: Source): string {
   if (message.author === "person") return "You";
-  if (message.author === "agent") return AGENTS[source] ?? "Agent";
+  if (message.author === "agent") return knownSource(source)?.agent ?? "Agent";
   if (message.kind.type === "unrecognised") return "Unrecognised record";
   return message.context ? CONTEXT[message.context] : "Context";
 }
 
 /** Where a message stands in an attempt that was rewound (D-55). */
-export type Rewound = {
+type Rewound = {
   /** Whether it is the attempt's first message, which holds its switch. */
   starts: boolean;
   /** Whether the attempt is open. */
@@ -101,13 +105,6 @@ export const MessageView = memo(function MessageView({
     }),
     [needle, mine],
   );
-  // Turn boundaries are plumbing: nothing to read.
-  if (
-    kind.type === "marker" &&
-    (kind.kind === "turnStarted" || kind.kind === "turnCompleted")
-  ) {
-    return null;
-  }
   // A closed rewound attempt shows only its switch.
   if (rewound && !rewound.open && !rewound.starts) return null;
   const author = authorName(message, source);
@@ -191,13 +188,7 @@ function MessageBody({
       return (
         <>
           <Markdown text={kind.text} typed={message.author === "person"} />
-          {kind.images.length > 0 && (
-            <div className="message__images">
-              {kind.images.map((image, at) => (
-                <SessionImage key={at} image={image} />
-              ))}
-            </div>
-          )}
+          <SessionImages images={kind.images} />
         </>
       );
     case "thinking":
@@ -214,7 +205,8 @@ function MessageBody({
         </>
       );
     case "toolCall": {
-      if (kind.name === "agent" && subagent !== undefined) {
+      // Only a spawning call has a subagent, or knows it has none.
+      if (subagent !== undefined) {
         return (
           <AgentCall
             call={kind}
@@ -284,13 +276,14 @@ type AgentCallProps = {
   base: ChipBase;
   open: boolean;
   onToggle: () => void;
-  output: Omit<Parameters<typeof ToolDetail>[0], "call" | "output">;
+  output: Omit<CutOutput, "output">;
 };
 
 /**
  * A call that spawned a subagent: its chip names the subagent and its
- * message count, and opens its transcript in place (US-11). A subagent whose
- * transcript is missing says so, and the call opens as any other.
+ * message count, and opens the call and the subagent's transcript in place
+ * (US-11). A subagent whose transcript is missing says so, and the call
+ * opens as any other.
  */
 function AgentCall({
   call,
@@ -306,7 +299,7 @@ function AgentCall({
       "Subagent"
     : call.target;
   const count = subagent
-    ? `${subagent.messages} ${subagent.messages === 1 ? "message" : "messages"}`
+    ? plural(subagent.messages, "message")
     : "transcript missing";
   return (
     <>
@@ -321,7 +314,11 @@ function AgentCall({
       </Chip>
       {open &&
         (subagent ? (
-          <SubagentTranscript source={source} id={subagent.id} base={base} />
+          // The call itself, its task and report, then what the subagent did.
+          <>
+            <ToolDetail call={call} output={call.output} {...output} />
+            <SubagentTranscript source={source} id={subagent.id} base={base} />
+          </>
         ) : (
           <>
             <p className="tool-detail__note">

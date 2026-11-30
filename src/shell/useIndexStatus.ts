@@ -38,10 +38,17 @@ export function useIndexStatus(): IndexStatus | null {
 }
 
 /**
- * What changes when indexing has added sessions, so a list can fetch again:
- * how far the run has got, and whether it is still going.
+ * What changes when indexing has written sessions, so a list can fetch
+ * again: how many files the run has read, and whether it is still going. A
+ * run that finds nothing new changes it only as it starts and ends.
  */
 export function indexRevision(status: IndexStatus | null): string {
   if (!status) return "";
-  return `${status.running}:${status.progress?.done ?? 0}:${status.lastRun?.sessions ?? 0}`;
+  return `${status.running}:${status.written}`;
+}
+
+/** What changes once an indexing run ends, for views that refresh then. */
+export function runRevision(status: IndexStatus | null): string {
+  if (!status) return "";
+  return `${status.running}:${status.running ? 0 : status.written}`;
 }

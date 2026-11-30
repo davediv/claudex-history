@@ -35,60 +35,46 @@ impl Index {
         source: &Source,
         id: &str,
     ) -> Result<Option<Vec<SubagentSummary>>, DbError> {
-        let Some(parent) = self.session(source, id)? else {
+        let Some(parent) = self.session_row(source, id)? else {
             return Ok(None);
         };
         let mut statement = self.conn.prepare_cached(
-            "SELECT id, session_id, spawned_by, agent_task, agent_type, agent_description
+            "SELECT session_id, spawned_by, agent_type, agent_description,
+                (SELECT count(*) FROM messages
+                    WHERE messages.session_id = sessions.id AND author <> 'context'),
+                agent_task
             FROM sessions
             WHERE source = ?1 AND parent_session_id = ?2 AND kind = 'subagent'
             ORDER BY started, session_id",
         )?;
-        let children = statement
+        let mut children = statement
             .query_map(params![source.id(), id], |row| {
                 Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(3)?,
                     SubagentSummary {
-                        id: row.get(1)?,
-                        call_id: row.get(2)?,
-                        agent_type: row.get(4)?,
-                        description: row.get(5)?,
-                        messages: 0,
+                        id: row.get(0)?,
+                        call_id: row.get(1)?,
+                        agent_type: row.get(2)?,
+                        description: row.get(3)?,
+                        messages: row.get(4)?,
                     },
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // Codex names a subagent by the task its spawning call returned, not
         // by the call's id: read those calls only when one needs it.
-        let tasks = if children
+        if children
             .iter()
-            .any(|(_, task, child)| child.call_id.is_none() && task.is_some())
+            .any(|(child, task)| child.call_id.is_none() && task.is_some())
         {
-            self.spawn_tasks(parent.row_id)?
-        } else {
-            HashMap::new()
-        };
-        let mut subagents = Vec::with_capacity(children.len());
-        for (row, task, mut child) in children {
-            if child.call_id.is_none() {
-                child.call_id = task.and_then(|task| tasks.get(&task).cloned());
+            let tasks = self.spawn_tasks(parent)?;
+            for (child, task) in &mut children {
+                if child.call_id.is_none() {
+                    child.call_id = task.as_ref().and_then(|task| tasks.get(task).cloned());
+                }
             }
-            child.messages = self.conversation_count(row)?;
-            subagents.push(child);
         }
-        Ok(Some(subagents))
-    }
-
-    /// How many messages from the person and the agent a session holds.
-    fn conversation_count(&self, session_row: i64) -> Result<u32, DbError> {
-        let count = self
-            .conn
-            .prepare_cached(
-                "SELECT count(*) FROM messages WHERE session_id = ?1 AND author <> 'context'",
-            )?
-            .query_row([session_row], |row| row.get(0))?;
-        Ok(count)
+        Ok(Some(children.into_iter().map(|(child, _)| child).collect()))
     }
 
     /// The task name each subagent-spawning call in a session returned, as
@@ -122,9 +108,7 @@ fn task_of(call: &ToolCall) -> Option<String> {
 mod tests {
     use super::*;
     use crate::db::SessionFilter;
-    use crate::test_support::{
-        copy_tree, expected_sessions, fixture_repos, fixtures, indexed_corpus, temp_index,
-    };
+    use crate::test_support::{Corpus, expected_sessions, indexed_corpus};
 
     fn subagents(index: &Index, source: &str, id: &str) -> Vec<SubagentSummary> {
         index
@@ -198,26 +182,13 @@ mod tests {
 
     #[test]
     fn a_subagent_whose_transcript_is_missing_is_not_listed() {
-        fixture_repos();
-        let corpus = tempfile::tempdir().unwrap();
-        copy_tree(&fixtures().join("claude"), &corpus.path().join("claude"));
-        let folder = corpus.path().join(
-            "claude/projects/-tmp-claudex-fixtures-quartz-app/\
+        let corpus = Corpus::new();
+        let folder = corpus.claude().join(
+            "projects/-tmp-claudex-fixtures-quartz-app/\
              c1a0de00-0000-4000-8000-000000000001/subagents",
         );
         std::fs::remove_file(folder.join("agent-ac0ffee0000000002.jsonl")).unwrap();
-        let mut env = crate::indexer::stores::Environment::default();
-        env.vars.insert(
-            crate::indexer::stores::CLAUDE_CONFIG_DIR.into(),
-            corpus.path().join("claude").into(),
-        );
-        env.vars.insert(
-            crate::indexer::stores::CODEX_HOME.into(),
-            corpus.path().join("codex").into(),
-        );
-        let (_data, mut index) = temp_index();
-        crate::indexer::index_stores(&mut index, &crate::indexer::stores::locate(&env), |_| {})
-            .unwrap();
+        let (_data, index) = corpus.indexed();
         let main = subagents(&index, "claudeCode", "c1a0de00-0000-4000-8000-000000000001");
         assert_eq!(main.len(), 1);
         assert_eq!(

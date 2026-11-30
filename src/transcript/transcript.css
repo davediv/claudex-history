@@ -5,7 +5,12 @@
   min-height: 0;
 }
 
+/* The header: title and facts, with its switches beside them. */
 .transcript__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: center;
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
 }
@@ -91,7 +96,7 @@
 }
 
 .message__time {
-  padding-top: 2px;
+  padding-top: var(--space-0-5);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -297,15 +302,6 @@
 
 .hljs-addition {
   color: var(--color-success-text);
-}
-
-/* The header: title and facts, with the expand switch beside them. */
-
-.transcript__header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-3);
-  align-items: center;
 }
 
 .transcript__controls {
@@ -628,7 +624,7 @@ button.chip[aria-expanded="true"] {
 }
 
 .find-hit {
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--color-warning-bg);
   color: inherit;
 }

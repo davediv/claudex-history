@@ -4,7 +4,6 @@ import {
   COMMANDS,
   type EventName,
   type EventPayloads,
-  MAX_PAGE,
   type Unlisten,
 } from "./backend";
 import { BridgeError } from "./error";
@@ -15,16 +14,19 @@ import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
-import { occurrences, searchable } from "../transcript/find";
+import { occurrences, outputOf, searchable } from "./messages";
+import { sessionKey } from "./keys";
 import data from "./mock-data.json";
 
 /**
  * The fixture corpus as the core indexes it, written by `bun run mock:data`:
- * the stores found, every session, the library's list of them all as the
- * core pages it, the sidebar's projects counted under Everything, and each
- * session's transcript by `<source>:<id>`.
+ * the core's limits, the stores found, every session, the library's list of
+ * them all as the core pages it, the sidebar's projects counted under
+ * Everything, and each session's transcript by `<source>:<id>`.
  */
 export type MockData = {
+  /** The most rows a page holds, and characters a page's tool output. */
+  limits: { maxPage: number; outputCap: number };
   indexStatus: IndexStatus;
   sessions: Session[];
   library: SessionRow[];
@@ -72,49 +74,53 @@ function lists(filter: SessionFilter, row: SessionRow): boolean {
 }
 
 /**
- * Whether a transcript shows `message`, with `context` or without: without,
- * only the person's and the agent's messages and the markers between them.
+ * Whether a transcript shows `message`, with `context` or without: never a
+ * turn boundary; without context, only the person's and the agent's
+ * messages and the markers between them.
  */
 function shows(context: boolean, message: Message): boolean {
-  return (
-    context || message.author !== "context" || message.kind.type === "marker"
-  );
+  const kind = message.kind;
+  if (
+    kind.type === "marker" &&
+    (kind.kind === "turnStarted" || kind.kind === "turnCompleted")
+  ) {
+    return false;
+  }
+  return context || message.author !== "context" || kind.type === "marker";
 }
-
-/** The most characters of a tool's output a transcript page carries. */
-export const OUTPUT_CAP = 16 * 1024;
 
 /** `message` as a transcript page carries it: its tool output capped. */
 function entry(message: Message): TranscriptEntry {
-  const kind = message.kind;
-  if (kind.type !== "toolCall" && kind.type !== "toolResult") {
-    return { message, outputChars: null };
-  }
-  const output = kind.output;
+  const output = outputOf(message);
+  const cap = mockData.limits.outputCap;
   // Fewer UTF-16 units than the cap means fewer characters too.
-  if (!output || output.text.length <= OUTPUT_CAP) {
+  if (!output || output.text.length <= cap) {
     return { message, outputChars: null };
   }
   const chars = Array.from(output.text);
-  if (chars.length <= OUTPUT_CAP) return { message, outputChars: null };
-  const capped = { ...output, text: chars.slice(0, OUTPUT_CAP).join("") };
+  if (chars.length <= cap) return { message, outputChars: null };
+  const capped = { ...output, text: chars.slice(0, cap).join("") };
+  const kind = message.kind as Extract<
+    Message["kind"],
+    { type: "toolCall" | "toolResult" }
+  >;
   return {
     message: { ...message, kind: { ...kind, output: capped } },
     outputChars: chars.length,
   };
 }
 
-/** The core's error for a session the library does not hold. */
-function notIndexed(command: Command): BridgeError {
-  return new BridgeError(
-    COMMANDS[command],
-    "This session is not in the library.",
-  );
+/** The rows from `offset` on, at most `limit` and the core's page size. */
+function page<T>(rows: readonly T[], offset: number, limit: number): T[] {
+  return rows.slice(offset, offset + Math.min(limit, mockData.limits.maxPage));
 }
 
 export function createMockBackend(options: MockOptions = {}): MockBackend {
   const failures = new Map<Command, string>();
   const listeners = new Map<EventName, Set<(payload: unknown) => void>>();
+  const library = () => options.library ?? mockData.library;
+  const transcripts = () => options.transcripts ?? mockData.transcripts;
+  const sessions = () => options.sessions ?? mockData.sessions;
 
   async function respond<T>(command: Command, value: T): Promise<T> {
     const failure = failures.get(command);
@@ -122,6 +128,18 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       throw new BridgeError(COMMANDS[command], failure);
     }
     return value;
+  }
+
+  /** The transcript of the session `id` from `source`, as `command` asks. */
+  function transcriptOf(command: Command, source: string, id: string) {
+    const transcript = transcripts()[sessionKey({ source, id })];
+    if (!transcript) {
+      throw new BridgeError(
+        COMMANDS[command],
+        "This session is not in the library.",
+      );
+    }
+    return transcript;
   }
 
   return {
@@ -135,18 +153,18 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       respond("indexStatus", options.indexStatus ?? mockData.indexStatus),
 
     sessionPage(filter, project, offset, limit) {
-      const listed = (options.library ?? mockData.library).filter(
+      const listed = library().filter(
         (row) =>
           lists(filter, row) && (project === null || row.projectId === project),
       );
-      const rows = listed.slice(offset, offset + Math.min(limit, MAX_PAGE));
-      return respond("sessionPage", { offset, rows, total: listed.length });
+      return respond("sessionPage", {
+        rows: page(listed, offset, limit),
+        total: listed.length,
+      });
     },
 
     projects(filter) {
-      const listed = (options.library ?? mockData.library).filter((row) =>
-        lists(filter, row),
-      );
+      const listed = library().filter((row) => lists(filter, row));
       const projects = (options.projects ?? mockData.projects).map(
         (project) => ({
           ...project,
@@ -157,72 +175,52 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async sessionDetail(source, id) {
-      const records = (options.transcripts ?? mockData.transcripts)[
-        `${source}:${id}`
-      ]?.filter((message) => message.kind.type === "unrecognised");
-      const malformed =
-        records?.filter(
-          (message) =>
-            message.kind.type === "unrecognised" &&
-            message.kind.reason === "malformed",
-        ).length ?? 0;
-      const row = (options.library ?? mockData.library).find(
-        (row) => row.source === source && row.id === id,
+      const transcript = transcriptOf("sessionDetail", source, id);
+      const key = sessionKey({ source, id });
+      const row = library().find((row) => sessionKey(row) === key);
+      const session = sessions().find((session) => sessionKey(session) === key);
+      const records = transcript.flatMap((message) =>
+        message.kind.type === "unrecognised" ? [message.kind] : [],
       );
-      const session = mockData.sessions.find(
-        (session) => session.source === source && session.id === id,
-      );
-      if (!row && !session) throw notIndexed("sessionDetail");
+      const malformed = records.filter(
+        (record) => record.reason === "malformed",
+      ).length;
       return respond("sessionDetail", {
         source,
         id,
-        kind: row?.kind ?? session?.kind ?? "mine",
         title: row?.title ?? null,
-        folder: row?.folder ?? session?.folder ?? null,
         project: row?.project ?? null,
         branch: row?.branch ?? session?.branch ?? null,
         models: session?.models ?? [],
-        started: session?.started ?? null,
-        lastActive: row?.lastActive ?? session?.lastActive ?? null,
-        unrecognised: (records?.length ?? 0) - malformed,
+        unrecognised: records.length - malformed,
         malformed,
       });
     },
 
     async transcriptPage(source, id, context, offset, limit) {
-      const transcript = (options.transcripts ?? mockData.transcripts)[
-        `${source}:${id}`
-      ];
-      if (!transcript) throw notIndexed("transcriptPage");
-      const shown = transcript.filter((message) => shows(context, message));
-      const entries = shown
-        .slice(offset, offset + Math.min(limit, MAX_PAGE))
-        .map(entry);
+      const shown = transcriptOf("transcriptPage", source, id).filter(
+        (message) => shows(context, message),
+      );
       return respond("transcriptPage", {
-        offset,
-        entries,
+        rows: page(shown, offset, limit).map(entry),
         total: shown.length,
       });
     },
 
     async unrecognisedRecords(source, id) {
-      const transcript = (options.transcripts ?? mockData.transcripts)[
-        `${source}:${id}`
-      ];
-      if (!transcript) throw notIndexed("unrecognisedRecords");
       return respond(
         "unrecognisedRecords",
-        transcript.filter((message) => message.kind.type === "unrecognised"),
+        transcriptOf("unrecognisedRecords", source, id).filter(
+          (message) => message.kind.type === "unrecognised",
+        ),
       );
     },
 
     async transcriptFind(source, id, context, query) {
-      const transcript = (options.transcripts ?? mockData.transcripts)[
-        `${source}:${id}`
-      ];
-      if (!transcript) throw notIndexed("transcriptFind");
       const needle = query.toLowerCase();
-      const shown = transcript.filter((message) => shows(context, message));
+      const shown = transcriptOf("transcriptFind", source, id).filter(
+        (message) => shows(context, message),
+      );
       return respond(
         "transcriptFind",
         shown.flatMap((message, index) =>
@@ -240,9 +238,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async subagents(source, id) {
-      const transcripts = options.transcripts ?? mockData.transcripts;
-      const parent = transcripts[`${source}:${id}`];
-      if (!parent) throw notIndexed("subagents");
+      const parent = transcriptOf("subagents", source, id);
       // Codex ties a subagent to its call by the task name the call returned.
       const tasks = new Map<string, string>();
       for (const message of parent) {
@@ -257,14 +253,18 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       }
       return respond(
         "subagents",
-        (options.sessions ?? mockData.sessions)
+        sessions()
           .filter(
             (session) =>
               session.source === source &&
               session.kind === "subagent" &&
               session.subagent?.parentId === id,
           )
-          .sort((a, b) => (a.started ?? "").localeCompare(b.started ?? ""))
+          .sort(
+            (a, b) =>
+              (a.started ?? "").localeCompare(b.started ?? "") ||
+              a.id.localeCompare(b.id),
+          )
           .map((session) => ({
             id: session.id,
             callId:
@@ -273,7 +273,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
               null,
             agentType: session.subagent?.agentType ?? null,
             description: session.subagent?.description ?? null,
-            messages: (transcripts[`${source}:${session.id}`] ?? []).filter(
+            messages: (transcripts()[sessionKey(session)] ?? []).filter(
               (message) => message.author !== "context",
             ).length,
           })),
@@ -281,9 +281,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async transcriptMessage(source, id, order) {
-      const message = (options.transcripts ?? mockData.transcripts)[
-        `${source}:${id}`
-      ]?.find((message) => message.order === order);
+      const message = transcriptOf("transcriptMessage", source, id).find(
+        (message) => message.order === order,
+      );
       if (!message) {
         throw new BridgeError(
           COMMANDS.transcriptMessage,

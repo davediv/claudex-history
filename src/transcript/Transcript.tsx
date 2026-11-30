@@ -1,18 +1,26 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
-import { BridgeError, useBackend } from "../bridge";
+import { type Backend, BridgeError, useBackend, useCommand } from "../bridge";
 import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
 import { usePager } from "../bridge/pager";
-import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
+import { runRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { plural } from "../ui/plural";
 import { SourceBadge } from "../ui/SourceBadge";
-import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { Entry } from "./Entry";
-import { BEHIND_CHIP, FindContext, type Occurrence, occurrences } from "./find";
+import { occurrences, outputOf } from "../bridge/messages";
+import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
 import { FindBar } from "./FindBar";
 import {
   attemptKey,
@@ -44,7 +52,8 @@ type TranscriptProps = {
  * scroll into view (D-79), so a 30 MB session opens at once (NFR-03).
  */
 export function Transcript({ source, id, openedAt }: TranscriptProps) {
-  const revision = indexRevision(useIndexStatus());
+  // The open transcript reads again once each indexing run ends.
+  const revision = runRevision(useIndexStatus());
   // Injected text stays hidden until asked for (D-77).
   const [context, setContext] = useState(false);
   const query = useMemo(() => ({ source, id, context }), [source, id, context]);
@@ -76,7 +85,7 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
    * Brings the match stepped to into view: its message scrolled to, the
    * chip, rewound attempt or cut output it is behind opened (US-13).
    */
-  function bringIntoView(match: Occurrence) {
+  function bringIntoView(match: Occurrence, needle: string) {
     virtualizer.scrollToIndex(match.index, { align: "center" });
     void pager.row(match.index).then((entry) => {
       if (!entry) return;
@@ -88,7 +97,7 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
         match.part === "output" &&
         entry.outputChars !== null &&
         !chips.whole.has(match.order) &&
-        match.nth >= occurrences(outputText(entry), find.state.needle)
+        match.nth >= occurrences(outputOf(entry.message)?.text ?? "", needle)
       ) {
         chips.showAll(match.order);
       }
@@ -128,15 +137,15 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
         context={context}
         onContextChange={setContext}
         allOpen={chips.allOpen}
-        onExpandAll={chips.expandAll}
-        onCollapseAll={chips.collapseAll}
+        onSetAll={chips.setAll}
       />
       {find.open && (
         <FindBar
           query={find.query}
           onQueryChange={find.setQuery}
           current={find.current}
-          total={find.matches?.length ?? null}
+          total={find.total}
+          failed={find.failed}
           onStep={find.step}
           onClose={() => {
             find.close();
@@ -217,8 +226,8 @@ type TranscriptHeaderProps = {
   onContextChange: (context: boolean) => void;
   /** Whether every chip is open. */
   allOpen: boolean;
-  onExpandAll: () => void;
-  onCollapseAll: () => void;
+  /** Opens every chip, or closes every one. */
+  onSetAll: (open: boolean) => void;
 };
 
 /**
@@ -230,8 +239,7 @@ function TranscriptHeader({
   context,
   onContextChange,
   allOpen,
-  onExpandAll,
-  onCollapseAll,
+  onSetAll,
 }: TranscriptHeaderProps) {
   return (
     <header className="transcript__header">
@@ -258,7 +266,7 @@ function TranscriptHeader({
           />
           Show context
         </label>
-        <Button onClick={allOpen ? onCollapseAll : onExpandAll}>
+        <Button onClick={() => onSetAll(!allOpen)}>
           {allOpen ? "Collapse all" : "Expand all"}
         </Button>
       </div>
@@ -279,9 +287,8 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
   >({ status: "closed" });
   const counts = [
     detail.unrecognised > 0 &&
-      `${detail.unrecognised} unrecognised ${detail.unrecognised === 1 ? "record" : "records"}`,
-    detail.malformed > 0 &&
-      `${detail.malformed} malformed ${detail.malformed === 1 ? "line" : "lines"}`,
+      plural(detail.unrecognised, "unrecognised record"),
+    detail.malformed > 0 && plural(detail.malformed, "malformed line"),
   ].filter(Boolean);
 
   function viewRaw() {
@@ -329,34 +336,19 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
   );
 }
 
-/** The output a transcript entry carries, as far as it was not cut. */
-function outputText({ message }: TranscriptEntry): string {
-  const kind = message.kind;
-  if (kind.type === "toolCall") return kind.output?.text ?? "";
-  if (kind.type === "toolResult") return kind.output.text;
-  return "";
-}
-
 /** The header's facts about the session `id` from `source`, once fetched. */
 function useSessionDetail(
   source: Source,
   id: string,
   refresh: unknown,
 ): SessionDetail | null {
-  const backend = useBackend();
-  const [detail, setDetail] = useState<SessionDetail | null>(null);
-  useEffect(() => {
-    let live = true;
-    backend.sessionDetail(source, id).then(
-      (next) => live && setDetail(next),
-      // Without it the header stays blank; the messages still show.
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [backend, source, id, refresh]);
-  return detail?.source === source && detail.id === id ? detail : null;
+  const fetch = useCallback(
+    (backend: Backend) => backend.sessionDetail(source, id),
+    [source, id],
+  );
+  // Without it the header stays blank; the messages still show.
+  const detail = useCommand(fetch, refresh);
+  return detail.status === "ready" ? detail.data : null;
 }
 
 /**

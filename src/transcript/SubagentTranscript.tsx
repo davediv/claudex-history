@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { Source } from "../bridge/generated/Source";
 import { usePager } from "../bridge/pager";
 import { Button } from "../ui/Button";
+import { plural } from "../ui/plural";
 import { Entry } from "./Entry";
-import { FindContext, type FindState } from "./find";
+import { FindContext, NO_FIND } from "./find";
 import {
   type ChipBase,
   fetchTranscript,
@@ -14,8 +15,6 @@ import {
 
 /** The messages a nested transcript fetches, and shows, at a time. */
 const NESTED_PAGE = 100;
-
-const NO_FIND: FindState = { needle: "", active: null };
 
 /**
  * A subagent's transcript, opened in place inside its parent's (US-11,
@@ -72,7 +71,7 @@ export function SubagentTranscript({
         {entries}
         {total > shown && (
           <Button onClick={() => setLimit((count) => count + NESTED_PAGE)}>
-            Show {Math.min(NESTED_PAGE, total - shown)} more messages
+            Show {plural(Math.min(NESTED_PAGE, total - shown), "more message")}
           </Button>
         )}
       </section>

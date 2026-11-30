@@ -6,7 +6,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::{DbError, Index, read_messages, select_messages};
-use crate::model::{Message, MessageKind, SessionKind, Source, Timestamp, ToolOutput};
+use crate::model::{Message, MessageKind, Source, ToolOutput};
 
 /// The most characters of a tool's output a page carries; the rest is
 /// loaded on request (D-79).
@@ -21,22 +21,14 @@ pub struct SessionDetail {
     pub source: Source,
     /// The source's id for it.
     pub id: String,
-    /// Who started it.
-    pub kind: SessionKind,
     /// Its title (D-76); `None` when it has none.
     pub title: Option<String>,
-    /// The folder it started in.
-    pub folder: Option<String>,
     /// Its project's name, once placed in one.
     pub project: Option<String>,
     /// The git branch it started on.
     pub branch: Option<String>,
     /// Every model it used, in the order first seen.
     pub models: Vec<String>,
-    /// When its first record was written.
-    pub started: Option<Timestamp>,
-    /// When its last record was written.
-    pub last_active: Option<Timestamp>,
     /// How many of its records parsed but were not understood (D-78).
     pub unrecognised: u32,
     /// How many of its lines were not well-formed records (NFR-08).
@@ -59,11 +51,9 @@ pub struct TranscriptEntry {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptPage {
-    /// Where `entries` start among the messages shown.
-    pub offset: u32,
-    /// The messages from `offset` on, in recorded order, at most as many as
-    /// asked for.
-    pub entries: Vec<TranscriptEntry>,
+    /// The messages from the offset asked for on, in recorded order, at most
+    /// as many as asked for.
+    pub rows: Vec<TranscriptEntry>,
     /// How many messages the transcript shows in all.
     pub total: u32,
 }
@@ -71,11 +61,21 @@ pub struct TranscriptPage {
 /// The messages a transcript shows while context is hidden: the person's,
 /// the agent's, and the boundaries between them, such as a compaction.
 /// Injected text and unrecognised records wait for "Show context" (D-77).
-const WITHOUT_CONTEXT: &str = "(author <> 'context' OR kind = 'marker')";
+/// Word for word the condition of the `messages_shown` index.
+const WITHOUT_CONTEXT: &str = "(author <> 'context' OR kind = 'marker')
+    AND coalesce(marker, '') NOT IN ('turnStarted', 'turnCompleted')";
+
+/// With context, every message but the turn boundaries, which mark nothing
+/// a person reads.
+const WITH_CONTEXT: &str = "coalesce(marker, '') NOT IN ('turnStarted', 'turnCompleted')";
 
 /// The condition on messages a transcript shows, with context or without.
 pub(super) fn shown(context: bool) -> &'static str {
-    if context { "1" } else { WITHOUT_CONTEXT }
+    if context {
+        WITH_CONTEXT
+    } else {
+        WITHOUT_CONTEXT
+    }
 }
 
 impl Index {
@@ -89,31 +89,24 @@ impl Index {
         let Some(stored) = self.session(source, id)? else {
             return Ok(None);
         };
-        let project = match stored.project_id {
-            Some(project) => self
-                .conn
-                .prepare_cached("SELECT name FROM projects WHERE id = ?1")?
-                .query_row([project], |row| row.get(0))?,
-            None => None,
-        };
-        let (unrecognised, malformed) = self
+        let (project, unrecognised, malformed) = self
             .conn
             .prepare_cached(
-                "SELECT unrecognised_count, malformed_count FROM sessions WHERE id = ?1",
+                "SELECT projects.name, sessions.unrecognised_count, sessions.malformed_count
+                FROM sessions LEFT JOIN projects ON projects.id = sessions.project_id
+                WHERE sessions.id = ?1",
             )?
-            .query_row([stored.row_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            .query_row([stored.row_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
         let session = stored.session;
         Ok(Some(SessionDetail {
             title: session.title(),
             source: session.source,
             id: session.id,
-            kind: session.kind,
-            folder: session.folder,
             project,
             branch: session.branch,
             models: session.models,
-            started: session.started,
-            last_active: session.last_active,
             unrecognised,
             malformed,
         }))
@@ -130,36 +123,22 @@ impl Index {
         offset: u32,
         limit: u32,
     ) -> Result<Option<TranscriptPage>, DbError> {
-        let Some(stored) = self.session(source, id)? else {
+        let Some(row) = self.session_row(source, id)? else {
             return Ok(None);
         };
-        let mut statement = self.conn.prepare_cached(&format!(
-            "{} AND {} ORDER BY ord LIMIT ?2 OFFSET ?3",
-            select_messages!("WHERE session_id = ?1"),
-            shown(context)
-        ))?;
-        let messages = read_messages(statement.query(params![stored.row_id, limit, offset])?)?;
-        let total = self.shown_count(stored.row_id, context)?;
-        Ok(Some(TranscriptPage {
-            offset,
-            entries: messages.into_iter().map(cap_output).collect(),
-            total,
-        }))
-    }
-}
-
-impl Index {
-    /// How many messages the transcript of the session at `session_row`
-    /// shows, with `context` or without.
-    fn shown_count(&self, session_row: i64, context: bool) -> Result<u32, DbError> {
-        let count = self
+        let mut statement = self.conn.prepare_cached(&shown_query(context))?;
+        let messages = read_messages(statement.query(params![row, limit, offset])?)?;
+        let total = self
             .conn
             .prepare_cached(&format!(
                 "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
                 shown(context)
             ))?
-            .query_row([session_row], |row| row.get(0))?;
-        Ok(count)
+            .query_row([row], |row| row.get(0))?;
+        Ok(Some(TranscriptPage {
+            rows: messages.into_iter().map(cap_output).collect(),
+            total,
+        }))
     }
 
     /// The records of the session `id` from `source` that its reader could
@@ -170,13 +149,13 @@ impl Index {
         source: &Source,
         id: &str,
     ) -> Result<Option<Vec<Message>>, DbError> {
-        let Some(stored) = self.session(source, id)? else {
+        let Some(row) = self.session_row(source, id)? else {
             return Ok(None);
         };
         let mut statement = self.conn.prepare_cached(select_messages!(
             "WHERE session_id = ?1 AND kind = 'unrecognised' ORDER BY ord"
         ))?;
-        Ok(Some(read_messages(statement.query([stored.row_id])?)?))
+        Ok(Some(read_messages(statement.query([row])?)?))
     }
 
     /// The message at `order` in the session `id` from `source`, whole: its
@@ -188,15 +167,27 @@ impl Index {
         id: &str,
         order: u64,
     ) -> Result<Option<Message>, DbError> {
-        let Some(stored) = self.session(source, id)? else {
+        let Some(row) = self.session_row(source, id)? else {
             return Ok(None);
         };
         let mut statement = self
             .conn
             .prepare_cached(select_messages!("WHERE session_id = ?1 AND ord = ?2"))?;
-        let message = read_messages(statement.query(params![stored.row_id, order])?)?;
+        let message = read_messages(statement.query(params![row, order])?)?;
         Ok(message.into_iter().next())
     }
+}
+
+/// The query for the messages a transcript shows, with `context` or
+/// without, in recorded order: the session's row is `?1`, and `?2` and `?3`
+/// limit and skip (`-1` and `0` for all of them). Pages and find share it,
+/// so a match's index is its message's place in the pages.
+pub(super) fn shown_query(context: bool) -> String {
+    format!(
+        "{} AND {} ORDER BY ord LIMIT ?2 OFFSET ?3",
+        select_messages!("WHERE session_id = ?1"),
+        shown(context)
+    )
 }
 
 /// `message` with its tool output cut to [`OUTPUT_CAP`] characters.
@@ -228,10 +219,10 @@ mod tests {
 
     use super::*;
     use crate::indexer::index_stores;
-    use crate::indexer::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, locate};
-    use crate::model::Author;
+    use crate::model::{Author, MarkerKind};
     use crate::test_support::{
-        GENERATED_PROJECT, expected_sessions, indexed_corpus, temp_index, write_claude_session,
+        GENERATED_PROJECT, expected_sessions, indexed_corpus, stores_at, temp_index,
+        write_claude_session,
     };
 
     const CLAUDE: Source = Source::new("claudeCode");
@@ -257,10 +248,18 @@ mod tests {
                 .transcript_page(&source, id, false, 0, 1_000)
                 .unwrap()
                 .unwrap();
-            let markers = figure["messages"]["marker"].as_u64().unwrap();
+            // Turn boundaries are never shown: count them from the index.
+            let row = index.session_row(&source, id).unwrap().unwrap();
+            let turns = index
+                .messages(row)
+                .unwrap()
+                .iter()
+                .filter(|message| is_turn(&message.kind))
+                .count() as u64;
+            let markers = figure["messages"]["marker"].as_u64().unwrap() - turns;
             assert_eq!(page.total as u64, shown + markers, "{}", figure["key"]);
-            assert_eq!(page.entries.len() as u64, shown + markers);
-            assert!(page.entries.iter().all(|entry| {
+            assert_eq!(page.rows.len() as u64, shown + markers);
+            assert!(page.rows.iter().all(|entry| {
                 entry.message.author != Author::Context
                     || matches!(entry.message.kind, MessageKind::Marker(_))
             }));
@@ -268,17 +267,24 @@ mod tests {
                 .transcript_page(&source, id, true, 0, 1_000)
                 .unwrap()
                 .unwrap();
+            assert!(all.rows.iter().all(|entry| !is_turn(&entry.message.kind)));
             // With context, every message, and the malformed lines kept as
-            // records to show raw (NFR-08).
+            // records to show raw (NFR-08), but the turn boundaries.
             let kept = figure["messageCount"].as_u64().unwrap()
-                + figure["malformedLines"].as_u64().unwrap();
+                + figure["malformedLines"].as_u64().unwrap()
+                - turns;
             assert_eq!(all.total as u64, kept, "{}", figure["key"]);
             assert!(
-                page.entries
+                page.rows
                     .windows(2)
                     .all(|pair| pair[0].message.order < pair[1].message.order)
             );
         }
+    }
+
+    fn is_turn(kind: &MessageKind) -> bool {
+        matches!(kind, MessageKind::Marker(marker)
+            if matches!(marker.kind, MarkerKind::TurnStarted | MarkerKind::TurnCompleted))
     }
 
     #[test]
@@ -288,10 +294,10 @@ mod tests {
         let mut paged = Vec::new();
         for offset in (0..whole.total).step_by(4) {
             let part = page(&index, MAIN, offset, 4);
-            assert_eq!((part.offset, part.total), (offset, whole.total));
-            paged.extend(part.entries);
+            assert_eq!(part.total, whole.total);
+            paged.extend(part.rows);
         }
-        assert_eq!(paged, whole.entries);
+        assert_eq!(paged, whole.rows);
     }
 
     #[test]
@@ -299,7 +305,7 @@ mod tests {
         let (_corpus, _data, index) = indexed_corpus();
         let page = page(&index, LARGE, 0, 100);
         let cut: Vec<_> = page
-            .entries
+            .rows
             .iter()
             .filter(|entry| entry.output_chars.is_some())
             .collect();
@@ -317,7 +323,7 @@ mod tests {
     fn a_transcript_message_arrives_whole_for_show_all() {
         let (_corpus, _data, index) = indexed_corpus();
         let cut = page(&index, LARGE, 0, 100)
-            .entries
+            .rows
             .into_iter()
             .find(|entry| entry.output_chars.is_some())
             .unwrap();
@@ -394,15 +400,10 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         let id = "c1a0de00-0000-4000-8000-0000000000c1";
         let generated = write_claude_session(&project.join(format!("{id}.jsonl")), 30 << 20);
-        let mut env = Environment::default();
-        env.vars.insert(
-            CLAUDE_CONFIG_DIR.into(),
-            stores.path().join("claude").into(),
-        );
-        env.vars
-            .insert(CODEX_HOME.into(), stores.path().join("codex").into());
         let (_data, mut index) = temp_index();
-        index_stores(&mut index, &locate(&env), |_| {}).unwrap();
+        let claude = stores.path().join("claude");
+        let stores = stores_at(&claude, &claude.with_file_name("codex"));
+        index_stores(&mut index, &stores, |_| {}).unwrap();
 
         let started = Instant::now();
         let detail = index.session_detail(&CLAUDE, id).unwrap().unwrap();
@@ -413,7 +414,7 @@ mod tests {
             generated.bytes >> 20
         );
         assert!(detail.title.is_some());
-        assert_eq!(first.entries.len(), 50);
+        assert_eq!(first.rows.len(), 50);
         assert!(u64::from(first.total) >= generated.messages / 2);
         assert!(elapsed.as_millis() < 500, "{elapsed:?}");
     }

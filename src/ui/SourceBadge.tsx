@@ -1,13 +1,9 @@
 import type { Source } from "../bridge/generated/Source";
-
-const KNOWN: Record<string, { name: string; short: string }> = {
-  claudeCode: { name: "Claude Code", short: "CC" },
-  codex: { name: "Codex", short: "CX" },
-};
+import { knownSource } from "./sources";
 
 /** Which source a session came from, as a short coloured badge. */
 export function SourceBadge({ source }: { source: Source }) {
-  const known = KNOWN[source];
+  const known = knownSource(source);
   const name = known?.name ?? source;
   return (
     <span

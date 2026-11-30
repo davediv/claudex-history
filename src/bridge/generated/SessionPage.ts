@@ -6,11 +6,7 @@ import type { SessionRow } from "./SessionRow";
  */
 export type SessionPage = { 
 /**
- * Where `rows` start in the whole list.
- */
-offset: number, 
-/**
- * The rows from `offset` on, at most as many as asked for.
+ * The rows from the offset asked for on, at most as many as asked for.
  */
 rows: Array<SessionRow>, 
 /**

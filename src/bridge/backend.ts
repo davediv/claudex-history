@@ -44,7 +44,7 @@ export interface Backend {
   /**
    * Up to `limit` of the sessions `filter` lists, in `project` (a project's
    * id) or in every project when null, newest first, from `offset` on, and
-   * how many it lists in all. The core serves at most `MAX_PAGE` rows a call.
+   * how many it lists in all. The core caps the rows a call serves.
    */
   sessionPage(
     filter: SessionFilter,
@@ -142,6 +142,3 @@ export const COMMANDS: Record<Command, string> = {
   transcriptFind: "transcript_find",
   openUrl: "plugin:opener|open_url",
 };
-
-/** The most rows one page of a list holds, as the core caps it. */
-export const MAX_PAGE = 500;

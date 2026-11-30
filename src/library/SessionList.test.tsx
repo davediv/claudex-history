@@ -10,13 +10,12 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
+import { BackendContext, sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
 import { AppShell } from "../shell/AppShell";
-import { sessionKey } from "./pager";
 import { SessionList } from "./SessionList";
 
 afterEach(cleanup);
@@ -83,6 +82,7 @@ function status(overrides: Partial<IndexStatus> = {}): IndexStatus {
     running: false,
     stores: [],
     progress: null,
+    written: 0,
     lastRun: null,
     problem: null,
     ...overrides,
@@ -200,6 +200,7 @@ describe("the library list", () => {
         indexStatus: status({
           running: true,
           progress: { job: "index", done: 30, total: 200 },
+          written: 30,
         }),
       }),
     );
@@ -216,6 +217,7 @@ describe("the library list", () => {
         status({
           running: true,
           progress: { job: "index", done: 200, total: 200 },
+          written: 200,
         }),
       ),
     );

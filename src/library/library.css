@@ -38,13 +38,12 @@
   position: relative;
 }
 
-/* Rows are placed by their index, each ROW_HEIGHT (SessionList.tsx) tall. */
+/* Rows are placed and sized by SessionList.tsx's ROW_HEIGHT. */
 .session-list__row {
   position: absolute;
   right: 0;
   left: 0;
   box-sizing: border-box;
-  height: 56px;
   align-content: center;
 }
 

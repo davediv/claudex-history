@@ -141,7 +141,8 @@ button.chip {
   background: var(--color-surface-raised);
 }
 
-.list-row[aria-current="true"] {
+.list-row[aria-current="true"],
+.list-row[aria-selected="true"] {
   background: var(--color-surface-selected);
 }
 
@@ -269,10 +270,6 @@ button.chip {
 
 .notice .icon-button {
   color: inherit;
-}
-
-.list-row[aria-selected="true"] {
-  background: var(--color-surface-selected);
 }
 
 .segmented {

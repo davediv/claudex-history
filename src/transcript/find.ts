@@ -4,8 +4,6 @@
 import { createContext } from "react";
 
 import type { FindPart } from "../bridge/generated/FindPart";
-import type { Message } from "../bridge/generated/Message";
-import { commandOf, inputText } from "./tools";
 
 /** One match: where it is, and which of the matches in that part. */
 export type Occurrence = {
@@ -21,11 +19,11 @@ export type Occurrence = {
 /** What is being found, lower case, and the current match. */
 export type FindState = { needle: string; active: Occurrence | null };
 
+/** Nothing being found. */
+export const NO_FIND: FindState = { needle: "", active: null };
+
 /** Find in the transcript around: nothing, until the find bar searches. */
-export const FindContext = createContext<FindState>({
-  needle: "",
-  active: null,
-});
+export const FindContext = createContext<FindState>(NO_FIND);
 
 /** Find within one message: what is being found, and its current match. */
 export type Hits = {
@@ -49,21 +47,6 @@ export const BEHIND_CHIP: ReadonlySet<FindPart> = new Set([
   "summary",
   "raw",
 ]);
-
-/** How often `needle`, lower case, occurs in `text`, ignoring case. */
-export function occurrences(text: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  const haystack = text.toLowerCase();
-  for (
-    let at = haystack.indexOf(needle);
-    at >= 0;
-    at = haystack.indexOf(needle, at + needle.length)
-  ) {
-    count += 1;
-  }
-  return count;
-}
 
 /**
  * `text` cut at each occurrence of `needle`, lower case: the pieces between
@@ -98,58 +81,4 @@ export function splitAtMatches(
     pieces.push({ text: text.slice(from), match: false, nth: -1 });
   }
   return pieces;
-}
-
-/**
- * The text of each part of `message` that its transcript shows, in the order
- * it shows them, as the core searches them.
- */
-export function searchable(
-  message: Message,
-): { part: FindPart; texts: string[] }[] {
-  const kind = message.kind;
-  switch (kind.type) {
-    case "text":
-      return [{ part: "text", texts: [kind.text] }];
-    case "thinking":
-      return [{ part: "thinking", texts: [kind.text] }];
-    case "toolCall": {
-      const command = kind.name === "command" ? commandOf(kind) : null;
-      const parts: { part: FindPart; texts: string[] }[] = [
-        command !== null
-          ? { part: "command", texts: [command] }
-          : kind.edits.length > 0
-            ? {
-                part: "diff",
-                texts: kind.edits.flatMap((edit) =>
-                  edit.hunks.flatMap((hunk) =>
-                    hunk.lines.map((line) => line.text),
-                  ),
-                ),
-              }
-            : { part: "input", texts: [inputText(kind.input)] },
-      ];
-      if (kind.output)
-        parts.push({ part: "output", texts: [kind.output.text] });
-      return parts;
-    }
-    case "toolResult":
-      return [{ part: "output", texts: [kind.output.text] }];
-    case "marker":
-      if (
-        !kind.text ||
-        kind.kind === "turnStarted" ||
-        kind.kind === "turnCompleted"
-      ) {
-        return [];
-      }
-      return [
-        {
-          part: kind.kind === "compaction" ? "summary" : "text",
-          texts: [kind.text],
-        },
-      ];
-    case "unrecognised":
-      return [{ part: "raw", texts: [kind.raw] }];
-  }
 }

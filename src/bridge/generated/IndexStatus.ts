@@ -20,6 +20,12 @@ stores: Array<StoreReport>,
  */
 progress: Progress | null, 
 /**
+ * How many session files the current or last run has read, from the
+ * start or on from where it stopped: lists fetch again when it changes,
+ * not on every file handled.
+ */
+written: number, 
+/**
  * What the last finished run did.
  */
 lastRun: IndexSummary | null, 

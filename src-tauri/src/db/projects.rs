@@ -2,9 +2,10 @@
 //! sidebar's list with each project's count under the library filter
 //! (US-08, US-25, D-57).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
+use super::library::listed;
 use super::{DbError, Index, SessionFilter, to_time};
 use crate::model::Timestamp;
 
@@ -53,14 +54,19 @@ pub struct ProjectList {
     pub projects: Vec<ProjectSummary>,
 }
 
-const PROJECTS: &str = "SELECT projects.id, projects.name, projects.root_path, projects.remote,
-        count(CASE WHEN sessions.kind IN (?1, ?2) THEN 1 END),
+/// Every project with a session a list can hold, most recently active first,
+/// with how many of them a filter (`?1`) lists.
+const PROJECTS: &str = concat!(
+    "SELECT projects.id, projects.name, projects.root_path, projects.remote,
+        count(CASE WHEN ",
+    listed!(),
+    " THEN 1 END),
         max(sessions.last_active)
     FROM projects
-    JOIN sessions ON sessions.project_id = projects.id
-        AND sessions.kind IN ('mine', 'headless')
+    JOIN sessions ON sessions.project_id = projects.id AND sessions.kind <> 'subagent'
     GROUP BY projects.id
-    ORDER BY max(sessions.last_active) DESC, projects.name, projects.id";
+    ORDER BY max(sessions.last_active) DESC, projects.name, projects.id"
+);
 
 impl Index {
     /// The sessions with a starting folder that are in no project yet.
@@ -70,15 +76,23 @@ impl Index {
             WHERE project_id IS NULL AND folder IS NOT NULL",
         )?;
         let sessions = statement
-            .query_map([], |row| {
-                Ok(UnplacedSession {
-                    row_id: row.get(0)?,
-                    folder: row.get(1)?,
-                    remote: row.get(2)?,
-                })
-            })?
+            .query_map([], read_unplaced)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(sessions)
+    }
+
+    /// The session at `row` when it is in no project yet and has a starting
+    /// folder.
+    pub fn unplaced_session(&self, row: i64) -> Result<Option<UnplacedSession>, DbError> {
+        let session = self
+            .conn
+            .prepare_cached(
+                "SELECT id, folder, remote FROM sessions
+                WHERE id = ?1 AND project_id IS NULL AND folder IS NOT NULL",
+            )?
+            .query_row([row], read_unplaced)
+            .optional()?;
+        Ok(session)
     }
 
     /// Each project with a remote, by row.
@@ -94,11 +108,10 @@ impl Index {
 
     /// The sidebar's projects, with their counts under `filter`.
     pub fn project_list(&self, filter: SessionFilter) -> Result<ProjectList, DbError> {
-        let [first, second] = filter.kinds();
         let projects = self
             .conn
             .prepare_cached(PROJECTS)?
-            .query_map(params![first, second], |row| {
+            .query_map(params![filter.kind()], |row| {
                 Ok(ProjectSummary {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -114,4 +127,12 @@ impl Index {
             projects,
         })
     }
+}
+
+fn read_unplaced(row: &rusqlite::Row<'_>) -> rusqlite::Result<UnplacedSession> {
+    Ok(UnplacedSession {
+        row_id: row.get(0)?,
+        folder: row.get(1)?,
+        remote: row.get(2)?,
+    })
 }

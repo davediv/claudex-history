@@ -1,4 +1,5 @@
-// How long ago something happened, as the library's rows show it.
+// Times as the interface shows them: how long ago, in full, and the time
+// of day.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -19,25 +20,34 @@ export function formatAgo(time: string, now: number = Date.now()): string {
   if (since < WEEK) return `${Math.floor(since / DAY)}d`;
   if (since < 5 * WEEK) return `${Math.floor(since / WEEK)}w`;
   const sameYear = then.getFullYear() === new Date(now).getFullYear();
-  return then.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: sameYear ? undefined : "numeric",
-  });
+  return (sameYear ? DATE : DATE_AND_YEAR).format(then);
 }
+
+// Each list row and message formats a date: the formats are built once.
+const DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+const DATE_AND_YEAR = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const FULL = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const CLOCK = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 /** `time` (RFC 3339) in full, for a tooltip. */
 export function formatFull(time: string): string {
-  return new Date(time).toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  return FULL.format(new Date(time));
 }
 
 /** The time of day `time` (RFC 3339) fell at, such as "14:05". */
 export function formatClock(time: string): string {
-  return new Date(time).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return CLOCK.format(new Date(time));
 }

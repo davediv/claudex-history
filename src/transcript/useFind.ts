@@ -1,9 +1,10 @@
 // The find bar's state for one transcript: what is being found, every match
 // the core found, and the current one (US-13).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useBackend } from "../bridge";
+import { BridgeError, useBackend } from "../bridge";
+import type { FindHit } from "../bridge/generated/FindHit";
 import type { Source } from "../bridge/generated/Source";
 import type { FindState, Occurrence } from "./find";
 
@@ -11,24 +12,52 @@ import type { FindState, Occurrence } from "./find";
 const SETTLE_MS = 150;
 
 /**
+ * The core's hits for a search, and the running count of matches through
+ * each, so a match is found by its number without listing every one.
+ */
+type Found = {
+  key: string;
+  hits: FindHit[];
+  ends: number[];
+  /** Why the search failed, when it did. */
+  failed: string | null;
+};
+
+/** The `nth` match, from 0, among `found`'s. */
+function matchAt({ hits, ends }: Found, nth: number): Occurrence | null {
+  let low = 0;
+  let high = hits.length - 1;
+  if (high < 0 || nth >= ends[high]) return null;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ends[middle] > nth) high = middle;
+    else low = middle + 1;
+  }
+  const hit = hits[low];
+  return {
+    index: hit.index,
+    order: hit.order,
+    part: hit.part,
+    nth: nth - (low > 0 ? ends[low - 1] : 0),
+  };
+}
+
+/**
  * Find within the transcript of the session `id` from `source`, shown with
- * `context` or without. `onStep` is told each match stepped to, so the
- * transcript can bring it into view.
+ * `context` or without. `onStep` is told each match stepped to, and what
+ * is being found (lower case), so the transcript can bring it into view.
  */
 export function useFind(
   source: Source,
   id: string,
   context: boolean,
-  onStep: (match: Occurrence) => void,
+  onStep: (match: Occurrence, needle: string) => void,
 ) {
   const backend = useBackend();
   const [open, setOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<{
-    key: string;
-    matches: Occurrence[];
-  } | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   const [current, setCurrent] = useState(0);
   const step = useRef(onStep);
   useEffect(() => {
@@ -42,22 +71,25 @@ export function useFind(
     if (!open || !query) return;
     let live = true;
     const timer = setTimeout(() => {
+      const settle = (hits: FindHit[], failed: string | null = null) => {
+        if (!live) return;
+        let total = 0;
+        const next = {
+          key,
+          hits,
+          ends: hits.map((hit) => (total += hit.count)),
+          failed,
+        };
+        setFound(next);
+        setCurrent(0);
+        const first = matchAt(next, 0);
+        // The term goes with the match: this render's state predates it.
+        if (first) step.current(first, query.toLowerCase());
+      };
       backend.transcriptFind(source, id, context, query).then(
-        (hits) => {
-          if (!live) return;
-          const matches = hits.flatMap((hit) =>
-            Array.from({ length: hit.count }, (_, nth) => ({
-              index: hit.index,
-              order: hit.order,
-              part: hit.part,
-              nth,
-            })),
-          );
-          setFound({ key, matches });
-          setCurrent(0);
-          if (matches[0]) step.current(matches[0]);
-        },
-        () => live && setFound({ key, matches: [] }),
+        (hits) => settle(hits),
+        (reason: unknown) =>
+          settle([], BridgeError.from("transcriptFind", reason).message),
       );
     }, SETTLE_MS);
     return () => {
@@ -66,21 +98,30 @@ export function useFind(
     };
   }, [backend, source, id, context, query, open, key]);
 
-  const matches = open && query && found?.key === key ? found.matches : null;
-  const active = matches?.[current] ?? null;
+  const answered = open && query && found?.key === key ? found : null;
+  const total = answered ? (answered.ends.at(-1) ?? 0) : null;
+  const active = useMemo(
+    () => (answered ? matchAt(answered, current) : null),
+    [answered, current],
+  );
+  const needle = answered ? query.toLowerCase() : "";
+  /** What the transcript marks: nothing until the matches arrive. */
+  const state = useMemo<FindState>(
+    () => ({ needle, active }),
+    [needle, active],
+  );
 
   return {
     open,
     query,
     setQuery,
     focusRequest,
-    matches,
+    /** How many matches there are; null until they arrive. */
+    total,
+    /** Why the last search failed, when it did. */
+    failed: answered?.failed ?? null,
     current,
-    /** What the transcript marks: nothing until the matches arrive. */
-    state: {
-      needle: matches ? query.toLowerCase() : "",
-      active,
-    } satisfies FindState,
+    state,
     /** Opens the bar, or takes it focus again. */
     show: useCallback(() => {
       setOpen(true);
@@ -88,10 +129,11 @@ export function useFind(
     }, []),
     close: () => setOpen(false),
     step: (direction: 1 | -1) => {
-      if (!matches?.length) return;
-      const next = (current + direction + matches.length) % matches.length;
+      if (!answered || !total) return;
+      const next = (current + direction + total) % total;
       setCurrent(next);
-      step.current(matches[next]);
+      const match = matchAt(answered, next);
+      if (match) step.current(match, needle);
     },
   };
 }

@@ -3,12 +3,14 @@
 //! messages far off screen included, so the find bar can count every match
 //! and step to each.
 
+use std::borrow::Cow;
+
 use rusqlite::params;
 use serde::Serialize;
 
-use super::transcript::shown;
-use super::{DbError, Index, read_messages, select_messages};
-use crate::model::{MarkerKind, Message, MessageKind, Source, ToolCall, ToolName};
+use super::transcript::shown_query;
+use super::{DbError, Index, each_message};
+use crate::model::{DiffLine, MarkerKind, Message, MessageKind, Source, ToolCall};
 
 /// The part of a message a match is in, as the transcript shows it: the
 /// parts behind a chip open when a match in them is stepped to.
@@ -54,7 +56,8 @@ pub struct FindHit {
 impl Index {
     /// Every place `query` occurs, ignoring case, in the transcript of the
     /// session `id` from `source`, shown with `context` or without, in
-    /// recorded order. `None` when the session is not indexed.
+    /// recorded order. Messages are read one at a time, so a long session is
+    /// never held whole. `None` when the session is not indexed.
     pub fn transcript_find(
         &self,
         source: &Source,
@@ -62,22 +65,18 @@ impl Index {
         context: bool,
         query: &str,
     ) -> Result<Option<Vec<FindHit>>, DbError> {
-        let Some(stored) = self.session(source, id)? else {
+        let Some(row) = self.session_row(source, id)? else {
             return Ok(None);
         };
         let needle = query.to_lowercase();
-        if needle.is_empty() {
-            return Ok(Some(Vec::new()));
-        }
-        let mut statement = self.conn.prepare_cached(&format!(
-            "{} AND {} ORDER BY ord",
-            select_messages!("WHERE session_id = ?1"),
-            shown(context)
-        ))?;
-        let messages = read_messages(statement.query(params![stored.row_id])?)?;
         let mut hits = Vec::new();
-        for (index, message) in (0..).zip(&messages) {
-            for (part, texts) in searchable(message) {
+        if needle.is_empty() {
+            return Ok(Some(hits));
+        }
+        let mut statement = self.conn.prepare_cached(&shown_query(context))?;
+        let mut index = 0;
+        each_message(statement.query(params![row, -1, 0])?, |message| {
+            for (part, texts) in searchable(&message) {
                 let count = texts.iter().map(|text| occurrences(text, &needle)).sum();
                 if count > 0 {
                     hits.push(FindHit {
@@ -88,7 +87,8 @@ impl Index {
                     });
                 }
             }
-        }
+            index += 1;
+        })?;
         Ok(Some(hits))
     }
 }
@@ -100,36 +100,35 @@ fn occurrences(text: &str, needle: &str) -> u32 {
 
 /// The text of each part of `message` that the transcript shows, in the
 /// order it shows them.
-fn searchable(message: &Message) -> Vec<(FindPart, Vec<String>)> {
+fn searchable(message: &Message) -> Vec<(FindPart, Vec<Cow<'_, str>>)> {
+    fn one(part: FindPart, text: &str) -> Vec<(FindPart, Vec<Cow<'_, str>>)> {
+        vec![(part, vec![Cow::Borrowed(text)])]
+    }
     match &message.kind {
-        MessageKind::Text { text, .. } => vec![(FindPart::Text, vec![text.clone()])],
-        MessageKind::Thinking { text } => vec![(FindPart::Thinking, vec![text.clone()])],
+        MessageKind::Text { text, .. } => one(FindPart::Text, text),
+        MessageKind::Thinking { text } => one(FindPart::Thinking, text),
         MessageKind::ToolCall(call) => {
             let mut parts = vec![call_input(call)];
             if let Some(output) = &call.output {
-                parts.push((FindPart::Output, vec![output.text.clone()]));
+                parts.push((FindPart::Output, vec![Cow::Borrowed(&output.text)]));
             }
             parts
         }
-        MessageKind::ToolResult(result) => {
-            vec![(FindPart::Output, vec![result.output.text.clone()])]
-        }
-        MessageKind::Marker(marker) => match (marker.kind, &marker.text) {
-            (MarkerKind::TurnStarted | MarkerKind::TurnCompleted, _) | (_, None) => Vec::new(),
-            (MarkerKind::Compaction, Some(text)) => vec![(FindPart::Summary, vec![text.clone()])],
-            (_, Some(text)) => vec![(FindPart::Text, vec![text.clone()])],
+        MessageKind::ToolResult(result) => one(FindPart::Output, &result.output.text),
+        MessageKind::Marker(marker) => match &marker.text {
+            Some(text) if marker.kind == MarkerKind::Compaction => one(FindPart::Summary, text),
+            Some(text) => one(FindPart::Text, text),
+            None => Vec::new(),
         },
-        MessageKind::Unrecognised(record) => vec![(FindPart::Raw, vec![record.raw.clone()])],
+        MessageKind::Unrecognised(record) => one(FindPart::Raw, &record.raw),
     }
 }
 
 /// What a call shows for its input: the command it ran, the lines its edits
 /// changed, or its input as recorded.
-fn call_input(call: &ToolCall) -> (FindPart, Vec<String>) {
-    if call.name == ToolName::Command
-        && let Some(command) = command_of(call)
-    {
-        return (FindPart::Command, vec![command]);
+fn call_input(call: &ToolCall) -> (FindPart, Vec<Cow<'_, str>>) {
+    if let Some(command) = &call.command {
+        return (FindPart::Command, vec![Cow::Borrowed(command)]);
     }
     if !call.edits.is_empty() {
         let lines = call
@@ -138,39 +137,18 @@ fn call_input(call: &ToolCall) -> (FindPart, Vec<String>) {
             .flat_map(|edit| &edit.hunks)
             .flat_map(|hunk| &hunk.lines)
             .map(|line| match line {
-                crate::model::DiffLine::Context(text)
-                | crate::model::DiffLine::Added(text)
-                | crate::model::DiffLine::Removed(text) => text.clone(),
+                DiffLine::Context(text) | DiffLine::Added(text) | DiffLine::Removed(text) => {
+                    Cow::Borrowed(text.as_str())
+                }
             })
             .collect();
         return (FindPart::Diff, lines);
     }
     let input = match &call.input {
-        serde_json::Value::String(text) => text.clone(),
-        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        serde_json::Value::String(text) => Cow::Borrowed(text.as_str()),
+        other => Cow::Owned(serde_json::to_string_pretty(other).unwrap_or_default()),
     };
     (FindPart::Input, vec![input])
-}
-
-/// The command a command call ran: Claude Code's `command`, Codex's `cmd`,
-/// or the older Codex shell's argument list; else its one-line target.
-fn command_of(call: &ToolCall) -> Option<String> {
-    let input = call.input.as_object();
-    let command = input.and_then(|input| input.get("command").or_else(|| input.get("cmd")));
-    match command {
-        Some(serde_json::Value::String(command)) => Some(command.clone()),
-        Some(serde_json::Value::Array(parts)) => Some(
-            parts
-                .iter()
-                .map(|part| match part {
-                    serde_json::Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => call.target.clone(),
-    }
 }
 
 #[cfg(test)]
@@ -219,7 +197,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             for hit in find(&index, CONTEXT, context, "a") {
-                let entry = &page.entries[hit.index as usize];
+                let entry = &page.rows[hit.index as usize];
                 assert_eq!(entry.message.order, hit.order);
             }
         }

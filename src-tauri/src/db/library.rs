@@ -24,15 +24,25 @@ pub enum SessionFilter {
 }
 
 impl SessionFilter {
-    /// The kinds it lists, as stored: one kind twice, or both.
-    pub(super) fn kinds(self) -> [&'static str; 2] {
+    /// The one kind it lists, as stored; `None` when it lists every kind a
+    /// list can hold. No filter lists subagents.
+    pub(super) fn kind(self) -> Option<&'static str> {
         match self {
-            Self::Mine => ["mine", "mine"],
-            Self::Headless => ["headless", "headless"],
-            Self::Everything => ["mine", "headless"],
+            Self::Mine => Some("mine"),
+            Self::Headless => Some("headless"),
+            Self::Everything => None,
         }
     }
 }
+
+/// The sessions a filter lists: its kind (`?1`, or every kind when null),
+/// never a subagent.
+macro_rules! listed {
+    () => {
+        "(?1 IS NULL OR sessions.kind = ?1) AND sessions.kind <> 'subagent'"
+    };
+}
+pub(super) use listed;
 
 /// One session as the library lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,33 +76,48 @@ pub struct SessionRow {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPage {
-    /// Where `rows` start in the whole list.
-    pub offset: u32,
-    /// The rows from `offset` on, at most as many as asked for.
+    /// The rows from the offset asked for on, at most as many as asked for.
     pub rows: Vec<SessionRow>,
     /// How many sessions the filter lists in all.
     pub total: u32,
 }
 
-/// The rows of the list, newest first; sessions active at the same moment
-/// keep one order by source and id, so pages never overlap or skip. With a
-/// project (`?5`), only that project's.
-const ROWS: &str = "SELECT sessions.source, sessions.session_id, sessions.kind,
-        sessions.custom_title, sessions.generated_title, sessions.first_prompt,
-        sessions.folder, sessions.branch, sessions.last_active,
-        (SELECT count(*) FROM sessions AS child
-            WHERE child.source = sessions.source
-                AND child.parent_session_id = sessions.session_id
-                AND child.kind = 'subagent'),
-        projects.id, projects.name
-    FROM sessions
-    LEFT JOIN projects ON projects.id = sessions.project_id
-    WHERE sessions.kind IN (?1, ?2) AND (?5 IS NULL OR sessions.project_id = ?5)
-    ORDER BY sessions.last_active DESC, sessions.source, sessions.session_id
-    LIMIT ?3 OFFSET ?4";
+/// The rows of the list a filter shows (`?1`), newest first, `?2` of them
+/// from `?3` on; sessions active at the same moment keep one order by source
+/// and id, so pages never overlap or skip. `$project` narrows them further.
+macro_rules! rows {
+    ($project:literal) => {
+        concat!(
+            "SELECT sessions.source, sessions.session_id, sessions.kind,
+                sessions.custom_title, sessions.generated_title, sessions.first_prompt,
+                sessions.folder, sessions.branch, sessions.last_active,
+                (SELECT count(*) FROM sessions AS child
+                    WHERE child.source = sessions.source
+                        AND child.parent_session_id = sessions.session_id
+                        AND child.kind = 'subagent'),
+                projects.id, projects.name
+            FROM sessions
+            LEFT JOIN projects ON projects.id = sessions.project_id
+            WHERE ",
+            listed!(),
+            $project,
+            " ORDER BY sessions.last_active DESC, sessions.source, sessions.session_id
+            LIMIT ?2 OFFSET ?3"
+        )
+    };
+}
 
-const TOTAL: &str = "SELECT count(*) FROM sessions
-    WHERE kind IN (?1, ?2) AND (?3 IS NULL OR project_id = ?3)";
+/// Every project's rows; and one project's (`?4`), read by its index.
+pub(super) const ROWS: &str = rows!("");
+pub(super) const PROJECT_ROWS: &str = rows!(" AND sessions.project_id = ?4");
+/// How many sessions a filter (`?1`) lists in every project, and in one
+/// (`?2`).
+pub(super) const TOTAL: &str = concat!("SELECT count(*) FROM sessions WHERE ", listed!());
+pub(super) const PROJECT_TOTAL: &str = concat!(
+    "SELECT count(*) FROM sessions WHERE ",
+    listed!(),
+    " AND sessions.project_id = ?2"
+);
 
 impl Index {
     /// Up to `limit` of the sessions `filter` lists, in `project` or in all
@@ -104,26 +129,42 @@ impl Index {
         offset: u32,
         limit: u32,
     ) -> Result<SessionPage, DbError> {
-        let [first, second] = filter.kinds();
-        let rows = self
-            .conn
-            .prepare_cached(ROWS)?
-            .query_map(params![first, second, limit, offset, project], read_row)?
-            .collect::<rusqlite::Result<_>>()?;
+        let kind = filter.kind();
+        let rows = match project {
+            None => self
+                .conn
+                .prepare_cached(ROWS)?
+                .query_map(params![kind, limit, offset], read_row)?
+                .collect::<rusqlite::Result<_>>()?,
+            Some(project) => self
+                .conn
+                .prepare_cached(PROJECT_ROWS)?
+                .query_map(params![kind, limit, offset, project], read_row)?
+                .collect::<rusqlite::Result<_>>()?,
+        };
         Ok(SessionPage {
-            offset,
             rows,
             total: self.listed(filter, project)?,
         })
     }
 
     /// How many sessions `filter` lists, in `project` or in all of them.
-    pub fn listed(&self, filter: SessionFilter, project: Option<i64>) -> Result<u32, DbError> {
-        let [first, second] = filter.kinds();
-        let total = self
-            .conn
-            .prepare_cached(TOTAL)?
-            .query_row(params![first, second, project], |row| row.get(0))?;
+    pub(super) fn listed(
+        &self,
+        filter: SessionFilter,
+        project: Option<i64>,
+    ) -> Result<u32, DbError> {
+        let kind = filter.kind();
+        let total = match project {
+            None => self
+                .conn
+                .prepare_cached(TOTAL)?
+                .query_row(params![kind], |row| row.get(0))?,
+            Some(project) => self
+                .conn
+                .prepare_cached(PROJECT_TOTAL)?
+                .query_row(params![kind, project], |row| row.get(0))?,
+        };
         Ok(total)
     }
 }
@@ -235,7 +276,6 @@ mod tests {
             let page = index
                 .session_page(SessionFilter::Mine, None, offset, 10)
                 .unwrap();
-            assert_eq!(page.offset, offset);
             assert_eq!(page.total, 25);
             seen.extend(page.rows);
         }

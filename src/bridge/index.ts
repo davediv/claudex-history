@@ -9,6 +9,7 @@ import { createTauriBackend } from "./tauri";
 
 export type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
 export { BridgeError } from "./error";
+export { sessionKey } from "./keys";
 
 /**
  * The backend for this build: the mock under `vite --mode mock`
@@ -35,12 +36,15 @@ export type CommandState<T> =
   | { status: "failed"; error: BridgeError };
 
 /**
- * Calls `command` on the backend and follows its result. `command` must keep
- * its identity between renders (define it outside the component), or it is
- * called again on every render.
+ * Calls `command` on the backend and follows its result, calling it again
+ * whenever `refresh` changes; until a new result arrives, the last one
+ * stays. `command` must keep its identity between renders (define it
+ * outside the component, or with `useCallback`), or it is called again on
+ * every render.
  */
 export function useCommand<T>(
   command: (backend: Backend) => Promise<T>,
+  refresh?: unknown,
 ): CommandState<T> {
   const current = useBackend();
   const [state, setState] = useState<CommandState<T>>({ status: "loading" });
@@ -58,6 +62,6 @@ export function useCommand<T>(
     return () => {
       live = false;
     };
-  }, [command, current]);
+  }, [command, current, refresh]);
   return state;
 }

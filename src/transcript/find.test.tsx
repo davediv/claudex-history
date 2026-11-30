@@ -9,10 +9,11 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type Backend, BackendContext } from "../bridge";
+import { type Backend, BackendContext, sessionKey } from "../bridge";
 import { createMockBackend } from "../bridge/mock";
 import { generateSession } from "../bridge/mock-generate";
-import { occurrences, splitAtMatches } from "./find";
+import { occurrences } from "../bridge/messages";
+import { splitAtMatches } from "./find";
 import { Transcript } from "./Transcript";
 
 /** The heights jsdom does not lay out: the viewport's, or a message's. */
@@ -45,6 +46,7 @@ afterEach(() => {
 
 const MAIN = "c1a0de00-0000-4000-8000-000000000001";
 const CONTEXT = "c1a0de00-0000-4000-8000-000000000002";
+const LARGE = "c1a0de00-0000-4000-8000-000000000008";
 
 function renderTranscript(id: string, backend: Backend = createMockBackend()) {
   render(
@@ -138,7 +140,7 @@ describe("find within a transcript", () => {
       long.row.id,
       createMockBackend({
         library: [long.row],
-        transcripts: { [`claudeCode:${long.row.id}`]: long.transcript },
+        transcripts: { [sessionKey(long.row)]: long.transcript },
       }),
     );
     await waitFor(() =>
@@ -166,6 +168,70 @@ describe("find within a transcript", () => {
     await waitFor(() => expect(count()).toBe("No matches"));
     await user.click(screen.getByRole("switch", { name: "Show context" }));
     await waitFor(() => expect(count()).toMatch(/^1 of [1-9]\d*$/));
+  });
+});
+
+describe("find's marks", () => {
+  it("marks a match that runs through highlighted code", async () => {
+    const user = userEvent.setup();
+    const short = generateSession(8);
+    renderTranscript(
+      short.row.id,
+      createMockBackend({
+        library: [short.row],
+        transcripts: { [sessionKey(short.row)]: short.transcript },
+      }),
+    );
+    await user.type(await openFind(user), "const turn = 0");
+    await waitFor(() => expect(count()).toBe("1 of 1"));
+    // highlight.js splits the line into token spans: the match is marked
+    // piece by piece, every piece current.
+    await waitFor(() =>
+      expect(
+        [
+          ...screen
+            .getByLabelText("Messages")
+            .querySelectorAll("pre [data-find-active]"),
+        ]
+          .map((mark) => mark.textContent)
+          .join(""),
+      ).toBe("const turn = 0"),
+    );
+  });
+
+  it("shows a spawning call's task, so a match in it is marked", async () => {
+    const user = userEvent.setup();
+    renderTranscript(MAIN);
+    await user.type(await openFind(user), "every caller of rank");
+    await waitFor(() => expect(count()).toMatch(/^1 of \d+$/));
+    await waitFor(() =>
+      expect(current()?.textContent?.toLowerCase()).toBe(
+        "every caller of rank",
+      ),
+    );
+  });
+
+  it("does not load a cut output whole for a match already shown", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    const whole = vi.spyOn(backend, "transcriptMessage");
+    renderTranscript(LARGE, backend);
+    await user.type(await openFind(user), "step 000002 ok");
+    await waitFor(() => expect(current()?.textContent).toBe("step 000002 ok"));
+    expect(screen.getByText(/Showing the first 16,384 of/)).toBeTruthy();
+    expect(whole).not.toHaveBeenCalled();
+  });
+
+  it("says when finding failed, not that nothing matched", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    backend.fail("transcriptFind", "The library is busy.");
+    renderTranscript(MAIN, backend);
+    await user.type(await openFind(user), "rank");
+    await waitFor(() => expect(count()).toBe("Find failed"));
+    expect(within(screen.getByRole("search")).getByRole("status").title).toBe(
+      "The library is busy.",
+    );
   });
 });
 

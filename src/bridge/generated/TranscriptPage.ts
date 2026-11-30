@@ -6,14 +6,10 @@ import type { TranscriptEntry } from "./TranscriptEntry";
  */
 export type TranscriptPage = { 
 /**
- * Where `entries` start among the messages shown.
+ * The messages from the offset asked for on, in recorded order, at most
+ * as many as asked for.
  */
-offset: number, 
-/**
- * The messages from `offset` on, in recorded order, at most as many as
- * asked for.
- */
-entries: Array<TranscriptEntry>, 
+rows: Array<TranscriptEntry>, 
 /**
  * How many messages the transcript shows in all.
  */

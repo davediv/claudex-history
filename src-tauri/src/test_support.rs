@@ -61,23 +61,62 @@ pub fn fixture_repos() -> std::path::PathBuf {
     std::path::PathBuf::from("/tmp/claudex-fixtures")
 }
 
-/// The fixture corpus copied to a temporary folder and indexed whole, as the
-/// app's first run leaves it, with the fixture repositories in place so its
-/// sessions resolve to their projects: the copy and the index's data folder,
-/// which the index lives as long as, and the index.
-pub fn indexed_corpus() -> (tempfile::TempDir, tempfile::TempDir, crate::db::Index) {
+/// The stores under `claude` and `codex`, found as the app finds them when
+/// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point there.
+pub fn stores_at(
+    claude: &std::path::Path,
+    codex: &std::path::Path,
+) -> Vec<crate::indexer::stores::Store> {
     use crate::indexer::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, locate};
 
-    fixture_repos();
-    let corpus = tempfile::tempdir().unwrap();
     let mut env = Environment::default();
-    for (source, var) in [("claude", CLAUDE_CONFIG_DIR), ("codex", CODEX_HOME)] {
-        let store = corpus.path().join(source);
-        copy_tree(&fixtures().join(source), &store);
-        env.vars.insert(var.into(), store.into());
+    env.vars.insert(CLAUDE_CONFIG_DIR.into(), claude.into());
+    env.vars.insert(CODEX_HOME.into(), codex.into());
+    locate(&env)
+}
+
+/// A copy of both fixture stores, to change freely.
+pub struct Corpus {
+    dir: tempfile::TempDir,
+}
+
+impl Corpus {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        copy_tree(&fixtures().join("claude"), &dir.path().join("claude"));
+        copy_tree(&fixtures().join("codex"), &dir.path().join("codex"));
+        Self { dir }
     }
-    let (data, mut index) = temp_index();
-    crate::indexer::index_stores(&mut index, &locate(&env), |_| {}).unwrap();
+
+    pub fn claude(&self) -> std::path::PathBuf {
+        self.dir.path().join("claude")
+    }
+
+    pub fn codex(&self) -> std::path::PathBuf {
+        self.dir.path().join("codex")
+    }
+
+    pub fn stores(&self) -> Vec<crate::indexer::stores::Store> {
+        stores_at(&self.claude(), &self.codex())
+    }
+
+    /// The copy indexed whole into a new index, with the fixture
+    /// repositories in place so its sessions resolve to their projects: the
+    /// index's data folder, which the index lives as long as, and the index.
+    pub fn indexed(&self) -> (tempfile::TempDir, crate::db::Index) {
+        fixture_repos();
+        let (data, mut index) = temp_index();
+        crate::indexer::index_stores(&mut index, &self.stores(), |_| {}).unwrap();
+        (data, index)
+    }
+}
+
+/// The fixture corpus copied and indexed whole, as the app's first run
+/// leaves it (see [`Corpus::indexed`]): the copy, the index's data folder and
+/// the index.
+pub fn indexed_corpus() -> (Corpus, tempfile::TempDir, crate::db::Index) {
+    let corpus = Corpus::new();
+    let (data, index) = corpus.indexed();
     (corpus, data, index)
 }
 

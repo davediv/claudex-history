@@ -11,8 +11,8 @@
 //! - anything else (new, moved, shrunk, a compressed file rewritten): read
 //!   from the start, replacing what was stored.
 //!
-//! As it goes, a run puts each session into its project (`projects.rs`):
-//! those whose folder is there along the way, so the sidebar fills with the
+//! As it goes, a run puts each session it reads into its project
+//! (`projects.rs`) when its folder is there, so the sidebar fills with the
 //! list, and the rest once every session is read (D-95).
 //!
 //! A run never creates, changes or deletes a file in a store (NFR-01); it
@@ -44,10 +44,6 @@ pub const JOB: &str = "index";
 /// How often a run tells the interface how far it has got, at most.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How many session files a run reads between putting sessions into
-/// projects.
-const PLACE_EVERY: u64 = 25;
-
 /// What one run did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -78,6 +74,10 @@ pub struct IndexStatus {
     pub stores: Vec<StoreReport>,
     /// How many sessions the current or last run has handled, of how many.
     pub progress: Option<Progress>,
+    /// How many session files the current or last run has read, from the
+    /// start or on from where it stopped: lists fetch again when it changes,
+    /// not on every file handled.
+    pub written: u64,
     /// What the last finished run did.
     pub last_run: Option<IndexSummary>,
     /// Why the last run stopped short, if it did.
@@ -89,19 +89,21 @@ pub struct IndexStatus {
 pub enum Update {
     /// The stores were found and listed.
     Stores(Vec<StoreReport>),
-    /// `done` of `total` sessions were handled.
+    /// `done` of `total` sessions were handled, `written` of them read.
     Progress {
         /// Sessions handled.
         done: u64,
         /// Sessions to handle.
         total: u64,
+        /// Session files read so far, from the start or on.
+        written: u64,
     },
 }
 
-/// What indexing one session file did.
+/// What indexing one session file did: for a read, the session's row.
 enum Outcome {
-    Read,
-    Resumed,
+    Read(i64),
+    Resumed(i64),
     Unchanged,
     Failed(ReadError),
 }
@@ -149,25 +151,36 @@ pub fn index_stores(
         sessions: total,
         ..IndexSummary::default()
     };
-    update(Update::Progress { done: 0, total });
+    update(Update::Progress {
+        done: 0,
+        total,
+        written: 0,
+    });
     let mut resolver = Resolver::default();
     for ((at, file), done) in files.iter().zip(1..) {
         let state = states
             .get(&file.source)
             .and_then(|states| states.get(&file.id));
         match index_file(index, &stores[*at], store_rows[*at], file, state)? {
-            Outcome::Read => summary.read += 1,
-            Outcome::Resumed => summary.resumed += 1,
+            Outcome::Read(row) => {
+                summary.read += 1;
+                resolver.place(index, row)?;
+            }
+            Outcome::Resumed(row) => {
+                summary.resumed += 1;
+                resolver.place(index, row)?;
+            }
             Outcome::Unchanged => summary.unchanged += 1,
             Outcome::Failed(error) => {
                 eprintln!("Claudex History: {error}");
                 summary.failed += 1;
             }
         }
-        if done % PLACE_EVERY == 0 {
-            resolver.place_present(index)?;
-        }
-        update(Update::Progress { done, total });
+        update(Update::Progress {
+            done,
+            total,
+            written: summary.read + summary.resumed,
+        });
     }
     resolver.place_all(index)?;
     Ok(summary)
@@ -213,7 +226,7 @@ fn index_file(
         }
         None => (read.session, read.report),
     };
-    index.record_read(&RecordedRead {
+    let row = index.record_read(&RecordedRead {
         session: &session,
         store_row,
         file,
@@ -223,8 +236,8 @@ fn index_file(
         replace: resume.is_none(),
     })?;
     Ok(match resume {
-        Some(_) => Outcome::Resumed,
-        None => Outcome::Read,
+        Some(_) => Outcome::Resumed(row),
+        None => Outcome::Read(row),
     })
 }
 
@@ -323,12 +336,17 @@ pub fn start<R: Runtime>(
 fn apply(status: &mut IndexStatus, update: Update) {
     match update {
         Update::Stores(stores) => status.stores = stores,
-        Update::Progress { done, total } => {
+        Update::Progress {
+            done,
+            total,
+            written,
+        } => {
             status.progress = Some(Progress {
                 job: JOB.into(),
                 done,
                 total: Some(total),
             });
+            status.written = written;
         }
     }
 }

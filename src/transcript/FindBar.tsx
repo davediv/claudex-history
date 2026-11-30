@@ -10,6 +10,8 @@ type FindBarProps = {
   current: number;
   /** How many matches there are; null while they are being found. */
   total: number | null;
+  /** Why finding failed, when it did. */
+  failed: string | null;
   /** Steps to the next match, or back to the previous one. */
   onStep: (direction: 1 | -1) => void;
   onClose: () => void;
@@ -27,6 +29,7 @@ export function FindBar({
   onQueryChange,
   current,
   total,
+  failed,
   onStep,
   onClose,
   focusRequest,
@@ -50,11 +53,13 @@ export function FindBar({
 
   const count = !query
     ? ""
-    : total === null
-      ? "Finding…"
-      : total === 0
-        ? "No matches"
-        : `${current + 1} of ${total}`;
+    : failed !== null
+      ? "Find failed"
+      : total === null
+        ? "Finding…"
+        : total === 0
+          ? "No matches"
+          : `${current + 1} of ${total}`;
   return (
     <div className="find-bar" role="search" aria-label="Find in transcript">
       <input
@@ -67,7 +72,11 @@ export function FindBar({
         onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <span className="find-bar__count" role="status">
+      <span
+        className="find-bar__count"
+        role="status"
+        title={failed ?? undefined}
+      >
         {count}
       </span>
       <IconButton

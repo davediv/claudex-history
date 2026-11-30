@@ -1,23 +1,25 @@
 import {
   type KeyboardEvent,
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
+import { sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
-import { cx } from "../ui/cx";
 import { EmptyState } from "../ui/Feedback";
+import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { SourceBadge } from "../ui/SourceBadge";
 import { FILTERS } from "./filters";
-import { sessionKey, useSessionPager } from "./pager";
-import { formatAgo, formatFull } from "./time";
+import { useSessionPager } from "./pager";
+import { formatAgo, formatFull } from "../ui/time";
 import "./library.css";
 
 /** Each row's height in pixels; rows are positioned by it. */
@@ -155,7 +157,7 @@ export function SessionList({
         <div
           key={`pending-${index}`}
           className="session-list__row session-list__row--pending"
-          style={{ top: index * ROW_HEIGHT }}
+          style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}
           aria-hidden="true"
         />
       ),
@@ -177,8 +179,7 @@ export function SessionList({
         />
         {pager.total !== null && (
           <span className="meta session-list__count">
-            {pager.total.toLocaleString("en-US")}{" "}
-            {pager.total === 1 ? "session" : "sessions"}
+            {plural(pager.total, "session")}
           </span>
         )}
       </div>
@@ -227,8 +228,8 @@ type SessionOptionProps = {
   onSelect: (row: SessionRow) => void;
 };
 
-/** One session in the list. */
-function SessionOption({
+/** One session in the list, rendered again only when it changes. */
+const SessionOption = memo(function SessionOption({
   row,
   index,
   total,
@@ -238,18 +239,17 @@ function SessionOption({
   const detail = [
     row.project ?? (row.folder && folderName(row.folder)),
     row.branch,
-    row.subagents > 0 &&
-      `${row.subagents} ${row.subagents === 1 ? "subagent" : "subagents"}`,
+    row.subagents > 0 && plural(row.subagents, "subagent"),
   ].filter(Boolean);
   return (
     <div
       id={optionId(sessionKey(row))}
-      className={cx("list-row", "session-list__row")}
+      className="list-row session-list__row"
       role="option"
       aria-selected={selected}
       aria-posinset={index + 1}
       aria-setsize={total}
-      style={{ top: index * ROW_HEIGHT }}
+      style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}
       onClick={() => onSelect(row)}
     >
       <span className="list-row__title">{row.title ?? "Untitled session"}</span>
@@ -270,7 +270,7 @@ function SessionOption({
       </span>
     </div>
   );
-}
+});
 
 /** What the list says when its filter lists nothing. */
 function Empty({

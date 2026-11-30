@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
-import { useBackend } from "../bridge";
-import type { ProjectList } from "../bridge/generated/ProjectList";
+import { type Backend, useCommand } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 
@@ -19,21 +18,14 @@ type SidebarProps = {
  * (US-08, US-25). Selecting one changes the middle pane.
  */
 export function Sidebar({ filter, project, onSelectProject }: SidebarProps) {
-  const backend = useBackend();
   const revision = indexRevision(useIndexStatus());
-  const [list, setList] = useState<ProjectList | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    backend.projects(filter).then(
-      (next) => live && setList(next),
-      // Without the list the sidebar keeps what it showed; the library works.
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [backend, filter, revision]);
+  const fetchProjects = useCallback(
+    (backend: Backend) => backend.projects(filter),
+    [filter],
+  );
+  // Without the list the sidebar keeps what it showed; the library works.
+  const projects = useCommand(fetchProjects, revision);
+  const list = projects.status === "ready" ? projects.data : null;
 
   return (
     <>

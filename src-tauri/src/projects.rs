@@ -20,16 +20,16 @@ use crate::db::{DbError, Index, UnplacedSession};
 
 /// A git repository, as a project knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repository {
+struct Repository {
     /// Its main working folder, canonical.
-    pub root: PathBuf,
+    root: PathBuf,
     /// The address of its remote: `origin`, else the first one configured.
-    pub remote: Option<String>,
+    remote: Option<String>,
 }
 
 /// The repository `folder` is in, if any: the nearest folder at or above it
 /// that holds `.git`, with a linked worktree resolved to its main repository.
-pub fn find_repository(folder: &Path) -> Option<Repository> {
+fn find_repository(folder: &Path) -> Option<Repository> {
     folder.ancestors().find_map(repository_at)
 }
 
@@ -94,7 +94,7 @@ fn remote_in(config: &Path) -> Option<String> {
 /// `url` reduced to the host and path it names, so the forms git accepts for
 /// one remote compare equal: `https://example.com/you/app.git`,
 /// `git@example.com:you/app` and `ssh://git@example.com:22/you/app/`.
-pub fn remote_key(url: &str) -> String {
+fn remote_key(url: &str) -> String {
     let url = url.trim();
     let address = match url.split_once("://") {
         Some((_, rest)) => rest.to_owned(),
@@ -124,36 +124,27 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// The last part of a path, its name.
 fn name_of(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.to_string_lossy().into_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
-/// Where a folder puts the sessions that started in it.
-#[derive(Debug, Clone, Copy)]
-enum Place {
-    /// In this project's row.
-    Project(i64),
-    /// The folder is gone: by remote, or by the recorded path.
-    Gone,
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Puts sessions into projects, remembering where each folder led for as
-/// long as it lives, such as one indexing run.
+/// long as it lives, such as one indexing run: the folder's project, or
+/// `None` when the folder is gone.
 #[derive(Default)]
 pub struct Resolver {
-    places: HashMap<String, Place>,
+    places: HashMap<String, Option<i64>>,
 }
 
 impl Resolver {
-    /// Puts each session not yet in a project, whose folder is there, into
-    /// the project of its repository or of the folder itself.
-    pub fn place_present(&mut self, index: &Index) -> Result<(), DbError> {
-        for session in index.unplaced_sessions()? {
-            if let Place::Project(project) = self.place_of(index, &session.folder)? {
-                index.set_session_project(session.row_id, Some(project))?;
-            }
+    /// Puts the session at `row`, if it is in no project yet and its folder
+    /// is there, into the project of its repository or of the folder itself.
+    /// One whose folder is gone waits for [`Resolver::place_all`].
+    pub fn place(&mut self, index: &Index, row: i64) -> Result<(), DbError> {
+        if let Some(session) = index.unplaced_session(row)? {
+            self.place_present(index, &session)?;
         }
         Ok(())
     }
@@ -162,8 +153,12 @@ impl Resolver {
     /// is there go first, so a session whose folder is gone can join by
     /// remote a project they made known (D-95).
     pub fn place_all(&mut self, index: &Index) -> Result<(), DbError> {
-        self.place_present(index)?;
-        let gone = index.unplaced_sessions()?;
+        let mut gone = Vec::new();
+        for session in index.unplaced_sessions()? {
+            if !self.place_present(index, &session)? {
+                gone.push(session);
+            }
+        }
         if gone.is_empty() {
             return Ok(());
         }
@@ -193,20 +188,31 @@ impl Resolver {
         Ok(())
     }
 
-    /// Where `folder` puts its sessions, found once per folder.
-    fn place_of(&mut self, index: &Index, folder: &str) -> Result<Place, DbError> {
+    /// Puts `session` into its folder's project when the folder is there;
+    /// whether it did.
+    fn place_present(&mut self, index: &Index, session: &UnplacedSession) -> Result<bool, DbError> {
+        let Some(project) = self.project_of(index, &session.folder)? else {
+            return Ok(false);
+        };
+        index.set_session_project(session.row_id, Some(project))?;
+        Ok(true)
+    }
+
+    /// The project `folder` puts its sessions in, found once per folder;
+    /// `None` when the folder is gone.
+    fn project_of(&mut self, index: &Index, folder: &str) -> Result<Option<i64>, DbError> {
         if let Some(place) = self.places.get(folder) {
             return Ok(*place);
         }
         let path = Path::new(folder);
         let place = if !path.is_dir() {
-            Place::Gone
+            None
         } else {
             let (root, remote) = match find_repository(path) {
                 Some(repository) => (repository.root, repository.remote),
                 None => (canonical(path), None),
             };
-            Place::Project(index.upsert_project(
+            Some(index.upsert_project(
                 &root.to_string_lossy(),
                 &name_of(&root),
                 remote.as_deref(),

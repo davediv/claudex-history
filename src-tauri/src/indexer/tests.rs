@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tauri::{Listener, Manager};
 
-use super::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, StoreLocation};
+use super::stores::StoreLocation;
 use super::*;
 use crate::db::{StoreOrigin, StoreState};
 use crate::model::{Message, Session, SessionKind, TitleCandidates};
@@ -18,8 +18,8 @@ use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
 use crate::test_support::{
-    GENERATED_PROJECT, copy_tree, expected, expected_sessions, fixtures, mock_app, set_modified,
-    snapshot, temp_index, write_claude_session,
+    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, mock_app, set_modified,
+    snapshot, stores_at, temp_index, write_claude_session,
 };
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
@@ -29,41 +29,6 @@ const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
 
 /// The rest of `cc-robust`'s unfinished last line.
 const ROBUST_REST: &str = "ten.\"},\"uuid\":\"c1a0de07-0000-4000-9000-00000000000c\",\"timestamp\":\"2026-11-18T12:00:20.685Z\"}\n";
-
-/// The stores under `claude` and `codex`, found as the app finds them when
-/// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point there.
-fn stores_at(claude: &Path, codex: &Path) -> Vec<Store> {
-    let mut env = Environment::default();
-    env.vars.insert(CLAUDE_CONFIG_DIR.into(), claude.into());
-    env.vars.insert(CODEX_HOME.into(), codex.into());
-    stores::locate(&env)
-}
-
-/// A copy of both fixture stores, to change freely.
-struct Corpus {
-    dir: tempfile::TempDir,
-}
-
-impl Corpus {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        copy_tree(&fixtures().join("claude"), &dir.path().join("claude"));
-        copy_tree(&fixtures().join("codex"), &dir.path().join("codex"));
-        Self { dir }
-    }
-
-    fn claude(&self) -> PathBuf {
-        self.dir.path().join("claude")
-    }
-
-    fn codex(&self) -> PathBuf {
-        self.dir.path().join("codex")
-    }
-
-    fn stores(&self) -> Vec<Store> {
-        stores_at(&self.claude(), &self.codex())
-    }
-}
 
 fn run(index: &mut Index, stores: &[Store]) -> IndexSummary {
     index_stores(index, stores, |_| {}).unwrap()
@@ -253,7 +218,7 @@ fn indexing_records_each_store_with_its_session_count() {
     let progress: Vec<(u64, u64)> = updates[1..]
         .iter()
         .map(|update| match update {
-            Update::Progress { done, total } => (*done, *total),
+            Update::Progress { done, total, .. } => (*done, *total),
             Update::Stores(_) => panic!("the stores are reported once"),
         })
         .collect();
@@ -267,7 +232,7 @@ fn indexing_records_each_store_with_its_session_count() {
 fn indexing_with_a_store_missing_indexes_the_other_and_reports_it_missing() {
     let corpus = Corpus::new();
     let (_data, mut index) = temp_index();
-    let stores = stores_at(&corpus.dir.path().join("nowhere"), &corpus.codex());
+    let stores = stores_at(&corpus.claude().with_file_name("nowhere"), &corpus.codex());
     let mut reports = Vec::new();
     let summary = index_stores(&mut index, &stores, |update| {
         if let Update::Stores(stores) = update {
@@ -644,6 +609,9 @@ fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_respons
 #[serde(rename_all = "camelCase")]
 struct MockData {
     note: &'static str,
+    /// The core's limits the mock serves within: rows per page, and the
+    /// characters of a tool's output a transcript page carries.
+    limits: MockLimits,
     index_status: IndexStatus,
     sessions: Vec<Session>,
     /// The library's list of every session, as the core pages it.
@@ -652,6 +620,13 @@ struct MockData {
     projects: Vec<crate::db::ProjectSummary>,
     /// Each session's messages, by `<source>:<id>`.
     transcripts: std::collections::BTreeMap<String, Vec<Message>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MockLimits {
+    max_page: u32,
+    output_cap: usize,
 }
 
 /// Writes the mock backend's data from the fixture corpus, to
@@ -700,6 +675,10 @@ fn export_mock_data() {
         .projects;
     let data = MockData {
         note: "Generated from the fixture corpus by `bun run mock:data`. Synthetic data only (D-98).",
+        limits: MockLimits {
+            max_page: crate::bridge::MAX_PAGE,
+            output_cap: crate::db::OUTPUT_CAP,
+        },
         index_status: status,
         library,
         projects,
@@ -710,4 +689,24 @@ fn export_mock_data() {
     let mut json = serde_json::to_string_pretty(&data).unwrap();
     json.push('\n');
     fs::write(path, json).unwrap();
+}
+
+#[test]
+fn a_run_counts_the_files_it_writes_so_lists_refresh_only_on_change() {
+    let corpus = Corpus::new();
+    let (_data, mut index) = temp_index();
+    let mut status = IndexStatus::default();
+    let first = index_stores(&mut index, &corpus.stores(), |update| {
+        apply(&mut status, update);
+    })
+    .unwrap();
+    assert_eq!(status.written, first.read + first.resumed);
+    assert!(status.written > 0);
+
+    let mut again = IndexStatus::default();
+    index_stores(&mut index, &corpus.stores(), |update| {
+        apply(&mut again, update)
+    })
+    .unwrap();
+    assert_eq!(again.written, 0, "nothing changed, so nothing to refresh");
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import type { CommandState } from "../bridge";
 import type { Message } from "../bridge/generated/Message";
 import type { ToolCall } from "../bridge/generated/ToolCall";
 import type { ToolOutput } from "../bridge/generated/ToolOutput";
@@ -7,16 +8,14 @@ import { Button } from "../ui/Button";
 import { Diff } from "./Diff";
 import { LongText } from "./LongText";
 import { Marked } from "./Marked";
-import { SessionImage } from "./Markdown";
-import { commandOf, inputText } from "./tools";
+import { SessionImages } from "./Markdown";
+import { callInput, outputOf } from "../bridge/messages";
 
 /** A message fetched whole for "Show all", as far as it has got. */
-export type Whole =
-  | { status: "loading" }
-  | { status: "ready"; message: Message }
-  | { status: "failed"; error: string };
+export type Whole = CommandState<Message>;
 
-type CutOutput = {
+/** A tool's output as a page carried it, and how to have it whole. */
+export type CutOutput = {
   /** The output as the page carried it, perhaps cut. */
   output: ToolOutput | null;
   /** Its full length in characters, when it was cut. */
@@ -35,21 +34,16 @@ export function ToolDetail({
   call,
   ...output
 }: { call: ToolCall } & CutOutput) {
-  const command = call.name === "command" ? commandOf(call) : null;
+  const input = callInput(call);
   return (
     <div className="tool-detail">
-      {command !== null ? (
-        <Section title="Command">
-          <pre className="tool-detail__code">
-            $ <Marked text={command} part="command" />
-          </pre>
-        </Section>
-      ) : call.edits.length > 0 ? (
-        <Diff edits={call.edits} />
+      {input.part === "diff" ? (
+        <Diff edits={input.edits} />
       ) : (
-        <Section title="Input">
+        <Section title={input.part === "command" ? "Command" : "Input"}>
           <pre className="tool-detail__code">
-            <Marked text={inputText(call.input)} part="input" />
+            {input.part === "command" && "$ "}
+            <Marked text={input.text} part={input.part} />
           </pre>
         </Section>
       )}
@@ -78,7 +72,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 /** A tool's output: cut at the size cap with "Show all" (D-79). */
 function Output({ output, outputChars, whole, onShowAll }: CutOutput) {
-  const full = whole?.status === "ready" ? outputOf(whole.message) : null;
+  const full = whole?.status === "ready" ? outputOf(whole.data) : null;
   const shown = full ?? output;
   if (!shown) {
     return <p className="tool-detail__note">No output was recorded.</p>;
@@ -92,13 +86,7 @@ function Output({ output, outputChars, whole, onShowAll }: CutOutput) {
       ) : (
         <p className="tool-detail__note">The output is empty.</p>
       )}
-      {shown.images.length > 0 && (
-        <div className="message__images">
-          {shown.images.map((image, at) => (
-            <SessionImage key={at} image={image} />
-          ))}
-        </div>
-      )}
+      <SessionImages images={shown.images} />
       {cut && (
         <div className="tool-detail__cut">
           <span>
@@ -109,18 +97,10 @@ function Output({ output, outputChars, whole, onShowAll }: CutOutput) {
             {whole?.status === "loading" ? "Loading…" : "Show all"}
           </Button>
           {whole?.status === "failed" && (
-            <span role="alert">{whole.error}</span>
+            <span role="alert">{whole.error.message}</span>
           )}
         </div>
       )}
     </Section>
   );
-}
-
-/** The output a whole message carries, if it is a tool's. */
-function outputOf(message: Message): ToolOutput | null {
-  const kind = message.kind;
-  if (kind.type === "toolCall") return kind.output;
-  if (kind.type === "toolResult") return kind.output;
-  return null;
 }

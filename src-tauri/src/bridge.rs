@@ -325,7 +325,7 @@ mod tests {
         let app = app("/tmp/claudex-bridge-test");
         app.manage(Library::Open(std::sync::Mutex::new(index)));
         let page = session_page(app.state::<Library>(), SessionFilter::Mine, None, 2, 5).unwrap();
-        assert_eq!((page.offset, page.rows.len(), page.total), (2, 5, 13));
+        assert_eq!((page.rows.len(), page.total), (5, 13));
         let json = serde_json::to_value(&page.rows[0]).unwrap();
         for field in [
             "source",
@@ -395,7 +395,7 @@ mod tests {
         let detail = session_detail(app.state::<Library>(), source(), id()).unwrap();
         assert_eq!(detail.title.as_deref(), Some("Fix search ranking"));
         let page = transcript_page(app.state::<Library>(), source(), id(), false, 0, 5).unwrap();
-        assert_eq!((page.entries.len(), page.total), (5, 14));
+        assert_eq!((page.rows.len(), page.total), (5, 14));
         let missing = transcript_page(app.state::<Library>(), source(), "nope".into(), false, 0, 5);
         assert_eq!(
             missing.unwrap_err().message,

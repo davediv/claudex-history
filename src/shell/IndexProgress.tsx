@@ -1,18 +1,15 @@
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import { NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { plural } from "../ui/plural";
 import { useIndexStatus } from "./useIndexStatus";
-
-function sessions(count: number): string {
-  return `${count} ${count === 1 ? "session" : "sessions"}`;
-}
 
 /** What the last finished run did, in a line. */
 function summarise({ lastRun }: IndexStatus): string | null {
   if (!lastRun) return null;
   const parts = [
     lastRun.read + lastRun.resumed === 0
-      ? `Up to date · ${sessions(lastRun.sessions)}`
-      : `Indexed ${sessions(lastRun.sessions)}`,
+      ? `Up to date · ${plural(lastRun.sessions, "session")}`
+      : `Indexed ${plural(lastRun.sessions, "session")}`,
   ];
   if (lastRun.failed > 0) parts.push(`${lastRun.failed} could not be read`);
   return parts.join(" · ");

@@ -14,6 +14,7 @@ const running: IndexStatus = {
   running: true,
   stores,
   progress: { job: "index", done: 3, total: 21 },
+  written: 3,
   lastRun: null,
   problem: null,
 };
@@ -22,6 +23,7 @@ const upToDate: IndexStatus = {
   running: false,
   stores,
   progress: { job: "index", done: 21, total: 21 },
+  written: 0,
   lastRun: { sessions: 21, read: 0, resumed: 0, unchanged: 21, failed: 0 },
   problem: null,
 };

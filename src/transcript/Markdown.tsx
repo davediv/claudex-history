@@ -3,7 +3,11 @@
 // in the default browser only when clicked (NFR-07).
 
 import { type MouseEvent, memo, type ReactNode, useContext } from "react";
-import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import ReactMarkdown, {
+  type Components,
+  defaultUrlTransform,
+  type Options,
+} from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -35,7 +39,7 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
 }
 
 /** Where an image the session only refers to lives; it is not fetched. */
-export function RemoteImage({ url }: { url: string }) {
+function RemoteImage({ url }: { url: string }) {
   return (
     <span className="remote-image" title="Images from the web are not loaded">
       <span className="remote-image__label">Image not loaded</span>
@@ -44,8 +48,20 @@ export function RemoteImage({ url }: { url: string }) {
   );
 }
 
+/** The images a message or a tool's output carries, if any. */
+export function SessionImages({ images }: { images: readonly Image[] }) {
+  if (images.length === 0) return null;
+  return (
+    <div className="message__images">
+      {images.map((image, at) => (
+        <SessionImage key={at} image={image} />
+      ))}
+    </div>
+  );
+}
+
 /** An image a message carries: inline data is shown, an address is not fetched. */
-export function SessionImage({ image }: { image: Image }) {
+function SessionImage({ image }: { image: Image }) {
   if (image.type === "remote") return <RemoteImage url={image.url} />;
   return (
     <img
@@ -57,6 +73,12 @@ export function SessionImage({ image }: { image: Image }) {
 }
 
 const components: Components = { a: Link, img: MarkdownImage };
+// An image the session holds as data is shown; every other address passes
+// the default check, which keeps only safe protocols.
+const urlTransform: Options["urlTransform"] = (url, key) =>
+  key === "src" && url.startsWith("data:image/")
+    ? url
+    : defaultUrlTransform(url);
 // Fenced code is highlighted by its language, never guessed.
 const rehypePlugins: Options["rehypePlugins"] = [rehypeHighlight];
 const AGENT: Options["remarkPlugins"] = [remarkGfm];
@@ -92,6 +114,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={typed ? PERSON : AGENT}
         rehypePlugins={plugins}
+        urlTransform={urlTransform}
         components={components}
       >
         {text}

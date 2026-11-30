@@ -329,6 +329,30 @@ fn listing_db_sessions_by_last_activity_and_by_project_uses_an_index() {
     }
 }
 
+#[test]
+fn the_library_and_transcript_queries_read_by_index_without_sorting() {
+    let (_dir, index) = temp_index();
+    let shown_count = format!(
+        "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
+        transcript::shown(false)
+    );
+    for (sql, index_name) in [
+        (library::ROWS.to_owned(), "sessions_by_last_active"),
+        (library::PROJECT_ROWS.to_owned(), "sessions_by_project"),
+        (library::TOTAL.to_owned(), "sessions_by_kind"),
+        (library::PROJECT_TOTAL.to_owned(), "sessions_by_project"),
+        (transcript::shown_query(false), "messages_shown"),
+        (shown_count, "messages_shown"),
+    ] {
+        let plan = query_plan(&index, &sql);
+        assert!(
+            plan.contains(&format!("INDEX {index_name}")),
+            "{sql}\n{plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{sql}\n{plan}");
+    }
+}
+
 fn query_plan(index: &Index, sql: &str) -> String {
     let mut statement = index
         .conn

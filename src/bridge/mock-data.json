@@ -1,5 +1,9 @@
 {
   "note": "Generated from the fixture corpus by `bun run mock:data`. Synthetic data only (D-98).",
+  "limits": {
+    "maxPage": 500,
+    "outputCap": 16384
+  },
   "indexStatus": {
     "running": false,
     "stores": [
@@ -27,6 +31,7 @@
       "done": 21,
       "total": 21
     },
+    "written": 21,
     "lastRun": {
       "sessions": 21,
       "read": 21,
@@ -782,7 +787,7 @@
       "kind": "mine",
       "title": "Rename the ranking flag",
       "folder": "/tmp/claudex-fixtures/quartz-app-old-clone",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-26T12:01:53.932Z",
@@ -794,7 +799,7 @@
       "kind": "mine",
       "title": "Tune search ranking",
       "folder": "/tmp/claudex-fixtures/quartz-app",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-24T12:12:43.124Z",
@@ -806,7 +811,7 @@
       "kind": "mine",
       "title": "Fix search ranking",
       "folder": "/tmp/claudex-fixtures/quartz-app",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-24T12:02:16.521Z",
@@ -818,7 +823,7 @@
       "kind": "mine",
       "title": "Explain the api package layout",
       "folder": "/tmp/claudex-fixtures/quartz-app/packages/api",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-20T12:01:26.877Z",
@@ -854,7 +859,7 @@
       "kind": "headless",
       "title": "Review the tag filter patch",
       "folder": "/tmp/claudex-fixtures/quartz-app-feature",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:34:40.781Z",
@@ -866,7 +871,7 @@
       "kind": "mine",
       "title": "Worktree search filters",
       "folder": "/tmp/claudex-fixtures/quartz-app-feature",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:31:27.836Z",
@@ -878,7 +883,7 @@
       "kind": "mine",
       "title": "Add a date filter to search",
       "folder": "/tmp/claudex-fixtures/quartz-app-feature",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:00:37.233Z",
@@ -890,7 +895,7 @@
       "kind": "mine",
       "title": "Rotate leaked harbor credentials",
       "folder": "/tmp/claudex-fixtures/harbor-cli",
-      "projectId": 3,
+      "projectId": 1,
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-12T12:30:20.685Z",
@@ -902,7 +907,7 @@
       "kind": "mine",
       "title": "Draft harbor release notes",
       "folder": "/tmp/claudex-fixtures/harbor-cli",
-      "projectId": 3,
+      "projectId": 1,
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-12T11:30:49.644Z",
@@ -938,7 +943,7 @@
       "kind": "headless",
       "title": "Run the api unit tests",
       "folder": "/tmp/claudex-fixtures/quartz-app/packages/api",
-      "projectId": 1,
+      "projectId": 3,
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-10T11:30:56.466Z",
@@ -950,7 +955,7 @@
       "kind": "mine",
       "title": "Archived harbor release notes",
       "folder": "/tmp/claudex-fixtures/harbor-cli",
-      "projectId": 3,
+      "projectId": 1,
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-02T12:00:43.918Z",
@@ -962,7 +967,7 @@
       "kind": "mine",
       "title": "Plan the harbor config loader",
       "folder": "/tmp/claudex-fixtures/harbor-cli",
-      "projectId": 3,
+      "projectId": 1,
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-10-02T12:00:20.685Z",
@@ -983,7 +988,7 @@
   ],
   "projects": [
     {
-      "id": 1,
+      "id": 3,
       "name": "quartz-app",
       "root": "/private/tmp/claudex-fixtures/quartz-app",
       "remote": "https://example.com/fixtures/quartz-app.git",
@@ -1007,7 +1012,7 @@
       "lastActive": "2026-11-18T12:00:16.548Z"
     },
     {
-      "id": 3,
+      "id": 1,
       "name": "harbor-cli",
       "root": "/private/tmp/claudex-fixtures/harbor-cli",
       "remote": "https://example.com/fixtures/harbor-cli.git",
@@ -1062,6 +1067,7 @@
           "name": "search",
           "sourceName": "Grep",
           "target": "rank\\(",
+          "command": null,
           "input": {
             "-n": true,
             "output_mode": "content",
@@ -1126,6 +1132,7 @@
           "name": "read",
           "sourceName": "Read",
           "target": "/tmp/claudex-fixtures/quartz-app/docs/ranking.md",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/quartz-app/docs/ranking.md"
           },
@@ -1236,6 +1243,7 @@
           "name": "read",
           "sourceName": "Read",
           "target": "/tmp/claudex-fixtures/quartz-app/src/search/rank.ts",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/quartz-app/src/search/rank.ts"
           },
@@ -1260,6 +1268,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "rg --count marzipanpylon src/ ; bun test src/search",
+          "command": "rg --count marzipanpylon src/ ; bun test src/search",
           "input": {
             "command": "rg --count marzipanpylon src/ ; bun test src/search",
             "description": "Run the search tests"
@@ -1294,6 +1303,7 @@
           "name": "search",
           "sourceName": "Grep",
           "target": "rank\\(",
+          "command": null,
           "input": {
             "output_mode": "files_with_matches",
             "path": "src",
@@ -1320,6 +1330,7 @@
           "name": "edit",
           "sourceName": "Edit",
           "target": "/tmp/claudex-fixtures/quartz-app/src/search/rank.ts",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/quartz-app/src/search/rank.ts",
             "new_string": "  return [...notes].sort(\n    (a, b) => b.score - a.score || b.updatedAt - a.updatedAt,\n  );",
@@ -1395,6 +1406,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "bun test --reporter=verbose",
+          "command": "bun test --reporter=verbose",
           "input": {
             "command": "bun test --reporter=verbose",
             "description": "Run the whole test suite"
@@ -1450,6 +1462,7 @@
           "name": "agent",
           "sourceName": "Agent",
           "target": "Survey ranking call sites",
+          "command": null,
           "input": {
             "description": "Survey ranking call sites",
             "prompt": "List every caller of rank() under src/ and say whether any of them relies on the old ordering. Report file and line.",
@@ -1476,6 +1489,7 @@
           "name": "agent",
           "sourceName": "Agent",
           "target": "Check the ranking docs",
+          "command": null,
           "input": {
             "description": "Check the ranking docs",
             "prompt": "Read docs/ranking.md and summarise what it promises about tie ordering, in two sentences.",
@@ -1722,6 +1736,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "ls src",
+          "command": "ls src",
           "input": {
             "command": "ls src",
             "description": "List the api sources"
@@ -1817,6 +1832,7 @@
           "name": "write",
           "sourceName": "Write",
           "target": "/tmp/claudex-fixtures/quartz-app/packages/api/src/health.ts",
+          "command": null,
           "input": {
             "content": "export const health = () => ({ status: \"ok\" });\n",
             "file_path": "/tmp/claudex-fixtures/quartz-app/packages/api/src/health.ts"
@@ -1990,6 +2006,7 @@
           "name": "edit",
           "sourceName": "Edit",
           "target": "/tmp/claudex-fixtures/quartz-app-feature/src/search/filters.ts",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/quartz-app-feature/src/search/filters.ts",
             "new_string": "export const filters = { updatedAfter: (d: Date) => (n: Note) => n.updatedAt > d };",
@@ -2086,6 +2103,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "git log --oneline v0.4..HEAD",
+          "command": "git log --oneline v0.4..HEAD",
           "input": {
             "command": "git log --oneline v0.4..HEAD",
             "description": "List commits since v0.4"
@@ -2155,6 +2173,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "cd /tmp/claudex-fixtures/scratch-notes && ls",
+          "command": "cd /tmp/claudex-fixtures/scratch-notes && ls",
           "input": {
             "command": "cd /tmp/claudex-fixtures/scratch-notes && ls",
             "description": "Move to scratch-notes"
@@ -2189,6 +2208,7 @@
           "name": "write",
           "sourceName": "Write",
           "target": "/tmp/claudex-fixtures/scratch-notes/release.md",
+          "command": null,
           "input": {
             "content": "# harbor-cli 0.5\n\n- `status --json`\n- Windows config path fix\n- clap 4.6\n",
             "file_path": "/tmp/claudex-fixtures/scratch-notes/release.md"
@@ -2414,6 +2434,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "rg -n TODO .",
+          "command": "rg -n TODO .",
           "input": {
             "command": "rg -n TODO .",
             "description": "Find TODO comments"
@@ -2485,6 +2506,7 @@
           "name": "command",
           "sourceName": "Bash",
           "target": "cat missing-file.txt",
+          "command": "cat missing-file.txt",
           "input": {
             "command": "cat missing-file.txt",
             "description": "Read a file that is not there"
@@ -2582,6 +2604,7 @@
           "name": "read",
           "sourceName": "Read",
           "target": "/tmp/claudex-fixtures/gone-project/README.md",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/gone-project/README.md"
           },
@@ -2652,6 +2675,7 @@
           "name": "other",
           "sourceName": "mcp__fixture_ci__fetch_build_log",
           "target": null,
+          "command": null,
           "input": {
             "build": "nightly-2026-11-17"
           },
@@ -2744,6 +2768,7 @@
           "name": "read",
           "sourceName": "Read",
           "target": "/tmp/claudex-fixtures/harbor-cli/config/harbor.toml",
+          "command": null,
           "input": {
             "file_path": "/tmp/claudex-fixtures/harbor-cli/config/harbor.toml"
           },
@@ -2878,6 +2903,7 @@
           "name": "command",
           "sourceName": "exec_command",
           "target": "bun run bench:rank",
+          "command": "bun run bench:rank",
           "input": {
             "cmd": "bun run bench:rank",
             "max_output_tokens": 4000,
@@ -2905,6 +2931,7 @@
           "name": "webSearch",
           "sourceName": "web_search",
           "target": "stable sort tie breaker updatedAt",
+          "command": null,
           "input": {
             "queries": [
               "stable sort tie breaker updatedAt"
@@ -2933,6 +2960,7 @@
           "name": "webFetch",
           "sourceName": "web_search",
           "target": "https://example.com/fixtures/stable-sort",
+          "command": null,
           "input": {
             "type": "open_page",
             "url": "https://example.com/fixtures/stable-sort"
@@ -2958,6 +2986,7 @@
           "name": "edit",
           "sourceName": "apply_patch",
           "target": "src/search/rank.ts",
+          "command": null,
           "input": "*** Begin Patch\n*** Update File: src/search/rank.ts\n@@\n-  return [...notes].sort((a, b) => b.score - a.score);\n+  return [...notes].sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt);\n*** End Patch\n",
           "output": {
             "status": "succeeded",
@@ -3016,6 +3045,7 @@
           "name": "agent",
           "sourceName": "spawn_agent",
           "target": "Rebuild the search index for quartz-app, then sample one query and report the top hit. Mention the heliotropecanyon sample if it shows up.",
+          "command": null,
           "input": {
             "agent_type": "worker",
             "message": "Rebuild the search index for quartz-app, then sample one query and report the top hit. Mention the heliotropecanyon sample if it shows up.",
@@ -3115,6 +3145,7 @@
           "name": "edit",
           "sourceName": "apply_patch",
           "target": "src/search/rank.ts",
+          "command": null,
           "input": "*** Begin Patch\n*** Update File: src/search/rank.ts\n@@\n-export function rank(notes: Note[]): Note[] {\n+export function rank(notes: Note[], opts = { legacy: false }): Note[] {\n*** End Patch\n",
           "output": {
             "status": "succeeded",
@@ -3235,6 +3266,7 @@
           "name": "command",
           "sourceName": "exec_command",
           "target": "bun run index:rebuild",
+          "command": "bun run index:rebuild",
           "input": {
             "cmd": "bun run index:rebuild",
             "workdir": "/tmp/claudex-fixtures/quartz-app"
@@ -3260,6 +3292,7 @@
           "name": "agent",
           "sourceName": "spawn_agent",
           "target": "Run one sample query for 'cobalt' against the rebuilt index and return the top three hits.",
+          "command": null,
           "input": {
             "agent_type": "explorer",
             "message": "Run one sample query for 'cobalt' against the rebuilt index and return the top three hits.",
@@ -3362,6 +3395,7 @@
           "name": "command",
           "sourceName": "exec_command",
           "target": "bun run search:sample cobalt",
+          "command": "bun run search:sample cobalt",
           "input": {
             "cmd": "bun run search:sample cobalt",
             "workdir": "/tmp/claudex-fixtures/quartz-app"
@@ -3481,6 +3515,7 @@
           "name": "edit",
           "sourceName": "apply_patch",
           "target": "src/search/tagFilter.ts",
+          "command": null,
           "input": "*** Begin Patch\n*** Add File: src/search/tagFilter.ts\n+export const tagFilter = (tag: string) => (n: Note) => n.tags.includes(tag);\n*** End Patch\n",
           "output": {
             "status": "succeeded",
@@ -3720,6 +3755,7 @@
           "name": "command",
           "sourceName": "shell_command",
           "target": "bun test",
+          "command": "bun test",
           "input": {
             "command": "bun test"
           },
@@ -3807,6 +3843,7 @@
           "name": "command",
           "sourceName": "shell",
           "target": "wc -w notes.md",
+          "command": "wc -w notes.md",
           "input": {
             "command": [
               "bash",

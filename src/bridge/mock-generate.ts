@@ -4,10 +4,11 @@
 
 import type { Message } from "./generated/Message";
 import type { SessionRow } from "./generated/SessionRow";
+import { sessionKey } from "./keys";
 import type { MockData } from "./mock";
 
 /** A generated session: its list row and its transcript. */
-export type GeneratedSession = { row: SessionRow; transcript: Message[] };
+type GeneratedSession = { row: SessionRow; transcript: Message[] };
 
 const START = Date.UTC(2026, 10, 29, 9);
 const LINE = "PASS src/search/rank.test.ts > ranks notes by score (3 ms)\n";
@@ -20,8 +21,8 @@ const LINE = "PASS src/search/rank.test.ts > ranks notes by score (3 ms)\n";
 export function generateSession(
   count: number,
   outputBytes = 200,
-  id = `generated-${count}`,
 ): GeneratedSession {
+  const id = `generated-${count}`;
   const output = LINE.repeat(Math.max(1, Math.ceil(outputBytes / LINE.length)));
   const transcript: Message[] = Array.from({ length: count }, (_, order) => {
     const turn = Math.floor(order / 4);
@@ -57,6 +58,7 @@ export function generateSession(
             name: "command",
             sourceName: "Bash",
             target: "bun test src/search",
+            command: "bun test src/search",
             input: { command: "bun test src/search" },
             output: { status: "succeeded", text: output, images: [] },
             edits: [],
@@ -110,7 +112,7 @@ export function withGenerated(
     library: [generated.row, ...data.library],
     transcripts: {
       ...data.transcripts,
-      [`${generated.row.source}:${generated.row.id}`]: generated.transcript,
+      [sessionKey(generated.row)]: generated.transcript,
     },
   };
 }

@@ -1,9 +1,8 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useState } from "react";
 
-import { type Backend, useCommand } from "../bridge";
+import { type Backend, sessionKey, useCommand } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
-import { sessionKey } from "../library/pager";
 import { SessionList } from "../library/SessionList";
 import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
@@ -52,6 +51,11 @@ export function AppShell() {
     /** When it was chosen, for the transcript's timing log (NFR-03). */
     at: number;
   } | null>(null);
+  // Kept the same between renders, so the list's rows need not render again.
+  const select = useCallback(
+    (row: SessionRow) => setSelected({ row, at: performance.now() }),
+    [],
+  );
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -140,7 +144,7 @@ export function AppShell() {
             onFilterChange={setFilter}
             project={project}
             selected={selected && sessionKey(selected.row)}
-            onSelect={(row) => setSelected({ row, at: performance.now() })}
+            onSelect={select}
           />
         </section>
         <PaneDivider

@@ -124,6 +124,22 @@ button.chip {
   color: var(--color-text-secondary);
 }
 
+.state-mark {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.list-row__detail .state-mark {
+  margin-right: var(--space-1);
+}
+
 .list-row {
   display: grid;
   grid-template-columns: 1fr auto;

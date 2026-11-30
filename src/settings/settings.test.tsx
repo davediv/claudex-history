@@ -98,7 +98,9 @@ describe("the settings screen", () => {
     expect(
       screen.getByRole("radio", { name: "Light" }).getAttribute("aria-checked"),
     ).toBe("true");
-    await expect(backend.settings()).resolves.toEqual({ theme: "light" });
+    await expect(backend.settings()).resolves.toMatchObject({
+      theme: "light",
+    });
     expect(cachedTheme()).toBe("light");
   });
 
@@ -133,7 +135,9 @@ describe("the settings screen", () => {
   it("follows a change made in another window", async () => {
     const backend = renderShell();
     await waitFor(() => expect(theme()).toBe("dark"));
-    act(() => backend.emit("settings", { theme: "light" }));
+    act(() =>
+      backend.emit("settings", { theme: "light", archiveEnabled: true }),
+    );
     expect(theme()).toBe("light");
   });
 

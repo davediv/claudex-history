@@ -477,7 +477,10 @@ mod tests {
         assert_eq!(changed.theme, Theme::Light);
         assert_eq!(settings(app.state::<Library>()).unwrap(), changed);
         let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
-        assert_eq!(payload, serde_json::json!({ "theme": "light" }));
+        assert_eq!(
+            payload,
+            serde_json::json!({ "theme": "light", "archiveEnabled": true })
+        );
 
         let refused = update_settings(
             app.handle().clone(),

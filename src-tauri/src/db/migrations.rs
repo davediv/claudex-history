@@ -50,6 +50,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "settings",
         sql: include_str!("schema/0007_settings.sql"),
     },
+    Migration {
+        version: 8,
+        name: "archive copies",
+        sql: include_str!("schema/0008_archive.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

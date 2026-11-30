@@ -75,6 +75,10 @@ impl Reader for Counting {
     fn titles(&self, file: &SessionFile) -> Option<TitleCandidates> {
         self.inner.titles(file)
     }
+
+    fn companions(&self, file: &SessionFile) -> Result<Vec<PathBuf>, ReadError> {
+        self.inner.companions(file)
+    }
 }
 
 /// `stores`, each reader wrapped to note its reads in `reads`.

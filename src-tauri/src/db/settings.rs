@@ -26,12 +26,24 @@ pub enum Theme {
 }
 
 /// Every setting, each at its stored value or its default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// The interface's theme.
     pub theme: Theme,
+    /// Whether every session is copied into the archive, so it outlives its
+    /// source file; on by default (D-22, D-86).
+    pub archive_enabled: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            archive_enabled: true,
+        }
+    }
 }
 
 /// Settings as JSON, by name.
@@ -128,6 +140,7 @@ mod tests {
         let settings = index.settings().unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, Theme::Dark);
+        assert!(settings.archive_enabled, "the archive is on by default");
     }
 
     #[test]
@@ -147,10 +160,11 @@ mod tests {
     fn settings_cross_the_bridge_by_their_camel_case_names() {
         assert_eq!(
             serde_json::to_value(Settings {
-                theme: Theme::System
+                theme: Theme::System,
+                archive_enabled: false,
             })
             .unwrap(),
-            json!({ "theme": "system" })
+            json!({ "theme": "system", "archiveEnabled": false })
         );
     }
 

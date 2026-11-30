@@ -4,7 +4,7 @@
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{DbError, Index, from_text, to_time};
+use super::{DbError, Index, SessionState, from_text, to_time};
 use crate::model::{SessionKind, Source, Timestamp, TitleCandidates};
 
 /// Which sessions the library lists (D-19). The same filter governs the
@@ -69,6 +69,9 @@ pub struct SessionRow {
     pub last_active: Option<Timestamp>,
     /// How many subagents it started.
     pub subagents: u32,
+    /// Where its original file stands: a session whose source was deleted
+    /// is read from the archive, and marked so (D-22).
+    pub state: SessionState,
 }
 
 /// A run of the library's list.
@@ -95,7 +98,7 @@ macro_rules! rows {
                     WHERE child.source = sessions.source
                         AND child.parent_session_id = sessions.session_id
                         AND child.kind = 'subagent'),
-                projects.id, projects.name
+                projects.id, projects.name, sessions.state
             FROM sessions
             LEFT JOIN projects ON projects.id = sessions.project_id
             WHERE ",
@@ -186,6 +189,7 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         branch: row.get(7)?,
         last_active: to_time(row.get(8)?),
         subagents: row.get(9)?,
+        state: from_text(row.get(12)?)?,
     })
 }
 

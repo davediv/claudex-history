@@ -791,7 +791,8 @@
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-26T12:01:53.932Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -803,7 +804,8 @@
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-24T12:12:43.124Z",
-      "subagents": 1
+      "subagents": 1,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -815,7 +817,8 @@
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-24T12:02:16.521Z",
-      "subagents": 2
+      "subagents": 2,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -827,7 +830,8 @@
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-20T12:01:26.877Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -839,7 +843,8 @@
       "project": "scratch-notes",
       "branch": "HEAD",
       "lastActive": "2026-11-18T12:30:16.548Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -851,7 +856,8 @@
       "project": "/tmp/claudex-fixtures/gone-project",
       "branch": "main",
       "lastActive": "2026-11-18T12:00:16.548Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -863,7 +869,8 @@
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:34:40.781Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -875,7 +882,8 @@
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:31:27.836Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -887,7 +895,8 @@
       "project": "quartz-app",
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:00:37.233Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -899,7 +908,8 @@
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-12T12:30:20.685Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -911,7 +921,8 @@
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-12T11:30:49.644Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -923,7 +934,8 @@
       "project": "scratch-notes",
       "branch": null,
       "lastActive": "2026-11-10T12:30:47.055Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -935,7 +947,8 @@
       "project": "scratch-notes",
       "branch": "HEAD",
       "lastActive": "2026-11-10T12:00:16.548Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -947,7 +960,8 @@
       "project": "quartz-app",
       "branch": "main",
       "lastActive": "2026-11-10T11:30:56.466Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -959,7 +973,8 @@
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-11-02T12:00:43.918Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "claudeCode",
@@ -971,7 +986,8 @@
       "project": "harbor-cli",
       "branch": "main",
       "lastActive": "2026-10-02T12:00:20.685Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     },
     {
       "source": "codex",
@@ -983,7 +999,8 @@
       "project": "/tmp/claudex-fixtures/gone-project",
       "branch": null,
       "lastActive": "2025-09-14T12:00:00Z",
-      "subagents": 0
+      "subagents": 0,
+      "state": "sourcePresent"
     }
   ],
   "projects": [

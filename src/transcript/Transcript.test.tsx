@@ -80,6 +80,21 @@ async function untilShown(): Promise<HTMLElement[]> {
 }
 
 describe("a transcript", () => {
+  it("marks a session whose source was deleted in its header", async () => {
+    const library = mockData.library.map((row) =>
+      row.id === MAIN ? { ...row, state: "sourceDeleted" as const } : row,
+    );
+    renderTranscript(MAIN, createMockBackend({ library }));
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Fix search ranking",
+    });
+    expect(
+      within(screen.getByRole("banner")).getByText("Source deleted"),
+    ).toBeTruthy();
+    await untilShown();
+  });
+
   it("shows the person and the agent in recorded order, under a header naming the session", async () => {
     renderTranscript(MAIN);
     expect(

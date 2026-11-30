@@ -36,7 +36,10 @@ export type MockData = {
 };
 
 /** Every setting at its default, as on a fresh install. */
-export const DEFAULT_SETTINGS: Settings = { theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "dark",
+  archiveEnabled: true,
+};
 
 /** The data the mock serves unless a test gives its own. */
 export const mockData = data as MockData;
@@ -205,6 +208,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         models: session?.models ?? [],
         unrecognised: records.length - malformed,
         malformed,
+        state: row?.state ?? "sourcePresent",
       });
     },
 

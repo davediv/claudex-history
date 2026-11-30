@@ -66,6 +66,13 @@ pub trait Reader: Send + Sync {
     fn titles(&self, _file: &SessionFile) -> Option<TitleCandidates> {
         None
     }
+
+    /// The files besides `file` that reading it reads, such as a Claude Code
+    /// session's stored tool results, in path order: the archive keeps them
+    /// with it (D-50). None by default.
+    fn companions(&self, _file: &SessionFile) -> Result<Vec<PathBuf>, ReadError> {
+        Ok(Vec::new())
+    }
 }
 
 /// What a reader translated from a session file, before the shared rules.

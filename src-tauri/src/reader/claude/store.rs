@@ -196,6 +196,36 @@ pub(super) fn recognises(folder: &Path) -> Result<bool, ReadError> {
     finds_any(|visit| walk(folder, visit))
 }
 
+/// The files read with the transcript at `path`: for a session, every
+/// file in its own folder but its `subagents/` folder, whose transcripts are
+/// sessions of their own; for a subagent, its metadata file. In path order;
+/// a file that has gone is left out.
+pub(super) fn companions(path: &Path) -> Result<Vec<PathBuf>, ReadError> {
+    let layout = Layout::of(path);
+    if let Some(subagent) = layout.subagent {
+        return Ok(Vec::from_iter(
+            subagent.meta.is_file().then_some(subagent.meta),
+        ));
+    }
+    let session = layout.session_folder;
+    let mut files = Vec::new();
+    let mut folders = vec![session.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in sorted_entries(&folder, false)? {
+            let path = entry.path();
+            if leads_to_folder(&entry) {
+                if !(folder == session && entry.file_name() == SUBAGENTS) {
+                    folders.push(path);
+                }
+            } else if path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// The transcripts under `folder`, each session once (D-75), in path order
 /// with each session's subagents after it: by session folder
 /// (`<project>/<session id>`), each session before its subagents, then by

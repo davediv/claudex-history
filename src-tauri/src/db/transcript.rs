@@ -5,7 +5,7 @@
 use rusqlite::params;
 use serde::Serialize;
 
-use super::{DbError, Index, read_messages, select_messages};
+use super::{DbError, Index, SessionState, read_messages, select_messages};
 use crate::model::{Message, MessageKind, Source, ToolOutput};
 
 /// The most characters of a tool's output a page carries; the rest is
@@ -33,6 +33,9 @@ pub struct SessionDetail {
     pub unrecognised: u32,
     /// How many of its lines were not well-formed records (NFR-08).
     pub malformed: u32,
+    /// Where its original file stands: a session whose source was deleted
+    /// is read from the archive, and marked so (D-22).
+    pub state: SessionState,
 }
 
 /// One message of a transcript page.
@@ -99,7 +102,7 @@ impl Index {
             .query_row([stored.row_id], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
-        let session = stored.session;
+        let (session, state) = (stored.session, stored.state);
         Ok(Some(SessionDetail {
             title: session.title(),
             source: session.source,
@@ -109,6 +112,7 @@ impl Index {
             models: session.models,
             unrecognised,
             malformed,
+            state,
         }))
     }
 

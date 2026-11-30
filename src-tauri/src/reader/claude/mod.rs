@@ -38,7 +38,7 @@ mod translate;
 mod tests;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use self::records::{Head, SubagentMeta};
 use self::store::Layout;
@@ -99,6 +99,13 @@ impl Reader for ClaudeReader {
     /// agent id. A missing folder is an error.
     fn list(&self, folder: &Path) -> Result<Vec<SessionFile>, ReadError> {
         store::list(folder)
+    }
+
+    /// A session's own folder but its subagents, which are sessions of
+    /// their own: its stored tool results, and whatever else a later version
+    /// keeps there. For a subagent, its metadata file.
+    fn companions(&self, file: &SessionFile) -> Result<Vec<PathBuf>, ReadError> {
+        store::companions(&file.path)
     }
 
     fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError> {

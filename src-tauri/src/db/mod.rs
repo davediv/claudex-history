@@ -129,6 +129,7 @@ impl From<serde_json::Error> for DbError {
 
 /// Where a session's original file stands (§5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionState {
     /// Its file is still in the store.
@@ -215,17 +216,42 @@ impl FileStamp {
     }
 }
 
+/// Whether a session's archive copy holds its file as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveState {
+    /// The copy was made from the file as it was last read.
+    Current,
+    /// The file has changed since the copy was made: it is copied again.
+    Behind,
+}
+
 /// How far a session has been read, and from which file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadState {
     /// The session's row.
     pub row_id: i64,
+    /// Where its original file stands.
+    pub state: SessionState,
     /// The file it was last read from; `None` before its first read.
     pub file: Option<FileStamp>,
+    /// The file its archive copy was made from, as it was then; `None`
+    /// while it has no copy.
+    pub archived: Option<FileStamp>,
     /// Where the next read of that file resumes.
     pub position: Position,
     /// The records its reads so far could not read.
     pub report: ReadReport,
+}
+
+impl ReadState {
+    /// Whether its archive copy is current or behind; `None` without one.
+    pub fn archive_state(&self) -> Option<ArchiveState> {
+        let archived = self.archived.as_ref()?;
+        Some(match &self.file {
+            Some(file) if file == archived => ArchiveState::Current,
+            _ => ArchiveState::Behind,
+        })
+    }
 }
 
 /// One read of a session file, to record (see [`Index::record_read`]).
@@ -279,6 +305,9 @@ impl Library {
 /// The app's index database.
 pub struct Index {
     conn: Connection,
+    /// The folder it is in: the app's data folder, which the archive is in
+    /// too (D-93).
+    folder: PathBuf,
 }
 
 impl Index {
@@ -306,7 +335,13 @@ impl Index {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         migrations::migrate(&mut conn, now_ms())?;
-        Ok(Self { conn })
+        let folder = path.parent().map(Path::to_owned).unwrap_or_default();
+        Ok(Self { conn, folder })
+    }
+
+    /// The folder the index is in: the app's data folder.
+    pub fn data_dir(&self) -> &Path {
+        &self.folder
     }
 
     /// Adds `session`, or updates it when its source and id are already
@@ -467,22 +502,17 @@ impl Index {
     pub fn read_states(&self, source: &Source) -> Result<HashMap<String, ReadState>, DbError> {
         let mut statement = self.conn.prepare_cached(
             "SELECT session_id, id, file_path, file_size, file_modified, read_offset,
-                next_order, unrecognised_count, malformed_count
+                next_order, unrecognised_count, malformed_count, state, archived_path,
+                archived_size, archived_modified
             FROM sessions WHERE source = ?1",
         )?;
         let states = statement
             .query_map([source.id()], |row| {
-                let file = match (row.get(2)?, row.get(3)?, row.get(4)?) {
-                    (Some(path), Some(size), Some(modified)) => Some(FileStamp {
-                        path,
-                        size,
-                        modified,
-                    }),
-                    _ => None,
-                };
                 let state = ReadState {
                     row_id: row.get(1)?,
-                    file,
+                    state: from_text(row.get(9)?)?,
+                    file: file_stamp(row, 2)?,
+                    archived: file_stamp(row, 10)?,
                     position: Position {
                         offset: row.get(5)?,
                         next_order: row.get(6)?,
@@ -496,6 +526,27 @@ impl Index {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(states)
+    }
+
+    /// Records that the session at `row_id` has an archive copy made from
+    /// its file as `copied` stamps it.
+    pub fn record_archived(&self, row_id: i64, copied: &FileStamp) -> Result<(), DbError> {
+        self.conn
+            .prepare_cached(
+                "UPDATE sessions SET archived_path = ?2, archived_size = ?3,
+                    archived_modified = ?4
+                WHERE id = ?1",
+            )?
+            .execute(params![row_id, copied.path, copied.size, copied.modified])?;
+        Ok(())
+    }
+
+    /// Sets where the original file of the session at `row_id` stands.
+    pub fn set_state(&self, row_id: i64, state: SessionState) -> Result<(), DbError> {
+        self.conn
+            .prepare_cached("UPDATE sessions SET state = ?2 WHERE id = ?1")?
+            .execute(params![row_id, to_text(&state)])?;
+        Ok(())
     }
 
     /// Sets a session's custom and generated titles to `titles`, the ones its
@@ -792,6 +843,19 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         session,
         state: from_text(row.get(4)?)?,
         project_id: row.get(5)?,
+    })
+}
+
+/// The file stamp in the three columns from `at` (path, size, modified
+/// time), when all three are set.
+fn file_stamp(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<FileStamp>> {
+    Ok(match (row.get(at)?, row.get(at + 1)?, row.get(at + 2)?) {
+        (Some(path), Some(size), Some(modified)) => Some(FileStamp {
+            path,
+            size,
+            modified,
+        }),
+        _ => None,
     })
 }
 

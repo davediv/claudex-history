@@ -17,6 +17,7 @@ import { runRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
+import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
@@ -249,6 +250,7 @@ function TranscriptHeader({
       {detail && (
         <p className="transcript__meta">
           <SourceBadge source={detail.source} />
+          <SourceDeletedMark state={detail.state} />
           {[detail.project, detail.branch, detail.models.join(", ")]
             .filter(Boolean)
             .map((part) => (

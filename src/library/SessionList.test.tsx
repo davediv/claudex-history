@@ -73,6 +73,7 @@ function generated(count: number, from = 0): SessionRow[] {
       branch: "main",
       lastActive: new Date(Date.UTC(2026, 10, 30) - n * 60_000).toISOString(),
       subagents: 0,
+      state: "sourcePresent",
     };
   });
 }
@@ -119,6 +120,19 @@ describe("the library list", () => {
       option.textContent?.includes("Tune search ranking"),
     );
     expect(codexMain?.textContent).toContain("1 subagent");
+  });
+
+  it("marks a session whose source was deleted, and no other", async () => {
+    const library = mockData.library.map((row, at) =>
+      at === 1 ? { ...row, state: "sourceDeleted" as const } : row,
+    );
+    renderList(createMockBackend({ library }));
+    await untilListed(counts.mine);
+    const marked = options().filter((option) =>
+      option.textContent?.includes("Source deleted"),
+    );
+    expect(marked).toHaveLength(1);
+    expect(marked[0].textContent).toContain(library[1].title);
   });
 
   it("orders rows by last activity, newest first", async () => {

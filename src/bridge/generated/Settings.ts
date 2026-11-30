@@ -8,4 +8,9 @@ export type Settings = {
 /**
  * The interface's theme.
  */
-theme: Theme, };
+theme: Theme, 
+/**
+ * Whether every session is copied into the archive, so it outlives its
+ * source file; on by default (D-22, D-86).
+ */
+archiveEnabled: boolean, };

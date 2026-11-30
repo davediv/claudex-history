@@ -16,6 +16,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
+import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { FILTERS } from "./filters";
 import { useSessionPager } from "./pager";
@@ -266,6 +267,7 @@ const SessionOption = memo(function SessionOption({
         )}
       </span>
       <span className="list-row__detail" title={row.folder ?? undefined}>
+        <SourceDeletedMark state={row.state} />
         {detail.join(" · ")}
       </span>
     </div>

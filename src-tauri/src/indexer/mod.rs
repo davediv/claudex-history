@@ -15,14 +15,22 @@
 //! (`projects.rs`) when its folder is there, so the sidebar fills with the
 //! list, and the rest once every session is read (D-95).
 //!
+//! While the archive is on, a run also copies each session it has not copied
+//! as it now is into the archive (`archive.rs`, D-50). A session whose file
+//! is no longer in any store is then marked source deleted and kept, read
+//! from the index and the archive; with the archive off it leaves the
+//! library (D-22, D-86).
+//!
 //! A run never creates, changes or deletes a file in a store (NFR-01); it
-//! writes only to the index in the app's data folder.
+//! writes only to the index and the archive in the app's data folder.
 
+#[cfg(test)]
+mod archive_tests;
 pub mod stores;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
@@ -31,8 +39,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::archive::Archive;
 use crate::bridge::{self, CoreEvent, Progress};
-use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead};
+use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead, SessionState};
 use crate::model::{MessageKind, Source};
 use crate::projects::Resolver;
 use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
@@ -116,11 +125,22 @@ pub fn index_stores(
     stores: &[Store],
     mut update: impl FnMut(Update),
 ) -> Result<IndexSummary, DbError> {
+    let archiving = index.settings()?.archive_enabled;
+    let archive = Archive::in_data_dir(index.data_dir());
+    if let Err(error) = archive.clean_partials() {
+        eprintln!("Claudex History: the archive could not be tidied: {error}");
+    }
     let mut reports = Vec::with_capacity(stores.len());
     let mut store_rows = Vec::with_capacity(stores.len());
     let mut found: Vec<(usize, SessionFile)> = Vec::new();
+    // Sources a store of which could not be listed: whether their sessions'
+    // files are gone cannot be told this run.
+    let mut unlisted: HashSet<Source> = HashSet::new();
     for (store, at) in stores.iter().zip(0..) {
         let (report, files) = stores::survey(store);
+        if report.problem.is_some() {
+            unlisted.insert(report.source.clone());
+        }
         store_rows.push(index.upsert_store(
             &report.source,
             &report.path,
@@ -158,23 +178,40 @@ pub fn index_stores(
     });
     let mut resolver = Resolver::default();
     for ((at, file), done) in files.iter().zip(1..) {
+        let store = &stores[*at];
         let state = states
             .get(&file.source)
             .and_then(|states| states.get(&file.id));
-        match index_file(index, &stores[*at], store_rows[*at], file, state)? {
+        let row = match index_file(index, store, store_rows[*at], file, state)? {
             Outcome::Read(row) => {
                 summary.read += 1;
                 resolver.place(index, row)?;
+                Some(row)
             }
             Outcome::Resumed(row) => {
                 summary.resumed += 1;
                 resolver.place(index, row)?;
+                Some(row)
             }
-            Outcome::Unchanged => summary.unchanged += 1,
+            Outcome::Unchanged => {
+                summary.unchanged += 1;
+                let state = state.expect("an unchanged session was read before");
+                // Its file is back, as it was before it went.
+                if state.state == SessionState::SourceDeleted {
+                    index.set_state(state.row_id, SessionState::SourcePresent)?;
+                }
+                Some(state.row_id)
+            }
             Outcome::Failed(error) => {
                 eprintln!("Claudex History: {error}");
                 summary.failed += 1;
+                None
             }
+        };
+        if let Some(row) = row
+            && archiving
+        {
+            archive_file(index, &archive, store, file, row, state)?;
         }
         update(Update::Progress {
             done,
@@ -183,7 +220,87 @@ pub fn index_stores(
         });
     }
     resolver.place_all(index)?;
+
+    let listed: HashSet<(&Source, &str)> = files
+        .iter()
+        .map(|(_, file)| (&file.source, file.id.as_str()))
+        .collect();
+    for (source, sessions) in &states {
+        if unlisted.contains(source) {
+            continue;
+        }
+        for (id, state) in sessions {
+            if state.state == SessionState::SourcePresent
+                && !listed.contains(&(source, id.as_str()))
+            {
+                lose_source(index, &archive, archiving, source, id, state)?;
+            }
+        }
+    }
     Ok(summary)
+}
+
+/// Copies `file`, the session at `row`, with the files read with it into
+/// the archive, unless its copy already holds it as it is now. A copy that
+/// fails is reported and tried again on the next run; the run goes on.
+fn archive_file(
+    index: &Index,
+    archive: &Archive,
+    store: &Store,
+    file: &SessionFile,
+    row: i64,
+    state: Option<&ReadState>,
+) -> Result<(), DbError> {
+    let stamp = FileStamp::of(file);
+    if state.and_then(|state| state.archived.as_ref()) == Some(&stamp) {
+        return Ok(());
+    }
+    let copied = store
+        .reader
+        .companions(file)
+        .map_err(|error| error.to_string())
+        .and_then(|companions| {
+            let files: Vec<PathBuf> = std::iter::once(file.path.clone())
+                .chain(companions)
+                .collect();
+            archive
+                .store(&file.source, &file.id, &store.location.path, &files)
+                .map_err(|error| error.to_string())
+        });
+    match copied {
+        Ok(_) => index.record_archived(row, &stamp),
+        Err(error) => {
+            eprintln!(
+                "Claudex History: session {} could not be archived: {error}",
+                file.id
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Settles the session `id` from `source`, whose file is in no store any
+/// more: with the archive on it stays, marked source deleted and read from
+/// the index and its copy (D-22); with the archive off it leaves the
+/// library, and its copy, if one was kept, with it (D-86).
+fn lose_source(
+    index: &Index,
+    archive: &Archive,
+    archiving: bool,
+    source: &Source,
+    id: &str,
+    state: &ReadState,
+) -> Result<(), DbError> {
+    if archiving {
+        return index.set_state(state.row_id, SessionState::SourceDeleted);
+    }
+    index.delete_session(state.row_id)?;
+    if let Err(error) = archive.remove(source, id) {
+        eprintln!(
+            "Claudex History: the archive copy of session {id} could not be deleted: {error}"
+        );
+    }
+    Ok(())
 }
 
 /// Brings the index up to date with one session file, given what the index

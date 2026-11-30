@@ -10,17 +10,18 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type Backend, BackendContext, BridgeError } from "../bridge";
-import { createMockBackend } from "../bridge/mock";
+import { createMockBackend, mockData } from "../bridge/mock";
 import { generateSession } from "../bridge/mock-generate";
 import { Transcript } from "./Transcript";
 
 /** Rendered heights jsdom lacks: a viewport this tall, messages this tall. */
 const VIEWPORT = 800;
 const MESSAGE = 60;
+let viewport = VIEWPORT;
 
 /** The height jsdom does not lay out: the viewport's, or a message's. */
 function height(this: HTMLElement): number {
-  return this.classList.contains("transcript__scroller") ? VIEWPORT : MESSAGE;
+  return this.classList.contains("transcript__scroller") ? viewport : MESSAGE;
 }
 
 beforeEach(() => {
@@ -39,11 +40,13 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  viewport = VIEWPORT;
 });
 
 const MAIN = "c1a0de00-0000-4000-8000-000000000001";
 const CONTEXT = "c1a0de00-0000-4000-8000-000000000002";
 const MULTIFOLDER = "c1a0de00-0000-4000-8000-000000000004";
+const REWIND = "c1a0de00-0000-4000-8000-000000000003";
 const ROBUST = "c1a0de00-0000-4000-8000-000000000007";
 const LARGE = "c1a0de00-0000-4000-8000-000000000008";
 const CODEX_MAIN = "c0de0000-0000-7000-8000-000000000001";
@@ -158,14 +161,15 @@ describe("a transcript", () => {
     expect(transcript.querySelector(".tool-detail, .thinking")).toBeNull();
   });
 
-  it("never shows a context message", async () => {
+  it("shows no injected context until asked, only the compaction marker", async () => {
     renderTranscript(CONTEXT);
     const shown = await untilShown();
-    // cc-context: 3 from the person and 6 from the agent; 8 context.
-    expect(shown).toHaveLength(9);
-    for (const message of shown) {
-      expect(message.getAttribute("aria-label")).not.toMatch(/^Context/);
-    }
+    // cc-context: 3 from the person, 6 from the agent and the compaction
+    // marker; its 7 injected messages wait for "Show context".
+    expect(shown).toHaveLength(10);
+    expect(
+      shown.filter((message) => message.dataset.author === "context"),
+    ).toHaveLength(1);
     expect(screen.getByLabelText("Messages").textContent).not.toContain(
       "<system-reminder>",
     );
@@ -471,5 +475,145 @@ describe("a transcript's chips", () => {
     clearInterval(ticker);
     expect(Math.max(...gaps)).toBeLessThan(250);
     expect(detailOf(call)?.textContent).not.toContain("Show all");
+  });
+});
+
+describe("a transcript's context", () => {
+  async function showContext() {
+    await userEvent.click(screen.getByRole("switch", { name: "Show context" }));
+  }
+
+  it("is hidden by default and, shown, labelled by its sort", async () => {
+    renderTranscript(CONTEXT);
+    await untilShown();
+    const toggle = screen.getByRole("switch", { name: "Show context" });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+
+    await showContext();
+    await waitFor(() => expect(messages()).toHaveLength(17));
+    const labels = messages()
+      .filter((message) => message.dataset.author === "context")
+      .map((message) => message.querySelector("h3")?.textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(["System reminder", "Command", "Hook output"]),
+    );
+    expect(screen.getByLabelText("Messages").textContent).toContain(
+      "<system-reminder>",
+    );
+
+    cleanup();
+    renderTranscript(CODEX_MAIN, createMockBackend(), "codex");
+    await untilShown();
+    await showContext();
+    await waitFor(() =>
+      expect(
+        messages().some(
+          (message) =>
+            message.querySelector("h3")?.textContent === "Environment",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      messages().some(
+        (message) =>
+          message.querySelector("h3")?.textContent === "Developer message",
+      ),
+    ).toBe(true);
+  });
+
+  it("is never shown with the person's styling or label, in any fixture session", async () => {
+    viewport = 100_000;
+    const sessions = Object.keys(mockData.transcripts);
+    expect(sessions).toHaveLength(21);
+    for (const key of sessions) {
+      const [source, id] = key.split(":");
+      renderTranscript(id, createMockBackend(), source);
+      await untilShown();
+      await showContext();
+      // Every message but turn boundaries, and of a closed rewound attempt
+      // only its first.
+      const transcript = mockData.transcripts[key];
+      const expected = transcript.filter(
+        (message, at) =>
+          (message.kind.type !== "marker" ||
+            !["turnStarted", "turnCompleted"].includes(message.kind.kind)) &&
+          !(message.abandoned && transcript[at - 1]?.abandoned),
+      );
+      await waitFor(() => expect(messages()).toHaveLength(expected.length));
+      for (const message of messages()) {
+        if (message.dataset.author === "person") continue;
+        expect(message.className, key).not.toContain("message--person");
+        expect(message.getAttribute("aria-label"), key).not.toMatch(/^You\b/);
+        expect(message.querySelector("h3")?.textContent ?? "", key).not.toBe(
+          "You",
+        );
+      }
+      cleanup();
+    }
+  });
+
+  it("shows a compaction as a labelled marker whose summary opens in place", async () => {
+    const user = userEvent.setup();
+    renderTranscript(CONTEXT);
+    await untilShown();
+    const marker = screen.getByRole("button", {
+      name: "Conversation compacted",
+    });
+    expect(marker.getAttribute("aria-expanded")).toBe("false");
+    const transcript = screen.getByLabelText("Messages");
+    expect(transcript.textContent).not.toContain(
+      "This session is being continued",
+    );
+    await user.click(marker);
+    expect(transcript.textContent).toContain("This session is being continued");
+  });
+
+  it("keeps a rewound prompt's abandoned attempt in place, closed and labelled", async () => {
+    const user = userEvent.setup();
+    renderTranscript(REWIND);
+    await untilShown();
+    const transcript = screen.getByLabelText("Messages");
+    const attempt = screen.getByRole("button", { name: "Rewound attempt" });
+    expect(attempt.getAttribute("aria-expanded")).toBe("false");
+    expect(transcript.textContent).toContain(
+      "This prompt was rewound and asked again.",
+    );
+    expect(transcript.textContent).not.toContain("juniperanvil");
+
+    await user.click(attempt);
+    expect(attempt.getAttribute("aria-expanded")).toBe("true");
+    const text = transcript.textContent ?? "";
+    const asked = text.indexOf("Should the filter use the created date");
+    const abandoned = text.indexOf("juniperanvil");
+    const again = text.indexOf("Filter by updated date instead");
+    expect(asked).toBeGreaterThan(-1);
+    expect(abandoned).toBeGreaterThan(asked);
+    expect(again).toBeGreaterThan(abandoned);
+    expect(
+      messages().filter((message) =>
+        message.classList.contains("message--abandoned"),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("says when records could not be read, with their counts, and shows them raw", async () => {
+    const user = userEvent.setup();
+    renderTranscript(ROBUST);
+    const notice = await screen.findByText(
+      "This session holds 1 unrecognised record and 1 malformed line. They are kept as recorded.",
+    );
+    expect(notice).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "View raw" }));
+    const raw = await screen.findByRole("list", { name: "Raw records" });
+    expect(raw.textContent).toContain("Unknown record · x-fixture-unknown");
+    expect(raw.textContent).toContain("Malformed line");
+    expect(raw.textContent).toContain('{"type":"x-fixture-unknown"');
+    await user.click(screen.getByRole("button", { name: "Hide raw" }));
+    expect(screen.queryByRole("list", { name: "Raw records" })).toBeNull();
+
+    cleanup();
+    renderTranscript(MAIN);
+    await untilShown();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
   });
 });

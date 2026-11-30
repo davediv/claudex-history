@@ -158,22 +158,34 @@ pub fn session_detail(
 }
 
 /// A page of the transcript of the session `id` from `source`: up to
-/// `limit` (at most [`MAX_PAGE`]) of the messages it shows, in recorded
-/// order, from `offset` on, and how many it shows in all. Tool output is cut
-/// to a size cap (D-79), so a page of a 30 MB session arrives at once
-/// (NFR-03).
+/// `limit` (at most [`MAX_PAGE`]) of the messages it shows, with `context`
+/// or without (D-77), in recorded order, from `offset` on, and how many it
+/// shows in all. Tool output is cut to a size cap (D-79), so a page of a
+/// 30 MB session arrives at once (NFR-03).
 #[tauri::command(async)]
 pub fn transcript_page(
     library: State<'_, Library>,
     source: Source,
     id: String,
+    context: bool,
     offset: u32,
     limit: u32,
 ) -> CommandResult<TranscriptPage> {
     read_index(&library, |index| {
-        index.transcript_page(&source, &id, offset, limit.min(MAX_PAGE))
+        index.transcript_page(&source, &id, context, offset, limit.min(MAX_PAGE))
     })?
     .ok_or_else(not_indexed)
+}
+
+/// The records of the session `id` from `source` that its reader could not
+/// read, exactly as recorded, for "View raw" (D-78).
+#[tauri::command(async)]
+pub fn unrecognised_records(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<Vec<Message>> {
+    read_index(&library, |index| index.unrecognised_records(&source, &id))?.ok_or_else(not_indexed)
 }
 
 /// The message at `order` in the session `id` from `source`, whole: its tool
@@ -352,9 +364,9 @@ mod tests {
         let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
         let detail = session_detail(app.state::<Library>(), source(), id()).unwrap();
         assert_eq!(detail.title.as_deref(), Some("Fix search ranking"));
-        let page = transcript_page(app.state::<Library>(), source(), id(), 0, 5).unwrap();
+        let page = transcript_page(app.state::<Library>(), source(), id(), false, 0, 5).unwrap();
         assert_eq!((page.entries.len(), page.total), (5, 14));
-        let missing = transcript_page(app.state::<Library>(), source(), "nope".into(), 0, 5);
+        let missing = transcript_page(app.state::<Library>(), source(), "nope".into(), false, 0, 5);
         assert_eq!(
             missing.unwrap_err().message,
             "This session is not in the library."

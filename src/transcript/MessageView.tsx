@@ -1,6 +1,8 @@
 import { memo } from "react";
 
-import type { Author } from "../bridge/generated/Author";
+import type { ContextKind } from "../bridge/generated/ContextKind";
+import type { Marker } from "../bridge/generated/Marker";
+import type { Message } from "../bridge/generated/Message";
 import type { Source } from "../bridge/generated/Source";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { formatClock, formatFull } from "../library/time";
@@ -8,17 +10,41 @@ import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
 import { Markdown, SessionImage } from "./Markdown";
 import { ResultDetail, ToolDetail, type Whole } from "./ToolDetail";
-import { type ChipNote, chipNote, noteText } from "./tools";
+import { type ChipNote, chipNote, noteText, recordLabel } from "./tools";
 
 /** What the agent of each known source is called in a transcript. */
 const AGENTS: Record<string, string> = { claudeCode: "Claude", codex: "Codex" };
 
-/** Who a message is from, as its transcript names them. */
-function authorName(author: Author, source: Source): string {
-  if (author === "person") return "You";
-  if (author === "agent") return AGENTS[source] ?? "Agent";
-  return "Context";
+/** How each sort of context is labelled (D-77). */
+const CONTEXT: Record<ContextKind, string> = {
+  systemReminder: "System reminder",
+  hookOutput: "Hook output",
+  commandWrapper: "Command",
+  environment: "Environment",
+  developer: "Developer message",
+  other: "Context",
+};
+
+/**
+ * Who a message is from, as its transcript names them. Context is named by
+ * its sort, never as the person (D-77).
+ */
+function authorName(message: Message, source: Source): string {
+  if (message.author === "person") return "You";
+  if (message.author === "agent") return AGENTS[source] ?? "Agent";
+  if (message.kind.type === "unrecognised") return "Unrecognised record";
+  return message.context ? CONTEXT[message.context] : "Context";
 }
+
+/** Where a message stands in an attempt that was rewound (D-55). */
+export type Rewound = {
+  /** Whether it is the attempt's first message, which holds its switch. */
+  starts: boolean;
+  /** Whether the attempt is open. */
+  open: boolean;
+  /** Opens or closes the attempt. */
+  onToggle: () => void;
+};
 
 type MessageViewProps = {
   entry: TranscriptEntry;
@@ -34,6 +60,8 @@ type MessageViewProps = {
   whole: Whole | undefined;
   /** Asks for the message at `order` whole. */
   onShowAll: (order: number) => void;
+  /** For a message of a rewound attempt, where it stands in it. */
+  rewound: Rewound | null;
 };
 
 /**
@@ -45,24 +73,53 @@ export const MessageView = memo(function MessageView({
   entry,
   source,
   leads,
+  rewound,
   ...chip
 }: MessageViewProps) {
   const { message } = entry;
-  const author = authorName(message.author, source);
+  const kind = message.kind;
+  // Turn boundaries are plumbing: nothing to read.
+  if (
+    kind.type === "marker" &&
+    (kind.kind === "turnStarted" || kind.kind === "turnCompleted")
+  ) {
+    return null;
+  }
+  // A closed rewound attempt shows only its switch.
+  if (rewound && !rewound.open && !rewound.starts) return null;
+  const author = authorName(message, source);
   const clock = message.time ? formatClock(message.time) : null;
+  const marker = kind.type === "marker";
+  const named = !marker && (leads || message.author === "context");
+  const shown = !rewound || rewound.open;
   return (
     <article
       className={cx(
         "message",
         `message--${message.author}`,
-        leads && "message--leads",
+        marker && "message--marker",
+        named && "message--leads",
+        rewound && "message--abandoned",
       )}
+      data-author={message.author}
       aria-label={clock ? `${author}, ${clock}` : author}
     >
-      {leads && <h3 className="message__author">{author}</h3>}
-      <div className="message__body">
-        <MessageBody entry={entry} {...chip} />
-      </div>
+      {rewound?.starts && (
+        <div className="message__rewound">
+          <Chip expanded={rewound.open} onClick={rewound.onToggle}>
+            Rewound attempt
+          </Chip>
+          <span className="message__rewound-note">
+            This prompt was rewound and asked again.
+          </span>
+        </div>
+      )}
+      {shown && named && <h3 className="message__author">{author}</h3>}
+      {shown && (
+        <div className="message__body">
+          <MessageBody entry={entry} {...chip} />
+        </div>
+      )}
       {message.time && (
         <time
           className="message__time"
@@ -76,7 +133,7 @@ export const MessageView = memo(function MessageView({
   );
 });
 
-type MessageBodyProps = Omit<MessageViewProps, "source" | "leads">;
+type MessageBodyProps = Omit<MessageViewProps, "source" | "leads" | "rewound">;
 
 function MessageBody({
   entry,
@@ -95,6 +152,10 @@ function MessageBody({
   };
   switch (kind.type) {
     case "text":
+      // Injected text is shown as recorded, never rendered as the person's.
+      if (message.author === "context") {
+        return <pre className="context-text">{kind.text}</pre>;
+      }
       return (
         <>
           <Markdown text={kind.text} typed={message.author === "person"} />
@@ -150,10 +211,52 @@ function MessageBody({
         </>
       );
     case "marker":
-      return <Chip>{kind.kind}</Chip>;
+      return <MarkerView marker={kind} open={open} onToggle={toggle} />;
     case "unrecognised":
-      return <Chip>Unrecognised record</Chip>;
+      return (
+        <>
+          <Chip expanded={open} onClick={toggle}>
+            {recordLabel(kind)}
+          </Chip>
+          {open && <pre className="context-text">{kind.raw}</pre>}
+        </>
+      );
   }
+}
+
+/**
+ * A boundary in the session: a compaction, labelled, with its summary
+ * closed until opened (D-77), or a turn that was stopped.
+ */
+function MarkerView({
+  marker,
+  open,
+  onToggle,
+}: {
+  marker: Marker;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  if (marker.kind !== "compaction") {
+    return (
+      <p className="marker">
+        <span className="marker__label">Turn stopped</span>
+        {marker.text && <span className="marker__note">{marker.text}</span>}
+      </p>
+    );
+  }
+  return (
+    <div className="marker">
+      <Chip expanded={open} onClick={marker.text ? onToggle : undefined}>
+        Conversation compacted
+      </Chip>
+      {open && marker.text && (
+        <div className="marker__summary">
+          <Markdown text={marker.text} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** A chip's trailing note: lines added and removed, or passed or failed. */

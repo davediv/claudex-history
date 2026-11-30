@@ -144,6 +144,15 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async sessionDetail(source, id) {
+      const records = (options.transcripts ?? mockData.transcripts)[
+        `${source}:${id}`
+      ]?.filter((message) => message.kind.type === "unrecognised");
+      const malformed =
+        records?.filter(
+          (message) =>
+            message.kind.type === "unrecognised" &&
+            message.kind.reason === "malformed",
+        ).length ?? 0;
       const row = (options.library ?? mockData.library).find(
         (row) => row.source === source && row.id === id,
       );
@@ -162,16 +171,21 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         models: session?.models ?? [],
         started: session?.started ?? null,
         lastActive: row?.lastActive ?? session?.lastActive ?? null,
+        unrecognised: (records?.length ?? 0) - malformed,
+        malformed,
       });
     },
 
-    async transcriptPage(source, id, offset, limit) {
+    async transcriptPage(source, id, context, offset, limit) {
       const transcript = (options.transcripts ?? mockData.transcripts)[
         `${source}:${id}`
       ];
       if (!transcript) throw notIndexed("transcriptPage");
       const shown = transcript.filter(
-        (message) => message.author !== "context",
+        (message) =>
+          context ||
+          message.author !== "context" ||
+          message.kind.type === "marker",
       );
       const entries = shown
         .slice(offset, offset + Math.min(limit, MAX_PAGE))
@@ -181,6 +195,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         entries,
         total: shown.length,
       });
+    },
+
+    async unrecognisedRecords(source, id) {
+      const transcript = (options.transcripts ?? mockData.transcripts)[
+        `${source}:${id}`
+      ];
+      if (!transcript) throw notIndexed("unrecognisedRecords");
+      return respond(
+        "unrecognisedRecords",
+        transcript.filter((message) => message.kind.type === "unrecognised"),
+      );
     },
 
     async transcriptMessage(source, id, order) {

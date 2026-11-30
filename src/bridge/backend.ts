@@ -62,15 +62,24 @@ export interface Backend {
 
   /**
    * Up to `limit` of the messages the transcript of the session `id` from
-   * `source` shows, in recorded order, from `offset` on, and how many it
-   * shows in all. Tool output arrives cut to the core's size cap.
+   * `source` shows, with `context` or without, in recorded order, from
+   * `offset` on, and how many it shows in all. Without context it holds the
+   * person's and the agent's messages and the markers between them. Tool
+   * output arrives cut to the core's size cap.
    */
   transcriptPage(
     source: Source,
     id: string,
+    context: boolean,
     offset: number,
     limit: number,
   ): Promise<TranscriptPage>;
+
+  /**
+   * The records of the session `id` from `source` that its reader could not
+   * read, exactly as recorded, for "View raw".
+   */
+  unrecognisedRecords(source: Source, id: string): Promise<Message[]>;
 
   /**
    * The message at `order` in the session `id` from `source`, whole: its
@@ -108,6 +117,7 @@ export const COMMANDS: Record<Command, string> = {
   sessionDetail: "session_detail",
   transcriptPage: "transcript_page",
   transcriptMessage: "transcript_message",
+  unrecognisedRecords: "unrecognised_records",
   openUrl: "plugin:opener|open_url",
 };
 

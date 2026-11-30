@@ -26,8 +26,10 @@ export function createTauriBackend(): Backend {
       call("sessionPage", { filter, project, offset, limit }),
     projects: (filter) => call("projects", { filter }),
     sessionDetail: (source, id) => call("sessionDetail", { source, id }),
-    transcriptPage: (source, id, offset, limit) =>
-      call("transcriptPage", { source, id, offset, limit }),
+    transcriptPage: (source, id, context, offset, limit) =>
+      call("transcriptPage", { source, id, context, offset, limit }),
+    unrecognisedRecords: (source, id) =>
+      call("unrecognisedRecords", { source, id }),
     transcriptMessage: (source, id, order) =>
       call("transcriptMessage", { source, id, order }),
     async openUrl(url) {

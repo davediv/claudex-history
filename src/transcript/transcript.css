@@ -308,9 +308,124 @@
   align-items: center;
 }
 
-.transcript__expand {
+.transcript__controls {
+  display: flex;
   grid-row: 1 / span 2;
   grid-column: 2;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.transcript__notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.raw-records {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.raw-records__label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+/* Context: injected text, labelled by its sort, never styled as the
+   person's (D-77). */
+
+.message--context .message__author {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.message--context .message__body {
+  padding-left: var(--space-3);
+  border-left: 2px dashed var(--color-border-strong);
+}
+
+.context-text {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Markers: boundaries in the session. */
+
+.message--marker .message__body {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.marker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.marker__label {
+  font-weight: var(--weight-medium);
+}
+
+.marker__summary {
+  flex-basis: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+}
+
+/* A rewound prompt's abandoned attempt, kept in place (D-55). */
+
+.message--abandoned {
+  opacity: 0.7;
+}
+
+.message--abandoned .message__body {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-warning-text);
+}
+
+.message__rewound {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
 /* Chips that open in place, and what they open. */

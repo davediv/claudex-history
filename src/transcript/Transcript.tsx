@@ -9,16 +9,18 @@ import {
 } from "react";
 
 import { BridgeError, useBackend } from "../bridge";
+import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { type FetchPage, usePager } from "../bridge/pager";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
-import { EmptyState, ProgressIndicator } from "../ui/Feedback";
+import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { MessageView } from "./MessageView";
 import type { Whole } from "./ToolDetail";
+import { recordLabel } from "./tools";
 import "./transcript.css";
 
 /** The messages fetched in one call. */
@@ -26,16 +28,16 @@ const PAGE_SIZE = 50;
 /** A message's height, in pixels, until it is measured. */
 const ESTIMATE = 96;
 
-type TranscriptQuery = { source: Source; id: string };
+type TranscriptQuery = { source: Source; id: string; context: boolean };
 
 const fetchTranscript: FetchPage<TranscriptQuery, TranscriptEntry> = (
   backend,
-  { source, id },
+  { source, id, context },
   offset,
   limit,
 ) =>
   backend
-    .transcriptPage(source, id, offset, limit)
+    .transcriptPage(source, id, context, offset, limit)
     .then(({ offset, entries, total }) => ({ offset, rows: entries, total }));
 
 type TranscriptProps = {
@@ -53,7 +55,9 @@ type TranscriptProps = {
  */
 export function Transcript({ source, id, openedAt }: TranscriptProps) {
   const revision = indexRevision(useIndexStatus());
-  const query = useMemo(() => ({ source, id }), [source, id]);
+  // Injected text stays hidden until asked for (D-77).
+  const [context, setContext] = useState(false);
+  const query = useMemo(() => ({ source, id, context }), [source, id, context]);
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
   const detail = useSessionDetail(source, id, revision);
   const chips = useChips(source, id);
@@ -81,10 +85,15 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
     <div className="transcript">
       <TranscriptHeader
         detail={detail}
+        context={context}
+        onContextChange={setContext}
         allOpen={chips.allOpen}
         onExpandAll={chips.expandAll}
         onCollapseAll={chips.collapseAll}
       />
+      {detail && detail.unrecognised + detail.malformed > 0 && (
+        <UnreadNotice detail={detail} />
+      )}
       {pager.total === null && !pager.error && (
         <div className="transcript__status">
           <ProgressIndicator label="Loading transcript…" />
@@ -117,6 +126,9 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
           {items.map((item) => {
             const entry = pager.rowAt(item.index);
             const before = pager.rowAt(item.index - 1);
+            const attempt = entry?.message.abandoned
+              ? attemptStart(pager, item.index)
+              : null;
             return (
               <div
                 key={item.key}
@@ -134,6 +146,15 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
                     onToggle={chips.toggle}
                     whole={chips.whole.get(entry.message.order)}
                     onShowAll={chips.showAll}
+                    rewound={
+                      attempt === null
+                        ? null
+                        : {
+                            starts: attempt === entry.message.order,
+                            open: chips.isOpen(attemptKey(attempt)),
+                            onToggle: () => chips.toggle(attemptKey(attempt)),
+                          }
+                    }
                   />
                 ) : (
                   <div
@@ -151,8 +172,32 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
   );
 }
 
+/**
+ * The order of the first message of the rewound attempt the message at
+ * `index` belongs to, as far back as its messages have arrived (D-55).
+ */
+function attemptStart(
+  pager: { rowAt(index: number): TranscriptEntry | undefined },
+  index: number,
+): number {
+  let start = index;
+  while (pager.rowAt(start - 1)?.message.abandoned) start -= 1;
+  return pager.rowAt(start)!.message.order;
+}
+
+/**
+ * The key a rewound attempt's open state goes by: apart from its first
+ * message's own chip, which goes by that message's order.
+ */
+function attemptKey(order: number): number {
+  return -1 - order;
+}
+
 type TranscriptHeaderProps = {
   detail: SessionDetail | null;
+  /** Whether injected context is shown. */
+  context: boolean;
+  onContextChange: (context: boolean) => void;
   /** Whether every chip is open. */
   allOpen: boolean;
   onExpandAll: () => void;
@@ -165,6 +210,8 @@ type TranscriptHeaderProps = {
  */
 function TranscriptHeader({
   detail,
+  context,
+  onContextChange,
   allOpen,
   onExpandAll,
   onCollapseAll,
@@ -184,13 +231,84 @@ function TranscriptHeader({
             ))}
         </p>
       )}
-      <Button
-        className="transcript__expand"
-        onClick={allOpen ? onCollapseAll : onExpandAll}
-      >
-        {allOpen ? "Collapse all" : "Expand all"}
-      </Button>
+      <div className="transcript__controls">
+        <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={context}
+            onChange={(event) => onContextChange(event.target.checked)}
+          />
+          Show context
+        </label>
+        <Button onClick={allOpen ? onCollapseAll : onExpandAll}>
+          {allOpen ? "Collapse all" : "Expand all"}
+        </Button>
+      </div>
     </header>
+  );
+}
+
+/**
+ * Says that the session holds records its reader could not read, how many,
+ * and shows them as recorded on request (D-78, NFR-08).
+ */
+function UnreadNotice({ detail }: { detail: SessionDetail }) {
+  const backend = useBackend();
+  const [raw, setRaw] = useState<
+    | { status: "closed" | "loading" }
+    | { status: "open"; records: Message[] }
+    | { status: "failed"; error: string }
+  >({ status: "closed" });
+  const counts = [
+    detail.unrecognised > 0 &&
+      `${detail.unrecognised} unrecognised ${detail.unrecognised === 1 ? "record" : "records"}`,
+    detail.malformed > 0 &&
+      `${detail.malformed} malformed ${detail.malformed === 1 ? "line" : "lines"}`,
+  ].filter(Boolean);
+
+  function viewRaw() {
+    if (raw.status === "open") return setRaw({ status: "closed" });
+    setRaw({ status: "loading" });
+    backend.unrecognisedRecords(detail.source, detail.id).then(
+      (records) => setRaw({ status: "open", records }),
+      (reason: unknown) =>
+        setRaw({
+          status: "failed",
+          error: BridgeError.from("unrecognisedRecords", reason).message,
+        }),
+    );
+  }
+
+  return (
+    <div className="transcript__notice">
+      <NoticeBanner
+        tone="warning"
+        title="Some records could not be read"
+        action={
+          <Button onClick={viewRaw} disabled={raw.status === "loading"}>
+            {raw.status === "open" ? "Hide raw" : "View raw"}
+          </Button>
+        }
+      >
+        This session holds {counts.join(" and ")}. They are kept as recorded.
+      </NoticeBanner>
+      {raw.status === "failed" && <p role="alert">{raw.error}</p>}
+      {raw.status === "open" && (
+        <ol className="raw-records" aria-label="Raw records">
+          {raw.records.map((record) =>
+            record.kind.type === "unrecognised" ? (
+              <li key={record.order}>
+                <span className="raw-records__label">
+                  {recordLabel(record.kind)}
+                </span>
+                <pre className="context-text">{record.kind.raw}</pre>
+              </li>
+            ) : null,
+          )}
+        </ol>
+      )}
+    </div>
   );
 }
 

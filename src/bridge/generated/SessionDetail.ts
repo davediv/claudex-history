@@ -45,4 +45,12 @@ started: string | null,
 /**
  * When its last record was written.
  */
-lastActive: string | null, };
+lastActive: string | null, 
+/**
+ * How many of its records parsed but were not understood (D-78).
+ */
+unrecognised: number, 
+/**
+ * How many of its lines were not well-formed records (NFR-08).
+ */
+malformed: number, };

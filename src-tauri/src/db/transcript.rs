@@ -37,6 +37,10 @@ pub struct SessionDetail {
     pub started: Option<Timestamp>,
     /// When its last record was written.
     pub last_active: Option<Timestamp>,
+    /// How many of its records parsed but were not understood (D-78).
+    pub unrecognised: u32,
+    /// How many of its lines were not well-formed records (NFR-08).
+    pub malformed: u32,
 }
 
 /// One message of a transcript page.
@@ -64,9 +68,15 @@ pub struct TranscriptPage {
     pub total: u32,
 }
 
-/// The messages a transcript shows: only the person's and the agent's.
-/// Context is never shown as theirs (D-77).
-const SHOWN: &str = "author <> 'context'";
+/// The messages a transcript shows while context is hidden: the person's,
+/// the agent's, and the boundaries between them, such as a compaction.
+/// Injected text and unrecognised records wait for "Show context" (D-77).
+const WITHOUT_CONTEXT: &str = "(author <> 'context' OR kind = 'marker')";
+
+/// The condition on messages a transcript shows, with context or without.
+fn shown(context: bool) -> &'static str {
+    if context { "1" } else { WITHOUT_CONTEXT }
+}
 
 impl Index {
     /// The session `id` from `source` as its transcript's header names it,
@@ -86,6 +96,12 @@ impl Index {
                 .query_row([project], |row| row.get(0))?,
             None => None,
         };
+        let (unrecognised, malformed) = self
+            .conn
+            .prepare_cached(
+                "SELECT unrecognised_count, malformed_count FROM sessions WHERE id = ?1",
+            )?
+            .query_row([stored.row_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         let session = stored.session;
         Ok(Some(SessionDetail {
             title: session.title(),
@@ -98,16 +114,19 @@ impl Index {
             models: session.models,
             started: session.started,
             last_active: session.last_active,
+            unrecognised,
+            malformed,
         }))
     }
 
     /// Up to `limit` of the messages the transcript of the session `id`
-    /// from `source` shows, from `offset` on, and how many it shows in all.
-    /// `None` when the session is not indexed.
+    /// from `source` shows, with `context` or without, from `offset` on, and
+    /// how many it shows in all. `None` when the session is not indexed.
     pub fn transcript_page(
         &self,
         source: &Source,
         id: &str,
+        context: bool,
         offset: u32,
         limit: u32,
     ) -> Result<Option<TranscriptPage>, DbError> {
@@ -115,14 +134,16 @@ impl Index {
             return Ok(None);
         };
         let mut statement = self.conn.prepare_cached(&format!(
-            "{} AND {SHOWN} ORDER BY ord LIMIT ?2 OFFSET ?3",
-            select_messages!("WHERE session_id = ?1")
+            "{} AND {} ORDER BY ord LIMIT ?2 OFFSET ?3",
+            select_messages!("WHERE session_id = ?1"),
+            shown(context)
         ))?;
         let messages = read_messages(statement.query(params![stored.row_id, limit, offset])?)?;
         let total = self
             .conn
             .prepare_cached(&format!(
-                "SELECT count(*) FROM messages WHERE session_id = ?1 AND {SHOWN}"
+                "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
+                shown(context)
             ))?
             .query_row([stored.row_id], |row| row.get(0))?;
         Ok(Some(TranscriptPage {
@@ -134,6 +155,23 @@ impl Index {
 }
 
 impl Index {
+    /// The records of the session `id` from `source` that its reader could
+    /// not read, in recorded order, exactly as recorded, for "View raw"
+    /// (D-78). `None` when the session is not indexed.
+    pub fn unrecognised_records(
+        &self,
+        source: &Source,
+        id: &str,
+    ) -> Result<Option<Vec<Message>>, DbError> {
+        let Some(stored) = self.session(source, id)? else {
+            return Ok(None);
+        };
+        let mut statement = self.conn.prepare_cached(select_messages!(
+            "WHERE session_id = ?1 AND kind = 'unrecognised' ORDER BY ord"
+        ))?;
+        Ok(Some(read_messages(statement.query([stored.row_id])?)?))
+    }
+
     /// The message at `order` in the session `id` from `source`, whole: its
     /// tool output uncut, for "Show all" (D-79). `None` when either is not
     /// indexed.
@@ -195,7 +233,7 @@ mod tests {
 
     fn page(index: &Index, id: &str, offset: u32, limit: u32) -> TranscriptPage {
         index
-            .transcript_page(&CLAUDE, id, offset, limit)
+            .transcript_page(&CLAUDE, id, false, offset, limit)
             .unwrap()
             .unwrap()
     }
@@ -209,16 +247,25 @@ mod tests {
             let shown = figure["messages"]["person"].as_u64().unwrap()
                 + figure["messages"]["agent"].as_u64().unwrap();
             let page = index
-                .transcript_page(&source, id, 0, 1_000)
+                .transcript_page(&source, id, false, 0, 1_000)
                 .unwrap()
                 .unwrap();
-            assert_eq!(page.total as u64, shown, "{}", figure["key"]);
-            assert_eq!(page.entries.len() as u64, shown, "{}", figure["key"]);
-            assert!(
-                page.entries
-                    .iter()
-                    .all(|entry| entry.message.author != Author::Context)
-            );
+            let markers = figure["messages"]["marker"].as_u64().unwrap();
+            assert_eq!(page.total as u64, shown + markers, "{}", figure["key"]);
+            assert_eq!(page.entries.len() as u64, shown + markers);
+            assert!(page.entries.iter().all(|entry| {
+                entry.message.author != Author::Context
+                    || matches!(entry.message.kind, MessageKind::Marker(_))
+            }));
+            let all = index
+                .transcript_page(&source, id, true, 0, 1_000)
+                .unwrap()
+                .unwrap();
+            // With context, every message, and the malformed lines kept as
+            // records to show raw (NFR-08).
+            let kept = figure["messageCount"].as_u64().unwrap()
+                + figure["malformedLines"].as_u64().unwrap();
+            assert_eq!(all.total as u64, kept, "{}", figure["key"]);
             assert!(
                 page.entries
                     .windows(2)
@@ -284,6 +331,33 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_counts_and_serves_its_unrecognised_records_as_recorded() {
+        let (_corpus, _data, index) = indexed_corpus();
+        const ROBUST: &str = "c1a0de00-0000-4000-8000-000000000007";
+        let detail = index.session_detail(&CLAUDE, ROBUST).unwrap().unwrap();
+        assert_eq!((detail.unrecognised, detail.malformed), (1, 1));
+        let records = index
+            .unrecognised_records(&CLAUDE, ROBUST)
+            .unwrap()
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        let MessageKind::Unrecognised(unknown) = &records[0].kind else {
+            panic!("an unrecognised record");
+        };
+        assert_eq!(unknown.record_type.as_deref(), Some("x-fixture-unknown"));
+        assert!(unknown.raw.starts_with('{'));
+        let main = index.session_detail(&CLAUDE, MAIN).unwrap().unwrap();
+        assert_eq!((main.unrecognised, main.malformed), (0, 0));
+        assert!(
+            index
+                .unrecognised_records(&CLAUDE, MAIN)
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn a_transcript_header_names_the_session() {
         let (_corpus, _data, index) = indexed_corpus();
         let detail = index.session_detail(&CLAUDE, MAIN).unwrap().unwrap();
@@ -297,7 +371,7 @@ mod tests {
         );
         assert_eq!(
             index
-                .transcript_page(&CLAUDE, "no-such-session", 0, 10)
+                .transcript_page(&CLAUDE, "no-such-session", false, 0, 10)
                 .unwrap(),
             None
         );

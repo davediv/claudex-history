@@ -3,6 +3,7 @@
 import type { FileEdit } from "../bridge/generated/FileEdit";
 import type { JsonValue } from "../bridge/generated/serde_json/JsonValue";
 import type { ToolCall } from "../bridge/generated/ToolCall";
+import type { Unrecognised } from "../bridge/generated/Unrecognised";
 
 /** How many lines a call's file edits added and removed, across files. */
 export function diffCounts(edits: readonly FileEdit[]): {
@@ -65,4 +66,12 @@ export function noteText(note: ChipNote): string {
   if (note.type === "status") return note.status;
   const lines = note.added === 1 ? "line" : "lines";
   return `${note.added} ${lines} added, ${note.removed} removed`;
+}
+
+/** What a record the reader could not read is called: its sort and type. */
+export function recordLabel(record: Unrecognised): string {
+  if (record.reason === "malformed") return "Malformed line";
+  return record.recordType
+    ? `Unknown record · ${record.recordType}`
+    : "Unknown record";
 }

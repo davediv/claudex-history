@@ -1,0 +1,290 @@
+//! The library's list: the sessions a filter shows, most recently active
+//! first, one page at a time (US-06, US-07).
+
+use rusqlite::{Row, params};
+use serde::{Deserialize, Serialize};
+
+use super::{DbError, Index, from_text, to_time};
+use crate::model::{SessionKind, Source, Timestamp, TitleCandidates};
+
+/// Which sessions the library lists (D-19). The same filter governs the
+/// library, project timelines and default search results (D-57). Subagents
+/// are never listed: they open from inside their parent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum SessionFilter {
+    /// The sessions the person started: the default.
+    #[default]
+    Mine,
+    /// The sessions a script or another program started.
+    Headless,
+    /// Both.
+    Everything,
+}
+
+impl SessionFilter {
+    /// The kinds it lists, as stored: one kind twice, or both.
+    fn kinds(self) -> [&'static str; 2] {
+        match self {
+            Self::Mine => ["mine", "mine"],
+            Self::Headless => ["headless", "headless"],
+            Self::Everything => ["mine", "headless"],
+        }
+    }
+}
+
+/// One session as the library lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRow {
+    /// The source it was read from. With `id`, its identity (D-75).
+    pub source: Source,
+    /// The source's id for it.
+    pub id: String,
+    /// Who started it: never a subagent.
+    pub kind: SessionKind,
+    /// Its title (D-76); `None` when it has none.
+    pub title: Option<String>,
+    /// The folder it started in.
+    pub folder: Option<String>,
+    /// The git branch it started on.
+    pub branch: Option<String>,
+    /// When its last record was written.
+    pub last_active: Option<Timestamp>,
+    /// How many subagents it started.
+    pub subagents: u32,
+}
+
+/// A run of the library's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPage {
+    /// Where `rows` start in the whole list.
+    pub offset: u32,
+    /// The rows from `offset` on, at most as many as asked for.
+    pub rows: Vec<SessionRow>,
+    /// How many sessions the filter lists in all.
+    pub total: u32,
+}
+
+/// The rows of the list, newest first; sessions active at the same moment
+/// keep one order by source and id, so pages never overlap or skip.
+const ROWS: &str = "SELECT source, session_id, kind, custom_title, generated_title, first_prompt,
+        folder, branch, last_active,
+        (SELECT count(*) FROM sessions AS child
+            WHERE child.source = sessions.source
+                AND child.parent_session_id = sessions.session_id
+                AND child.kind = 'subagent')
+    FROM sessions
+    WHERE kind IN (?1, ?2)
+    ORDER BY last_active DESC, source, session_id
+    LIMIT ?3 OFFSET ?4";
+
+const TOTAL: &str = "SELECT count(*) FROM sessions WHERE kind IN (?1, ?2)";
+
+impl Index {
+    /// Up to `limit` of the sessions `filter` lists, from `offset` on, and
+    /// how many it lists in all.
+    pub fn session_page(
+        &self,
+        filter: SessionFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Result<SessionPage, DbError> {
+        let [first, second] = filter.kinds();
+        let rows = self
+            .conn
+            .prepare_cached(ROWS)?
+            .query_map(params![first, second, limit, offset], read_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let total = self
+            .conn
+            .prepare_cached(TOTAL)?
+            .query_row(params![first, second], |row| row.get(0))?;
+        Ok(SessionPage {
+            offset,
+            rows,
+            total,
+        })
+    }
+}
+
+fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
+    let titles = TitleCandidates {
+        custom: row.get(3)?,
+        generated: row.get(4)?,
+        first_prompt: row.get(5)?,
+    };
+    Ok(SessionRow {
+        source: Source::from(row.get::<_, String>(0)?),
+        id: row.get(1)?,
+        kind: from_text(row.get(2)?)?,
+        title: titles.title(),
+        folder: row.get(6)?,
+        branch: row.get(7)?,
+        last_active: to_time(row.get(8)?),
+        subagents: row.get(9)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::db::SessionState;
+    use crate::model::{Session, SubagentLink};
+    use crate::test_support::{TEST, at, expected, expected_sessions, indexed_corpus, temp_index};
+
+    fn session(id: &str, kind: SessionKind, last_active: &str) -> Session {
+        let mut session = Session::new(TEST, id, kind);
+        session.titles.first_prompt = Some(format!("prompt of {id}"));
+        session.see_time(at(last_active));
+        session
+    }
+
+    fn subagent_of(parent: &str, id: &str) -> Session {
+        let mut session = session(id, SessionKind::Subagent, "12:00:00");
+        session.subagent = Some(SubagentLink {
+            parent_id: parent.into(),
+            spawned_by: None,
+            agent_type: None,
+            description: None,
+        });
+        session
+    }
+
+    fn ids(page: &SessionPage) -> Vec<&str> {
+        page.rows.iter().map(|row| row.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_library_lists_each_filter_newest_first_and_never_a_subagent() {
+        let (_dir, index) = temp_index();
+        for session in [
+            session("old", SessionKind::Mine, "09:00:00"),
+            session("new", SessionKind::Mine, "11:00:00"),
+            session("script", SessionKind::Headless, "10:00:00"),
+            subagent_of("new", "child"),
+        ] {
+            index
+                .upsert_session(&session, SessionState::SourcePresent)
+                .unwrap();
+        }
+
+        let mine = index.session_page(SessionFilter::Mine, 0, 10).unwrap();
+        assert_eq!(ids(&mine), ["new", "old"]);
+        assert_eq!(mine.total, 2);
+        let headless = index.session_page(SessionFilter::Headless, 0, 10).unwrap();
+        assert_eq!(ids(&headless), ["script"]);
+        let everything = index
+            .session_page(SessionFilter::Everything, 0, 10)
+            .unwrap();
+        assert_eq!(ids(&everything), ["new", "script", "old"]);
+        assert_eq!(everything.total, 3);
+
+        let new = &mine.rows[0];
+        assert_eq!(new.subagents, 1);
+        assert_eq!(new.title.as_deref(), Some("prompt of new"));
+        assert_eq!(new.last_active, Some(at("11:00:00")));
+        assert_eq!(mine.rows[1].subagents, 0);
+    }
+
+    #[test]
+    fn library_pages_follow_one_another_without_overlap() {
+        let (_dir, index) = temp_index();
+        // Several sessions active at the same moment, so only the tie-break
+        // orders them.
+        for n in 0..25 {
+            let time = format!("10:00:{:02}", n % 5);
+            index
+                .upsert_session(
+                    &session(&format!("s{n:02}"), SessionKind::Mine, &time),
+                    SessionState::SourcePresent,
+                )
+                .unwrap();
+        }
+        let mut seen = Vec::new();
+        for offset in (0..25).step_by(10) {
+            let page = index.session_page(SessionFilter::Mine, offset, 10).unwrap();
+            assert_eq!(page.offset, offset);
+            assert_eq!(page.total, 25);
+            seen.extend(page.rows);
+        }
+        assert_eq!(seen.len(), 25);
+        let distinct: HashSet<_> = seen.iter().map(|row| row.id.clone()).collect();
+        assert_eq!(distinct.len(), 25);
+        assert!(
+            seen.windows(2)
+                .all(|pair| pair[0].last_active >= pair[1].last_active)
+        );
+        assert!(
+            index
+                .session_page(SessionFilter::Mine, 30, 10)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_library_lists_the_fixture_corpus_as_expected() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let counts = &expected()["sessionCounts"]["all"];
+        for (filter, want) in [
+            (SessionFilter::Mine, counts["mine"].as_u64().unwrap()),
+            (
+                SessionFilter::Headless,
+                counts["headless"].as_u64().unwrap(),
+            ),
+            (
+                SessionFilter::Everything,
+                counts["mine"].as_u64().unwrap() + counts["headless"].as_u64().unwrap(),
+            ),
+        ] {
+            let page = index.session_page(filter, 0, 100).unwrap();
+            assert_eq!(page.total as u64, want, "{filter:?}");
+            assert_eq!(page.rows.len() as u64, want, "{filter:?}");
+            assert!(
+                page.rows
+                    .iter()
+                    .all(|row| row.kind != SessionKind::Subagent)
+            );
+            assert!(
+                page.rows
+                    .windows(2)
+                    .all(|pair| pair[0].last_active >= pair[1].last_active)
+            );
+        }
+
+        let everything = index
+            .session_page(SessionFilter::Everything, 0, 100)
+            .unwrap();
+        for figure in expected_sessions(None) {
+            if figure["kind"] == "subagent" {
+                continue;
+            }
+            let row = everything
+                .rows
+                .iter()
+                .find(|row| row.source.id() == figure["source"] && row.id == figure["id"])
+                .unwrap_or_else(|| panic!("{} is listed", figure["key"]));
+            assert_eq!(
+                row.title.as_deref(),
+                figure["title"].as_str(),
+                "{}",
+                figure["key"]
+            );
+            assert_eq!(row.folder.as_deref(), figure["startFolder"].as_str());
+            assert_eq!(row.branch.as_deref(), figure["branch"].as_str());
+            let children = expected_sessions(None)
+                .into_iter()
+                .filter(|child| child["kind"] == "subagent" && child["parent"] == figure["id"])
+                .count();
+            assert_eq!(row.subagents as usize, children, "{}", figure["key"]);
+        }
+    }
+}

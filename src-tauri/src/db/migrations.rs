@@ -25,6 +25,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "store session counts",
         sql: include_str!("schema/0002_store_session_count.sql"),
     },
+    Migration {
+        version: 3,
+        name: "subagents by parent",
+        sql: include_str!("schema/0003_library_list.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

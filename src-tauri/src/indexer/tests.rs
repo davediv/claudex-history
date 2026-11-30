@@ -646,6 +646,8 @@ struct MockData {
     note: &'static str,
     index_status: IndexStatus,
     sessions: Vec<Session>,
+    /// The library's list of every session, as the core pages it.
+    library: Vec<crate::db::SessionRow>,
     /// Each session's messages, by `<source>:<id>`.
     transcripts: std::collections::BTreeMap<String, Vec<Message>>,
 }
@@ -685,9 +687,14 @@ fn export_mock_data() {
         let key = format!("{}:{}", session.session.source.id(), session.session.id);
         transcripts.insert(key, index.messages(session.row_id).unwrap());
     }
+    let library = index
+        .session_page(crate::db::SessionFilter::Everything, 0, u32::MAX)
+        .unwrap()
+        .rows;
     let data = MockData {
         note: "Generated from the fixture corpus by `bun run mock:data`. Synthetic data only (D-98).",
         index_status: status,
+        library,
         sessions: stored.into_iter().map(|stored| stored.session).collect(),
         transcripts,
     };

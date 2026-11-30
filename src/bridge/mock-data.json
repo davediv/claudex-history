@@ -750,6 +750,178 @@
       "usage": []
     }
   ],
+  "library": [
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000009",
+      "kind": "mine",
+      "title": "Rename the ranking flag",
+      "folder": "/tmp/claudex-fixtures/quartz-app-old-clone",
+      "branch": "main",
+      "lastActive": "2026-11-26T12:01:53.932Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000001",
+      "kind": "mine",
+      "title": "Tune search ranking",
+      "folder": "/tmp/claudex-fixtures/quartz-app",
+      "branch": "main",
+      "lastActive": "2026-11-24T12:12:43.124Z",
+      "subagents": 1
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000001",
+      "kind": "mine",
+      "title": "Fix search ranking",
+      "folder": "/tmp/claudex-fixtures/quartz-app",
+      "branch": "main",
+      "lastActive": "2026-11-24T12:02:16.521Z",
+      "subagents": 2
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000002",
+      "kind": "mine",
+      "title": "Explain the api package layout",
+      "folder": "/tmp/claudex-fixtures/quartz-app/packages/api",
+      "branch": "main",
+      "lastActive": "2026-11-20T12:01:26.877Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000008",
+      "kind": "mine",
+      "title": "Inspect the nightly build log",
+      "folder": "/tmp/claudex-fixtures/scratch-notes",
+      "branch": "HEAD",
+      "lastActive": "2026-11-18T12:30:16.548Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000007",
+      "kind": "mine",
+      "title": "Check the reader against odd records",
+      "folder": "/tmp/claudex-fixtures/gone-project",
+      "branch": "main",
+      "lastActive": "2026-11-18T12:00:16.548Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000005",
+      "kind": "headless",
+      "title": "Review the tag filter patch",
+      "folder": "/tmp/claudex-fixtures/quartz-app-feature",
+      "branch": "feature/search",
+      "lastActive": "2026-11-16T12:34:40.781Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000004",
+      "kind": "mine",
+      "title": "Worktree search filters",
+      "folder": "/tmp/claudex-fixtures/quartz-app-feature",
+      "branch": "feature/search",
+      "lastActive": "2026-11-16T12:31:27.836Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000003",
+      "kind": "mine",
+      "title": "Add a date filter to search",
+      "folder": "/tmp/claudex-fixtures/quartz-app-feature",
+      "branch": "feature/search",
+      "lastActive": "2026-11-16T12:00:37.233Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000009",
+      "kind": "mine",
+      "title": "Rotate leaked harbor credentials",
+      "folder": "/tmp/claudex-fixtures/harbor-cli",
+      "branch": "main",
+      "lastActive": "2026-11-12T12:30:20.685Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000004",
+      "kind": "mine",
+      "title": "Draft harbor release notes",
+      "folder": "/tmp/claudex-fixtures/harbor-cli",
+      "branch": "main",
+      "lastActive": "2026-11-12T11:30:49.644Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000007",
+      "kind": "headless",
+      "title": "Count the words in notes.md",
+      "folder": "/tmp/claudex-fixtures/scratch-notes",
+      "branch": null,
+      "lastActive": "2026-11-10T12:30:47.055Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000006",
+      "kind": "headless",
+      "title": "List the TODO comments in scratch-notes",
+      "folder": "/tmp/claudex-fixtures/scratch-notes",
+      "branch": "HEAD",
+      "lastActive": "2026-11-10T12:00:16.548Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000006",
+      "kind": "headless",
+      "title": "Run the api unit tests",
+      "folder": "/tmp/claudex-fixtures/quartz-app/packages/api",
+      "branch": "main",
+      "lastActive": "2026-11-10T11:30:56.466Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000008",
+      "kind": "mine",
+      "title": "Archived harbor release notes",
+      "folder": "/tmp/claudex-fixtures/harbor-cli",
+      "branch": "main",
+      "lastActive": "2026-11-02T12:00:43.918Z",
+      "subagents": 0
+    },
+    {
+      "source": "claudeCode",
+      "id": "c1a0de00-0000-4000-8000-000000000005",
+      "kind": "mine",
+      "title": "Plan the harbor config loader",
+      "folder": "/tmp/claudex-fixtures/harbor-cli",
+      "branch": "main",
+      "lastActive": "2026-10-02T12:00:20.685Z",
+      "subagents": 0
+    },
+    {
+      "source": "codex",
+      "id": "c0de0000-0000-7000-8000-000000000010",
+      "kind": "mine",
+      "title": "Sketch a README",
+      "folder": "/tmp/claudex-fixtures/gone-project",
+      "branch": null,
+      "lastActive": "2025-09-14T12:00:00Z",
+      "subagents": 0
+    }
+  ],
   "transcripts": {
     "claudeCode:ac0ffee0000000001": [
       {

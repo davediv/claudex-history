@@ -270,3 +270,38 @@ button.chip {
 .notice .icon-button {
   color: inherit;
 }
+
+.list-row[aria-selected="true"] {
+  background: var(--color-surface-selected);
+}
+
+.segmented {
+  display: inline-flex;
+  min-width: 0;
+  padding: var(--space-0-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.segmented__option {
+  overflow: hidden;
+  padding: var(--space-0-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segmented__option:hover {
+  color: var(--color-text);
+}
+
+.segmented__option[aria-checked="true"] {
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+}

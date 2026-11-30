@@ -1,6 +1,8 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
+import type { SessionFilter } from "./generated/SessionFilter";
+import type { SessionPage } from "./generated/SessionPage";
 
 /** The name of each event the core sends. */
 export type EventName = CoreEvent["event"];
@@ -32,6 +34,17 @@ export interface Backend {
    */
   indexStatus(): Promise<IndexStatus>;
 
+  /**
+   * Up to `limit` of the sessions `filter` lists, newest first, from `offset`
+   * on, and how many it lists in all. The core serves at most `MAX_PAGE`
+   * rows a call.
+   */
+  sessionPage(
+    filter: SessionFilter,
+    offset: number,
+    limit: number,
+  ): Promise<SessionPage>;
+
   /** Calls `handler` with each `event` the core sends, until unlistened. */
   listen<E extends EventName>(
     event: E,
@@ -47,4 +60,8 @@ export const COMMANDS: Record<Command, string> = {
   appInfo: "app_info",
   libraryProblem: "library_problem",
   indexStatus: "index_status",
+  sessionPage: "session_page",
 };
+
+/** The most rows one page of a list holds, as the core caps it. */
+export const MAX_PAGE = 500;

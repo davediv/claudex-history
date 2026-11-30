@@ -18,6 +18,22 @@ describe("the Tauri backend", () => {
     await expect(createTauriBackend().appInfo()).resolves.toEqual(info);
   });
 
+  it("asks the core for a page of the library by filter and range", async () => {
+    const page = { offset: 100, rows: [], total: 120 };
+    let asked: unknown;
+    mockIPC((command, args) => {
+      asked = { command, args };
+      return page;
+    });
+    await expect(
+      createTauriBackend().sessionPage("headless", 100, 50),
+    ).resolves.toEqual(page);
+    expect(asked).toEqual({
+      command: "session_page",
+      args: { filter: "headless", offset: 100, limit: 50 },
+    });
+  });
+
   it("turns a failing command into a typed error with the core's message", async () => {
     mockIPC(() => {
       throw { message: "The data folder is not readable." };
@@ -78,6 +94,7 @@ describe("the mock backend", () => {
     ]);
     expect(status.lastRun?.sessions).toBe(21);
     expect(mockData.sessions).toHaveLength(21);
+    expect(mockData.library).toHaveLength(17);
     expect(Object.keys(mockData.transcripts)).toHaveLength(21);
   });
 });

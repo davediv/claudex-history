@@ -7,6 +7,7 @@
 //! `schema/0001_base.sql` for how the two are told apart.
 
 mod content;
+mod library;
 pub mod migrations;
 
 use std::collections::HashMap;
@@ -26,6 +27,8 @@ use crate::model::{
     Usage,
 };
 use crate::reader::{Position, ReadReport, SessionFile};
+
+pub use library::{SessionFilter, SessionPage, SessionRow};
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";

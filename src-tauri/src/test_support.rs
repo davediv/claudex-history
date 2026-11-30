@@ -45,6 +45,24 @@ pub fn temp_index() -> (tempfile::TempDir, crate::db::Index) {
     (dir, index)
 }
 
+/// The fixture corpus copied to a temporary folder and indexed whole, as the
+/// app's first run leaves it: the copy and the index's data folder, which the
+/// index lives as long as, and the index.
+pub fn indexed_corpus() -> (tempfile::TempDir, tempfile::TempDir, crate::db::Index) {
+    use crate::indexer::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, locate};
+
+    let corpus = tempfile::tempdir().unwrap();
+    let mut env = Environment::default();
+    for (source, var) in [("claude", CLAUDE_CONFIG_DIR), ("codex", CODEX_HOME)] {
+        let store = corpus.path().join(source);
+        copy_tree(&fixtures().join(source), &store);
+        env.vars.insert(var.into(), store.into());
+    }
+    let (data, mut index) = temp_index();
+    crate::indexer::index_stores(&mut index, &locate(&env), |_| {}).unwrap();
+    (corpus, data, index)
+}
+
 /// A mock app built from this app's real configuration and identifier.
 pub fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
     tauri::test::mock_builder()

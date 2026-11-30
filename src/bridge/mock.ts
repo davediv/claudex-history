@@ -4,22 +4,26 @@ import {
   COMMANDS,
   type EventName,
   type EventPayloads,
+  MAX_PAGE,
   type Unlisten,
 } from "./backend";
 import { BridgeError } from "./error";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
 import type { Session } from "./generated/Session";
+import type { SessionFilter } from "./generated/SessionFilter";
+import type { SessionRow } from "./generated/SessionRow";
 import data from "./mock-data.json";
 
 /**
  * The fixture corpus as the core indexes it, written by `bun run mock:data`:
- * the stores found, every session, and each session's transcript by
- * `<source>:<id>`.
+ * the stores found, every session, the library's list of them all as the
+ * core pages it, and each session's transcript by `<source>:<id>`.
  */
 export type MockData = {
   indexStatus: IndexStatus;
   sessions: Session[];
+  library: SessionRow[];
   transcripts: Record<string, Message[]>;
 };
 
@@ -43,7 +47,18 @@ type MockOptions = {
   libraryProblem?: string;
   /** Serve this index status instead of the finished fixture run. */
   indexStatus?: IndexStatus;
+  /**
+   * Serve this list, newest first, instead of the fixture corpus's. It is
+   * read on every call, so a test can add rows as indexing would.
+   */
+  library?: SessionRow[];
 };
+
+/** Whether `filter` lists `row`, as the core decides it. */
+function lists(filter: SessionFilter, row: SessionRow): boolean {
+  if (row.kind === "subagent") return false;
+  return filter === "everything" || row.kind === filter;
+}
 
 export function createMockBackend(options: MockOptions = {}): MockBackend {
   const failures = new Map<Command, string>();
@@ -66,6 +81,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     indexStatus: () =>
       respond("indexStatus", options.indexStatus ?? mockData.indexStatus),
+
+    sessionPage(filter, offset, limit) {
+      const listed = (options.library ?? mockData.library).filter((row) =>
+        lists(filter, row),
+      );
+      const rows = listed.slice(offset, offset + Math.min(limit, MAX_PAGE));
+      return respond("sessionPage", { offset, rows, total: listed.length });
+    },
 
     async listen(event, handler): Promise<Unlisten> {
       const handlers = listeners.get(event) ?? new Set();

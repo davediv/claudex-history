@@ -56,7 +56,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bridge::app_info,
             bridge::library_problem,
-            bridge::index_status
+            bridge::index_status,
+            bridge::session_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,9 +1,14 @@
 import { type CSSProperties, useEffect, useState } from "react";
 
 import { type Backend, useCommand } from "../bridge";
+import type { SessionFilter } from "../bridge/generated/SessionFilter";
+import type { SessionRow } from "../bridge/generated/SessionRow";
+import { sessionKey } from "../library/pager";
+import { SessionList } from "../library/SessionList";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SidebarIcon } from "../ui/icons";
+import { SourceBadge } from "../ui/SourceBadge";
 import {
   LIST,
   type Layout,
@@ -40,6 +45,9 @@ const libraryProblem = (backend: Backend) => backend.libraryProblem();
 export function AppShell() {
   const [layout, setLayout] = useState<Layout>(() => loadLayout());
   const library = useCommand(libraryProblem);
+  // The filter governs every list of sessions (D-57); it starts at Mine.
+  const [filter, setFilter] = useState<SessionFilter>("mine");
+  const [selected, setSelected] = useState<SessionRow | null>(null);
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -131,11 +139,13 @@ export function AppShell() {
           />
         )}
 
-        <section className="pane pane--list" aria-label="Sessions" tabIndex={0}>
+        <section className="pane pane--list" aria-label="Sessions">
           <IndexProgress />
-          <EmptyState
-            title="No sessions yet"
-            description="Sessions from Claude Code and Codex appear here once they are indexed."
+          <SessionList
+            filter={filter}
+            onFilterChange={setFilter}
+            selected={selected && sessionKey(selected)}
+            onSelect={setSelected}
           />
         </section>
         <PaneDivider
@@ -151,12 +161,31 @@ export function AppShell() {
           aria-label="Transcript"
           tabIndex={0}
         >
-          <EmptyState
-            title="No session open"
-            description="Choose a session to read its transcript."
-          />
+          {selected ? (
+            <SelectedSession row={selected} />
+          ) : (
+            <EmptyState
+              title="No session open"
+              description="Choose a session to read its transcript."
+            />
+          )}
         </section>
       </div>
     </div>
+  );
+}
+
+/** The session chosen in the list, as the detail pane names it. */
+function SelectedSession({ row }: { row: SessionRow }) {
+  return (
+    <header className="selected-session">
+      <h2 className="selected-session__title">
+        {row.title ?? "Untitled session"}
+      </h2>
+      <p className="selected-session__meta">
+        <SourceBadge source={row.source} />
+        {[row.folder, row.branch].filter(Boolean).join(" · ")}
+      </p>
+    </header>
   );
 }

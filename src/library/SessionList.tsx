@@ -1,0 +1,337 @@
+import {
+  type KeyboardEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+import type { IndexStatus } from "../bridge/generated/IndexStatus";
+import type { SessionFilter } from "../bridge/generated/SessionFilter";
+import type { SessionRow } from "../bridge/generated/SessionRow";
+import { useIndexStatus } from "../shell/useIndexStatus";
+import { Button } from "../ui/Button";
+import { cx } from "../ui/cx";
+import { EmptyState } from "../ui/Feedback";
+import { Segmented } from "../ui/Segmented";
+import { SourceBadge } from "../ui/SourceBadge";
+import { FILTERS } from "./filters";
+import { sessionKey, useSessionPager } from "./pager";
+import { formatAgo, formatFull } from "./time";
+import "./library.css";
+
+/** Each row's height in pixels; rows are positioned by it. */
+const ROW_HEIGHT = 56;
+/** Rows kept mounted beyond each edge of the viewport. */
+const OVERSCAN = 6;
+/** The viewport height assumed until it is measured. */
+const FALLBACK_HEIGHT = 720;
+
+type SessionListProps = {
+  filter: SessionFilter;
+  onFilterChange: (filter: SessionFilter) => void;
+  /** The selected session's key, if any. */
+  selected: string | null;
+  onSelect: (row: SessionRow) => void;
+};
+
+/**
+ * The middle pane's list of sessions from both sources, most recently active
+ * first (US-06, US-07). Only the rows on screen are mounted, and their pages
+ * are fetched as they scroll into view; while indexing runs, the list fills
+ * in place.
+ */
+export function SessionList({
+  filter,
+  onFilterChange,
+  selected,
+  onSelect,
+}: SessionListProps) {
+  const status = useIndexStatus();
+  const pager = useSessionPager(filter, refreshKey(status));
+  const viewport = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [height, setHeight] = useState(FALLBACK_HEIGHT);
+
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() =>
+      setHeight(element.clientHeight || FALLBACK_HEIGHT),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // A new filter starts at the top of its list.
+  const [listed, setListed] = useState(filter);
+  if (listed !== filter) {
+    setListed(filter);
+    setScrollTop(0);
+  }
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }, [filter]);
+
+  const total = pager.total ?? 0;
+  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(
+    total - 1,
+    Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN,
+  );
+
+  useEffect(() => pager.show(first, last), [pager, first, last]);
+
+  function reveal(index: number) {
+    const element = viewport.current;
+    if (!element) return;
+    const top = index * ROW_HEIGHT;
+    const shown = element.clientHeight || height;
+    let next = element.scrollTop;
+    if (top < next) next = top;
+    else if (top + ROW_HEIGHT > next + shown) next = top + ROW_HEIGHT - shown;
+    if (next !== element.scrollTop) {
+      element.scrollTop = next;
+      setScrollTop(next);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (total === 0) return;
+    const at = selected ? pager.indexOf(selected) : -1;
+    const step = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
+    // With nothing selected, the first move lands on the top row in view.
+    const from = at < 0 ? Math.floor(scrollTop / ROW_HEIGHT) : at;
+    const moved = at < 0 ? 0 : 1;
+    let index: number;
+    switch (event.key) {
+      case "ArrowDown":
+        index = from + moved;
+        break;
+      case "ArrowUp":
+        index = from - moved;
+        break;
+      case "PageDown":
+        index = from + moved * step;
+        break;
+      case "PageUp":
+        index = from - moved * step;
+        break;
+      case "Home":
+        index = 0;
+        break;
+      case "End":
+        index = total - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    index = Math.min(Math.max(index, 0), total - 1);
+    reveal(index);
+    void pager.row(index).then((row) => row && onSelect(row));
+  }
+
+  const rows = [];
+  for (let index = first; index <= last; index += 1) {
+    const row = pager.rowAt(index);
+    rows.push(
+      row ? (
+        <SessionOption
+          key={sessionKey(row)}
+          row={row}
+          index={index}
+          total={total}
+          selected={sessionKey(row) === selected}
+          onSelect={onSelect}
+        />
+      ) : (
+        <div
+          key={`pending-${index}`}
+          className="session-list__row session-list__row--pending"
+          style={{ top: index * ROW_HEIGHT }}
+          aria-hidden="true"
+        />
+      ),
+    );
+  }
+  const activeId =
+    selected && rows.some((row) => row.key === selected)
+      ? optionId(selected)
+      : undefined;
+
+  return (
+    <div className="session-list">
+      <div className="session-list__header">
+        <Segmented
+          label="Show"
+          options={FILTERS}
+          value={filter}
+          onChange={onFilterChange}
+        />
+        {pager.total !== null && (
+          <span className="meta session-list__count">
+            {pager.total.toLocaleString("en-US")}{" "}
+            {pager.total === 1 ? "session" : "sessions"}
+          </span>
+        )}
+      </div>
+      <div
+        ref={viewport}
+        className="session-list__viewport"
+        role="listbox"
+        aria-label="Sessions"
+        tabIndex={0}
+        hidden={
+          pager.total === 0 || (pager.error !== null && pager.total === null)
+        }
+        aria-activedescendant={activeId}
+        onKeyDown={onKeyDown}
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      >
+        <div
+          className="session-list__rows"
+          role="presentation"
+          style={{ height: total * ROW_HEIGHT }}
+        >
+          {rows}
+        </div>
+      </div>
+      {pager.total === 0 && <Empty filter={filter} status={status} />}
+      {pager.error && pager.total === null && (
+        <EmptyState
+          title="The sessions could not be loaded"
+          description={pager.error.message}
+          action={<Button onClick={() => pager.load(filter)}>Try again</Button>}
+        />
+      )}
+    </div>
+  );
+}
+
+type SessionOptionProps = {
+  row: SessionRow;
+  index: number;
+  total: number;
+  selected: boolean;
+  onSelect: (row: SessionRow) => void;
+};
+
+/** One session in the list. */
+function SessionOption({
+  row,
+  index,
+  total,
+  selected,
+  onSelect,
+}: SessionOptionProps) {
+  const folder = row.folder ? folderName(row.folder) : null;
+  const detail = [
+    folder,
+    row.branch,
+    row.subagents > 0 &&
+      `${row.subagents} ${row.subagents === 1 ? "subagent" : "subagents"}`,
+  ].filter(Boolean);
+  return (
+    <div
+      id={optionId(sessionKey(row))}
+      className={cx("list-row", "session-list__row")}
+      role="option"
+      aria-selected={selected}
+      aria-posinset={index + 1}
+      aria-setsize={total}
+      style={{ top: index * ROW_HEIGHT }}
+      onClick={() => onSelect(row)}
+    >
+      <span className="list-row__title">{row.title ?? "Untitled session"}</span>
+      <span className="session-list__trailing">
+        <SourceBadge source={row.source} />
+        {row.lastActive && (
+          <time
+            className="meta"
+            dateTime={row.lastActive}
+            title={formatFull(row.lastActive)}
+          >
+            {formatAgo(row.lastActive)}
+          </time>
+        )}
+      </span>
+      <span className="list-row__detail" title={row.folder ?? undefined}>
+        {detail.join(" · ")}
+      </span>
+    </div>
+  );
+}
+
+/** What the list says when its filter lists nothing. */
+function Empty({
+  filter,
+  status,
+}: {
+  filter: SessionFilter;
+  status: IndexStatus | null;
+}) {
+  if (status && !status.running && noStoreFound(status)) {
+    const looked = status.stores.map((store) => store.path).join(" and ");
+    return (
+      <EmptyState
+        title="No stores found"
+        description={
+          looked
+            ? `Claudex History found no Claude Code or Codex sessions. It looked in ${looked}.`
+            : "Claudex History found no Claude Code or Codex sessions on this Mac."
+        }
+      />
+    );
+  }
+  if (status?.running) {
+    return (
+      <EmptyState
+        title="No sessions yet"
+        description="Sessions appear here as they are indexed."
+      />
+    );
+  }
+  if (filter === "everything") {
+    return (
+      <EmptyState
+        title="No sessions yet"
+        description="Sessions from Claude Code and Codex appear here once they are indexed."
+      />
+    );
+  }
+  const label = FILTERS.find((option) => option.value === filter)?.label;
+  return (
+    <EmptyState
+      title={`No sessions match “${label}”`}
+      description={
+        filter === "mine"
+          ? "Sessions you start in Claude Code or Codex appear here. Choose Everything to see the rest."
+          : "Runs started by scripts and other programs, such as print mode, codex exec and MCP, appear here."
+      }
+    />
+  );
+}
+
+/** Whether indexing found no store at all: every one it looked for is missing. */
+function noStoreFound(status: IndexStatus): boolean {
+  return status.stores.every((store) => store.state === "missing");
+}
+
+/**
+ * What changes when indexing has added sessions, so the list is fetched
+ * again: how far the run has got, and whether it is still going.
+ */
+function refreshKey(status: IndexStatus | null): string {
+  if (!status) return "";
+  return `${status.running}:${status.progress?.done ?? 0}:${status.lastRun?.sessions ?? 0}`;
+}
+
+function optionId(key: string): string {
+  return `session-${key}`;
+}
+
+/** The last part of a folder's path, its name. */
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}

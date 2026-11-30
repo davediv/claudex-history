@@ -11,7 +11,7 @@ use std::fmt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::db::Library;
+use crate::db::{DbError, Index, Library, SessionFilter, SessionPage};
 use crate::indexer::{IndexStatus, Indexing};
 use crate::paths::DataDir;
 
@@ -39,8 +39,35 @@ impl fmt::Display for CommandError {
     }
 }
 
+impl From<DbError> for CommandError {
+    fn from(error: DbError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
 /// What a command returns.
 pub type CommandResult<T> = Result<T, CommandError>;
+
+/// The most rows one page of a list holds, whatever is asked for.
+pub const MAX_PAGE: u32 = 500;
+
+/// Runs `read` on the index, which is the command's error when the library
+/// could not be opened or the read fails.
+fn read_index<T>(
+    library: &Library,
+    read: impl FnOnce(&Index) -> Result<T, DbError>,
+) -> CommandResult<T> {
+    match library {
+        Library::Open(index) => {
+            // A command that panicked mid-read leaves the index usable.
+            let index = index
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Ok(read(&index)?)
+        }
+        Library::Unavailable(reason) => Err(CommandError::new(reason.clone())),
+    }
+}
 
 /// The app's version and where it keeps its own files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -84,6 +111,22 @@ pub fn library_problem(library: State<'_, Library>) -> Option<String> {
 #[tauri::command]
 pub fn index_status(indexing: State<'_, Indexing>) -> IndexStatus {
     indexing.status()
+}
+
+/// A page of the library's list: up to `limit` (at most [`MAX_PAGE`]) of
+/// the sessions `filter` lists, newest first, from `offset` on, and how many
+/// it lists in all (US-06, US-07). It runs off the main thread, so a long
+/// list never holds up the window.
+#[tauri::command(async)]
+pub fn session_page(
+    library: State<'_, Library>,
+    filter: SessionFilter,
+    offset: u32,
+    limit: u32,
+) -> CommandResult<SessionPage> {
+    read_index(&library, |index| {
+        index.session_page(filter, offset, limit.min(MAX_PAGE))
+    })
 }
 
 /// The events the core sends the interface, each named by its tag and
@@ -170,6 +213,43 @@ mod tests {
             library_problem(app.state::<Library>()).as_deref(),
             Some("The library is newer.")
         );
+    }
+
+    #[test]
+    fn the_library_page_command_serves_the_index_in_pages() {
+        let (_corpus, _data, index) = crate::test_support::indexed_corpus();
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let page = session_page(app.state::<Library>(), SessionFilter::Mine, 2, 5).unwrap();
+        assert_eq!((page.offset, page.rows.len(), page.total), (2, 5, 13));
+        let json = serde_json::to_value(&page.rows[0]).unwrap();
+        for field in [
+            "source",
+            "id",
+            "kind",
+            "title",
+            "folder",
+            "branch",
+            "lastActive",
+            "subagents",
+        ] {
+            assert!(json.get(field).is_some(), "a row carries {field}");
+        }
+        let capped = session_page(
+            app.state::<Library>(),
+            SessionFilter::Everything,
+            0,
+            u32::MAX,
+        );
+        assert_eq!(capped.unwrap().rows.len(), 17);
+    }
+
+    #[test]
+    fn the_library_page_command_reports_an_unavailable_library() {
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Unavailable("The library is newer.".into()));
+        let error = session_page(app.state::<Library>(), SessionFilter::Mine, 0, 10).unwrap_err();
+        assert_eq!(error.message, "The library is newer.");
     }
 
     #[test]

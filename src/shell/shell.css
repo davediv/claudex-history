@@ -81,6 +81,12 @@
   outline-offset: calc(-1 * var(--focus-width));
 }
 
+.pane--list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .pane--sidebar {
   padding: var(--space-2);
   background: var(--color-surface);
@@ -150,6 +156,26 @@
 }
 
 .index-progress--done {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.selected-session {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.selected-session__title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.selected-session__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }

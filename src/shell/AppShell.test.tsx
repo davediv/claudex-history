@@ -37,13 +37,14 @@ function drag(element: HTMLElement, by: number) {
 }
 
 describe("the app shell", () => {
-  it("shows the search field, sidebar, list and detail panes", () => {
+  it("shows the search field, sidebar, list and detail panes", async () => {
     renderShell();
     expect(screen.getByRole("searchbox", { name: "Search" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Sessions" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Transcript" })).toBeTruthy();
-    expect(screen.getByText("No sessions yet")).toBeTruthy();
+    expect(await screen.findByText("Fix search ranking")).toBeTruthy();
+    expect(screen.getByText("No session open")).toBeTruthy();
   });
 
   it("resizes panes by dragging their dividers, within their limits", () => {
@@ -93,6 +94,7 @@ describe("the app shell", () => {
   it("moves focus with Tab from the sidebar to the list to the detail pane", async () => {
     const user = userEvent.setup();
     renderShell();
+    await screen.findByText("Fix search ranking");
     const sidebarItems = screen
       .getByRole("navigation", { name: "Sidebar" })
       .querySelectorAll("button");
@@ -100,7 +102,11 @@ describe("the app shell", () => {
 
     await user.tab();
     expect(document.activeElement).toBe(
-      screen.getByRole("region", { name: "Sessions" }),
+      screen.getByRole("radio", { name: "Mine" }),
+    );
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("listbox", { name: "Sessions" }),
     );
     await user.tab();
     expect(document.activeElement).toBe(
@@ -147,7 +153,7 @@ describe("the app shell's library", () => {
         <AppShell />
       </BackendContext>,
     );
-    await screen.findByText("No sessions yet");
+    await screen.findByText("Fix search ranking");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import type { AppInfo } from "./generated/AppInfo";
+import type { ChipFilters } from "./generated/ChipFilters";
 import type { ExcludedProject } from "./generated/ExcludedProject";
 import type { FindHit } from "./generated/FindHit";
 import type { FolderReport } from "./generated/FolderReport";
@@ -51,15 +52,23 @@ export interface Backend {
 
   /**
    * Up to `limit` of the sessions `filter` lists, in `project` (a project's
-   * id) or in every project when null, newest first, from `offset` on, and
-   * how many it lists in all. The core caps the rows a call serves.
+   * id) or in every project when null, narrowed by `chips` when given,
+   * newest first, from `offset` on, and how many it lists in all. The core
+   * caps the rows a call serves.
    */
   sessionPage(
     filter: SessionFilter,
     project: number | null,
     offset: number,
     limit: number,
+    chips?: ChipFilters,
   ): Promise<SessionPage>;
+
+  /**
+   * Up to eight values the index holds for a chip (`project`, `branch` or
+   * `model`) that start with `prefix`, to suggest while it is typed.
+   */
+  chipValues(kind: string, prefix: string): Promise<string[]>;
 
   /**
    * The sidebar's projects, most recently active first, each with how many
@@ -269,6 +278,7 @@ export const COMMANDS: Record<Command, string> = {
   includeProject: "include_project",
   search: "search",
   transcriptPosition: "transcript_position",
+  chipValues: "chip_values",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

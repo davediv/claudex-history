@@ -36,7 +36,7 @@ use crate::model::{
 use crate::reader::{Position, ReadReport, SessionFile};
 
 pub use find::{FindHit, FindPart};
-pub use library::{SessionFilter, SessionPage, SessionRow};
+pub use library::{ChipFilters, SessionFilter, SessionPage, SessionRow};
 pub use privacy::{ExcludedProject, RemovedSession};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
 pub use search::{

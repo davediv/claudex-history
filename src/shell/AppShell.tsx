@@ -3,6 +3,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -15,11 +16,13 @@ import { SessionList } from "../library/SessionList";
 import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
-import { SearchIcon, SettingsIcon, SidebarIcon } from "../ui/icons";
+import { SettingsIcon, SidebarIcon } from "../ui/icons";
 import { SettingsDialog } from "../settings/Settings";
 import { ExcludeProjectDialog } from "../privacy/ExcludeProjectDialog";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import { hitId, type ListedHit, listedHits } from "../search/hits";
+import { type FilterChip, searchText, toFilters } from "../search/operators";
+import { SearchBar } from "../search/SearchBar";
 import { SearchPane } from "../search/SearchPane";
 import { useSearch } from "../search/useSearch";
 import type { SearchTarget } from "../transcript/target";
@@ -98,12 +101,17 @@ export function AppShell() {
   } | null>(null);
   // A search replaces the list while its field holds text (US-14).
   const [query, setQuery] = useState("");
+  // Chips narrow the search, or the list when there is no query (US-17).
+  const [chips, setChips] = useState<FilterChip[]>([]);
+  const chipFilters = useMemo(() => toFilters(chips), [chips]);
   const [order, setOrder] = useState<SearchOrder>("relevance");
   const [activeHit, setActiveHit] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
-  const search = useSearch(query, filter, order);
+  // An operator still being typed is a chip in the making, not text.
+  const text = searchText(query);
+  const search = useSearch(text, filter, order, chipFilters);
   const hits = listedHits(search);
-  const searching = query.trim() !== "";
+  const searching = text.trim() !== "";
   const indexing = useIndexStatus()?.running ?? false;
   // Each new answer starts at its best hit.
   const answer = search.status === "done" ? search.results : null;
@@ -178,15 +186,20 @@ export function AppShell() {
     });
   }
 
-  /** Clears the search, and the highlight it left in the transcript. */
+  /**
+   * Clears the search and its chips, and the highlight it left in the
+   * transcript.
+   */
   function clearSearch() {
     setQuery("");
+    setChips([]);
     setTarget(null);
   }
 
   /** The search field's keys: arrows move through the hits, Enter opens
    * one, and Esc clears the search and returns to the list. */
   function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       clearSearch();
@@ -227,26 +240,21 @@ export function AppShell() {
             aria-keyshortcuts="Control+Meta+S"
             onClick={() => setLayout(toggleSidebar)}
           />
-          <label className="shell__search">
-            <SearchIcon />
-            <span className="visually-hidden">Search</span>
-            <input
-              ref={searchField}
-              type="search"
-              placeholder="Search across everything…"
-              aria-keyshortcuts="Meta+K"
-              aria-controls={searching ? "search-results" : undefined}
-              aria-activedescendant={
-                searching && hits[activeHit] ? hitId(activeHit) : undefined
-              }
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                if (event.target.value.trim() === "") setTarget(null);
-              }}
-              onKeyDown={onSearchKeyDown}
-            />
-          </label>
+          <SearchBar
+            field={searchField}
+            text={query}
+            onTextChange={(text) => {
+              setQuery(text);
+              if (text.trim() === "") setTarget(null);
+            }}
+            chips={chips}
+            onChipsChange={setChips}
+            onKeyDown={onSearchKeyDown}
+            controls={searching ? "search-results" : undefined}
+            activeDescendant={
+              searching && hits[activeHit] ? hitId(activeHit) : undefined
+            }
+          />
           <IconButton
             label="Settings"
             icon={<SettingsIcon />}
@@ -301,11 +309,12 @@ export function AppShell() {
           >
             {searching ? (
               <SearchPane
-                query={query}
+                query={text}
                 filter={filter}
                 order={order}
                 onOrderChange={setOrder}
                 state={search}
+                chips={chips}
                 partial={indexing}
                 active={activeHit}
                 onOpen={(entry) => {
@@ -320,6 +329,7 @@ export function AppShell() {
                   filter={filter}
                   onFilterChange={setFilter}
                   project={project}
+                  chips={chips}
                   selected={selected && sessionKey(selected.row)}
                   onSelect={select}
                   onRemove={setRemoving}

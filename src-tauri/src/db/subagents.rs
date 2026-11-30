@@ -213,7 +213,7 @@ mod tests {
     fn a_list_rows_subagent_count_is_the_subagents_its_transcript_opens() {
         let (_corpus, _data, index) = indexed_corpus();
         let rows = index
-            .session_page(SessionFilter::Everything, None, 0, 100)
+            .session_page(SessionFilter::Everything, None, 0, 100, &Default::default())
             .unwrap()
             .rows;
         for row in rows {

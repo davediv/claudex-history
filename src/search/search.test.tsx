@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Backend, BackendContext } from "../bridge";
 import type { SearchResults } from "../bridge/generated/SearchResults";
 import { createMockBackend, type MockBackend } from "../bridge/mock";
-import { parseQuery } from "../bridge/mock-search";
+import { NO_CHIPS, parseQuery } from "../bridge/mock-search";
 import { AppShell } from "../shell/AppShell";
 
 beforeEach(() => localStorage.clear());
@@ -176,6 +176,7 @@ describe("searching", () => {
       text: "cobalt",
       filter: "mine",
       order: "relevance",
+      chips: NO_CHIPS,
     });
     act(() => answers.forEach((answer) => answer(stale)));
     expect(screen.getByText(/No matches for/)).toBeTruthy();

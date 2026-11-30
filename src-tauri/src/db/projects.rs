@@ -123,7 +123,7 @@ impl Index {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(ProjectList {
-            all: self.listed(filter, None)?,
+            all: self.listed(filter, None, &super::library::ChipFilters::default())?,
             projects,
         })
     }

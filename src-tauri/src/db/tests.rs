@@ -337,10 +337,10 @@ fn the_library_and_transcript_queries_read_by_index_without_sorting() {
         transcript::shown(false)
     );
     for (sql, index_name) in [
-        (library::ROWS.to_owned(), "sessions_by_last_active"),
-        (library::PROJECT_ROWS.to_owned(), "sessions_by_project"),
-        (library::TOTAL.to_owned(), "sessions_by_kind"),
-        (library::PROJECT_TOTAL.to_owned(), "sessions_by_project"),
+        (library::rows_query(false), "sessions_by_last_active"),
+        (library::rows_query(true), "sessions_by_project"),
+        (library::total_query(false, false), "sessions_by_kind"),
+        (library::total_query(true, false), "sessions_by_project"),
         (transcript::shown_query(false), "messages_shown"),
         (shown_count, "messages_shown"),
     ] {

@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useLayoutEffect,
   useRef,
   useState,
@@ -21,7 +22,11 @@ import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
+import { chipText, type FilterChip, toFilters } from "../search/operators";
 import { FILTERS } from "./filters";
+
+/** No chip, kept the same between renders. */
+const NO_CHIPS: readonly FilterChip[] = [];
 import { useSessionPager } from "./pager";
 import { formatAgo, formatFull } from "../ui/time";
 import "./library.css";
@@ -38,6 +43,8 @@ type SessionListProps = {
   onFilterChange: (filter: SessionFilter) => void;
   /** The project to list, or null for every project. */
   project: number | null;
+  /** The chips narrowing the list, when there is no search (US-17). */
+  chips?: readonly FilterChip[];
   /** The selected session's key, if any. */
   selected: string | null;
   onSelect: (row: SessionRow) => void;
@@ -61,18 +68,25 @@ export function SessionList({
   filter,
   onFilterChange,
   project,
+  chips = NO_CHIPS,
   selected,
   onSelect,
   onRemove,
 }: SessionListProps) {
   const status = useIndexStatus();
+  const chipFilters = useMemo(() => toFilters(chips), [chips]);
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const openMenu = useCallback(
     (row: SessionRow, x: number, y: number) => setMenu({ row, x, y }),
     [],
   );
-  const pager = useSessionPager(filter, project, indexRevision(status));
+  const pager = useSessionPager(
+    filter,
+    project,
+    chipFilters,
+    indexRevision(status),
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(FALLBACK_HEIGHT);
@@ -88,7 +102,7 @@ export function SessionList({
   }, []);
 
   // Another list starts at its top.
-  const list = `${filter}:${project}`;
+  const list = `${filter}:${project}:${JSON.stringify(chipFilters)}`;
   const [listed, setListed] = useState(list);
   if (listed !== list) {
     setListed(list);
@@ -233,7 +247,15 @@ export function SessionList({
           {rows}
         </div>
       </div>
-      {pager.total === 0 && <Empty filter={filter} status={status} />}
+      {pager.total === 0 &&
+        (chips.length > 0 ? (
+          <EmptyState
+            title="No sessions match these filters"
+            description={`Filtered by ${chips.map(chipText).join(", ")}. Remove a filter to see more.`}
+          />
+        ) : (
+          <Empty filter={filter} status={status} />
+        ))}
       {menu && onRemove && (
         <ContextMenu
           at={menu}
@@ -252,7 +274,11 @@ export function SessionList({
           title="The sessions could not be loaded"
           description={pager.error.message}
           action={
-            <Button onClick={() => pager.load({ filter, project })}>
+            <Button
+              onClick={() =>
+                pager.load({ filter, project, chips: chipFilters })
+              }
+            >
               Try again
             </Button>
           }

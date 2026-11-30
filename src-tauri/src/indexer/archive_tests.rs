@@ -191,7 +191,7 @@ fn a_session_whose_source_is_deleted_stays_archived_marked_and_reads_as_before()
     assert!(archive_of(&index).has(&claude::SOURCE, MAIN));
 
     let listed = index
-        .session_page(SessionFilter::Everything, None, 0, 500)
+        .session_page(SessionFilter::Everything, None, 0, 500, &Default::default())
         .unwrap();
     let marked: Vec<_> = listed
         .rows

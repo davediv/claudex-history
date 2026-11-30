@@ -3,6 +3,7 @@
 // last word matches as a prefix while it is typed, and a default search
 // finds only what the person and the agent said.
 
+import type { ChipFilters } from "./generated/ChipFilters";
 import type { FindPart } from "./generated/FindPart";
 import type { Message } from "./generated/Message";
 import type { SearchGroup } from "./generated/SearchGroup";
@@ -115,6 +116,40 @@ function kindOf(message: Message, part: FindPart): SearchKind | null {
     default:
       return null;
   }
+}
+
+/** No chip at all. */
+export const NO_CHIPS: ChipFilters = {
+  sources: [],
+  projects: [],
+  branches: [],
+  models: [],
+  before: null,
+  after: null,
+};
+
+/**
+ * Whether `row`, whose session used `models`, holds every chip, as the
+ * core decides it.
+ */
+export function holdsChips(
+  row: SessionRow,
+  chips: ChipFilters,
+  models: readonly string[],
+): boolean {
+  const time = row.lastActive ? Date.parse(row.lastActive) : NaN;
+  return (
+    chips.sources.every((source) => source === row.source) &&
+    chips.projects.every(
+      (project) => project.toLowerCase() === (row.project ?? "").toLowerCase(),
+    ) &&
+    chips.branches.every((branch) => branch === (row.branch ?? "")) &&
+    chips.models.every((model) =>
+      models.some((used) => used.toLowerCase().startsWith(model.toLowerCase())),
+    ) &&
+    (chips.before === null || time < Date.parse(chips.before)) &&
+    (chips.after === null || time >= Date.parse(chips.after))
+  );
 }
 
 /** What the mock's search sees: the sessions, their rows and messages. */

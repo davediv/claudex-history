@@ -15,7 +15,7 @@ use rusqlite::{CachedStatement, params};
 use serde::{Deserialize, Serialize};
 
 use super::find::{FindPart, searchable};
-use super::library::SessionFilter;
+use super::library::{ChipColumns, ChipFilters, SessionFilter};
 use super::{DbError, Index, SessionRow, from_text, now_ms, to_text};
 use crate::model::{Author, Message, MessageKind, Source};
 
@@ -67,6 +67,9 @@ pub struct SearchQuery {
     pub filter: SessionFilter,
     /// How the sessions found are ordered.
     pub order: SearchOrder,
+    /// The chips that narrow it (US-17).
+    #[serde(default)]
+    pub chips: ChipFilters,
 }
 
 /// A run of a snippet: matched words, or the text around them.
@@ -257,32 +260,56 @@ fn pieces(snippet: &str) -> Vec<SnippetPiece> {
     pieces
 }
 
+/// The listed session's columns in [`matches_query`], which chips hold
+/// against.
+const LISTED_COLUMNS: ChipColumns = ChipColumns {
+    source: "source",
+    project_name: "listed_project",
+    branch: "listed_branch",
+    models: "listed_models",
+    last_active: "listed_last_active",
+};
+
 /// The matching parts, best first, of the sessions a filter (`?2`) lists,
-/// with the session the library lists them under: a subagent's parent.
-const MATCHES: &str = "
-    SELECT text_kind, text_part, snip, rank, ord, source, session_id, kind,
-        listed_id, listed_last_active
-    FROM (
-        SELECT message_text.kind AS text_kind, message_text.part AS text_part,
-            snippet(message_text, 0, char(2), char(3), '…', 14) AS snip,
-            bm25(message_text) AS rank, messages.ord AS ord,
-            sessions.source AS source, sessions.session_id AS session_id,
-            sessions.kind AS kind,
-            coalesce(parent.session_id, sessions.session_id) AS listed_id,
-            coalesce(parent.kind, sessions.kind) AS listed_kind,
-            coalesce(parent.last_active, sessions.last_active) AS listed_last_active
-        FROM message_text
-        JOIN messages ON messages.id = message_text.rowid / 16
-        JOIN sessions ON sessions.id = messages.session_id
-        LEFT JOIN sessions AS parent ON sessions.kind = 'subagent'
-            AND parent.source = sessions.source
-            AND parent.session_id = sessions.parent_session_id
-        WHERE message_text MATCH ?1
-            AND message_text.kind IN (SELECT value FROM json_each(?3))
+/// with the session the library lists them under: a subagent's parent. Only
+/// parts of the kinds `?3` names count, at most `?4` of them, and the
+/// listed session must hold every chip (`?5` on).
+fn matches_query() -> String {
+    format!(
+        "SELECT text_kind, text_part, snip, rank, ord, source, session_id, kind,
+            listed_id, listed_last_active
+        FROM (
+            SELECT message_text.kind AS text_kind, message_text.part AS text_part,
+                snippet(message_text, 0, char(2), char(3), '…', 14) AS snip,
+                bm25(message_text) AS rank, messages.ord AS ord,
+                sessions.source AS source, sessions.session_id AS session_id,
+                sessions.kind AS kind,
+                coalesce(parent.session_id, sessions.session_id) AS listed_id,
+                coalesce(parent.kind, sessions.kind) AS listed_kind,
+                coalesce(parent.last_active, sessions.last_active) AS listed_last_active,
+                CASE WHEN parent.id IS NULL THEN sessions.branch ELSE parent.branch END
+                    AS listed_branch,
+                CASE WHEN parent.id IS NULL THEN sessions.models ELSE parent.models END
+                    AS listed_models,
+                projects.name AS listed_project
+            FROM message_text
+            JOIN messages ON messages.id = message_text.rowid / 16
+            JOIN sessions ON sessions.id = messages.session_id
+            LEFT JOIN sessions AS parent ON sessions.kind = 'subagent'
+                AND parent.source = sessions.source
+                AND parent.session_id = sessions.parent_session_id
+            LEFT JOIN projects
+                ON projects.id = coalesce(parent.project_id, sessions.project_id)
+            WHERE message_text MATCH ?1
+                AND message_text.kind IN (SELECT value FROM json_each(?3))
+        )
+        WHERE listed_kind <> 'subagent' AND (?2 IS NULL OR listed_kind = ?2)
+            AND {}
+        ORDER BY rank
+        LIMIT ?4",
+        ChipFilters::conditions(&LISTED_COLUMNS, 5)
     )
-    WHERE listed_kind <> 'subagent' AND (?2 IS NULL OR listed_kind = ?2)
-    ORDER BY rank
-    LIMIT ?4";
+}
 
 /// A group being gathered.
 struct Gathering {
@@ -315,8 +342,20 @@ impl Index {
             });
         };
         let kinds = serde_json::to_string(kinds)?;
-        let mut statement = self.conn.prepare_cached(MATCHES)?;
-        let mut rows = statement.query(params![fts, query.filter.kind(), kinds, MAX_ROWS])?;
+        let [a, b, c, d, e, f] = query.chips.params()?;
+        let mut statement = self.conn.prepare_cached(&matches_query())?;
+        let mut rows = statement.query(params![
+            fts,
+            query.filter.kind(),
+            kinds,
+            MAX_ROWS,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f
+        ])?;
         let mut groups: Vec<Gathering> = Vec::new();
         let mut at: HashMap<(String, String), usize> = HashMap::new();
         while let Some(row) = rows.next()? {
@@ -382,6 +421,35 @@ impl Index {
             groups: found,
             more,
         })
+    }
+}
+
+impl Index {
+    /// Up to eight values the index holds for the chip `kind` — `project`,
+    /// `branch` or `model` — that start with `prefix`, case aside, to
+    /// suggest while an operator is typed (US-17). None for another kind.
+    pub fn chip_values(&self, kind: &str, prefix: &str) -> Result<Vec<String>, DbError> {
+        let sql = match kind {
+            "project" => {
+                "SELECT DISTINCT name FROM projects WHERE name LIKE ?1 || '%'
+                ORDER BY name LIMIT 8"
+            }
+            "branch" => {
+                "SELECT DISTINCT branch FROM sessions
+                WHERE branch IS NOT NULL AND branch LIKE ?1 || '%' ORDER BY branch LIMIT 8"
+            }
+            "model" => {
+                "SELECT DISTINCT used.value FROM sessions, json_each(sessions.models) AS used
+                WHERE used.value LIKE ?1 || '%' ORDER BY used.value LIMIT 8"
+            }
+            _ => return Ok(Vec::new()),
+        };
+        let escaped = prefix.replace(['%', '_'], "");
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let values = statement
+            .query_map([escaped], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(values)
     }
 }
 

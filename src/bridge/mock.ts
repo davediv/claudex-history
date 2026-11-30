@@ -20,7 +20,7 @@ import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { occurrences, outputOf, searchable } from "./messages";
-import { mockSearch } from "./mock-search";
+import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
 
@@ -181,6 +181,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         !excluded.some((project) => project.id === row.projectId),
     );
 
+  /** The models the session a row lists used. */
+  function modelsOf(row: SessionRow): string[] {
+    return (
+      sessions().find((session) => sessionKey(session) === sessionKey(row))
+        ?.models ?? []
+    );
+  }
+
   /** Tells the lists the library changed, as a finished run does. */
   function changed() {
     status = { ...status, written: status.written + 1 };
@@ -240,10 +248,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     indexStatus: () => respond("indexStatus", status),
 
-    sessionPage(filter, project, offset, limit) {
+    sessionPage(filter, project, offset, limit, chips = NO_CHIPS) {
       const listed = library().filter(
         (row) =>
-          lists(filter, row) && (project === null || row.projectId === project),
+          lists(filter, row) &&
+          (project === null || row.projectId === project) &&
+          holdsChips(row, chips, modelsOf(row)),
       );
       return respond("sessionPage", {
         rows: page(listed, offset, limit),
@@ -592,9 +602,30 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
           sessions: sessions(),
           library: library(),
           transcripts: transcripts(),
-          lists: (row) => lists(query.filter, row),
+          lists: (row) =>
+            lists(query.filter, row) &&
+            holdsChips(row, query.chips, modelsOf(row)),
         }),
       ),
+
+    async chipValues(kind, prefix) {
+      const values =
+        kind === "project"
+          ? allProjects().map((project) => project.name)
+          : kind === "branch"
+            ? library().flatMap((row) => (row.branch ? [row.branch] : []))
+            : kind === "model"
+              ? sessions().flatMap((session) => session.models)
+              : [];
+      const wanted = prefix.toLowerCase();
+      return respond(
+        "chipValues",
+        [...new Set(values)]
+          .filter((value) => value.toLowerCase().startsWith(wanted))
+          .sort()
+          .slice(0, 8),
+      );
+    },
 
     settings: () => respond("settings", settings),
 

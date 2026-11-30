@@ -11,6 +11,7 @@ import { SourceBadge } from "../ui/SourceBadge";
 import { knownSource } from "../ui/sources";
 import { formatAgo, formatFull } from "../ui/time";
 import { hitId, type ListedHit, listedHits } from "./hits";
+import { chipText, type FilterChip } from "./operators";
 import type { SearchState } from "./useSearch";
 import "./search.css";
 
@@ -43,6 +44,8 @@ type SearchPaneProps = {
   order: SearchOrder;
   onOrderChange: (order: SearchOrder) => void;
   state: SearchState;
+  /** The chips narrowing it, which the no-hits state names. */
+  chips: readonly FilterChip[];
   /** Whether indexing is still running, so the results may be partial. */
   partial: boolean;
   /** The hit the arrows have reached. */
@@ -60,6 +63,7 @@ export function SearchPane({
   order,
   onOrderChange,
   state,
+  chips,
   partial,
   active,
   onOpen,
@@ -117,11 +121,15 @@ export function SearchPane({
       {state.status === "done" && results?.groups.length === 0 && (
         <EmptyState
           title={`No matches for “${query.trim()}”`}
-          description={
+          description={[
+            chips.length > 0 &&
+              `Filtered by ${chips.map(chipText).join(", ")}.`,
             filter === "everything"
               ? "Nothing any session said matches it."
-              : `Nothing in ${filterLabel} matches it. Choose Everything to search every session.`
-          }
+              : `Nothing in ${filterLabel} matches it. Choose Everything to search every session.`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
         />
       )}
       {listed.length > 0 && (

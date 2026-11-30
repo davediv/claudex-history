@@ -117,7 +117,8 @@ pub fn run() {
             bridge::excluded_projects,
             bridge::include_project,
             bridge::search,
-            bridge::transcript_position
+            bridge::transcript_position,
+            bridge::chip_values
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

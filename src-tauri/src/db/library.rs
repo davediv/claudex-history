@@ -35,6 +35,103 @@ impl SessionFilter {
     }
 }
 
+/// The chips that narrow a list or a search (US-17, D-59): every one must
+/// hold for a session to be listed. Several of a kind must all hold too.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChipFilters {
+    /// The session's source.
+    pub sources: Vec<String>,
+    /// Its project's name, case aside.
+    pub projects: Vec<String>,
+    /// The branch it started on.
+    pub branches: Vec<String>,
+    /// A model it used: an id, or the start of one.
+    pub models: Vec<String>,
+    /// Last active before this moment.
+    pub before: Option<Timestamp>,
+    /// Last active at or after this moment.
+    pub after: Option<Timestamp>,
+}
+
+/// The columns [`ChipFilters`] are held against, as a query names them.
+pub(super) struct ChipColumns {
+    pub source: &'static str,
+    pub project_name: &'static str,
+    pub branch: &'static str,
+    pub models: &'static str,
+    pub last_active: &'static str,
+}
+
+/// The sessions' own columns, with their project joined as `projects`.
+pub(super) const SESSION_COLUMNS: ChipColumns = ChipColumns {
+    source: "sessions.source",
+    project_name: "projects.name",
+    branch: "sessions.branch",
+    models: "sessions.models",
+    last_active: "sessions.last_active",
+};
+
+impl ChipFilters {
+    /// Whether no chip is set.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The conditions the chips put on `columns`, their values the six
+    /// parameters from `?first` on (see [`ChipFilters::params`]). Each holds
+    /// when its chips are none.
+    pub(super) fn conditions(columns: &ChipColumns, first: usize) -> String {
+        let [sources, projects, branches, models, before, after] =
+            std::array::from_fn(|at| first + at);
+        let ChipColumns {
+            source,
+            project_name,
+            branch,
+            models: used,
+            last_active,
+        } = columns;
+        format!(
+            "(?{sources} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{sources})
+                WHERE value <> {source}))
+            AND (?{projects} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{projects})
+                WHERE lower(value) <> lower(coalesce({project_name}, ''))))
+            AND (?{branches} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{branches})
+                WHERE value <> coalesce({branch}, '')))
+            AND (?{models} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{models}) AS chip
+                WHERE NOT EXISTS (SELECT 1 FROM json_each({used}) AS used
+                    WHERE lower(used.value) LIKE lower(chip.value) || '%')))
+            AND (?{before} IS NULL OR {last_active} < ?{before})
+            AND (?{after} IS NULL OR {last_active} >= ?{after})"
+        )
+    }
+
+    /// The parameters for [`ChipFilters::conditions`]: each kind's chips as
+    /// a JSON list, null when there are none, then the two moments.
+    pub(super) fn params(&self) -> Result<[rusqlite::types::Value; 6], DbError> {
+        use rusqlite::types::Value;
+        let list = |values: &[String]| -> Result<Value, DbError> {
+            Ok(if values.is_empty() {
+                Value::Null
+            } else {
+                Value::Text(serde_json::to_string(values)?)
+            })
+        };
+        let moment = |time: Option<Timestamp>| {
+            time.map_or(Value::Null, |time| Value::Integer(time.timestamp_millis()))
+        };
+        Ok([
+            list(&self.sources)?,
+            list(&self.projects)?,
+            list(&self.branches)?,
+            list(&self.models)?,
+            moment(self.before),
+            moment(self.after),
+        ])
+    }
+}
+
 /// The sessions a filter lists: its kind (`?1`, or every kind when null),
 /// never a subagent.
 macro_rules! listed {
@@ -104,63 +201,80 @@ macro_rules! row_from {
     };
 }
 
-macro_rules! rows {
-    ($project:literal) => {
-        concat!(
-            row_from!(),
-            " WHERE ",
-            listed!(),
-            $project,
-            " ORDER BY sessions.last_active DESC, sessions.source, sessions.session_id
-            LIMIT ?2 OFFSET ?3"
-        )
-    };
+/// The rows of the list a filter shows (`?1`), newest first, `?2` of them
+/// from `?3` on, in one project (`?4`) when it is not null, narrowed by
+/// chips (`?5` on); sessions active at the same moment keep one order by
+/// source and id, so pages never overlap or skip.
+pub(super) fn rows_query(in_project: bool) -> String {
+    format!(
+        "{} WHERE {} {} AND {} ORDER BY sessions.last_active DESC, sessions.source,
+            sessions.session_id
+        LIMIT ?2 OFFSET ?3",
+        row_from!(),
+        listed!(),
+        if in_project {
+            "AND sessions.project_id = ?4"
+        } else {
+            "AND ?4 IS NULL"
+        },
+        ChipFilters::conditions(&SESSION_COLUMNS, 5),
+    )
 }
 
-/// Every project's rows; and one project's (`?4`), read by its index.
-pub(super) const ROWS: &str = rows!("");
-pub(super) const PROJECT_ROWS: &str = rows!(" AND sessions.project_id = ?4");
+/// How many sessions a filter (`?1`) lists, in one project (`?2`) when it
+/// is not null, narrowed by chips (`?3` on) when `chipped`. Without chips
+/// the count reads an index alone.
+pub(super) fn total_query(in_project: bool, chipped: bool) -> String {
+    let project = if in_project {
+        "AND sessions.project_id = ?2"
+    } else {
+        "AND ?2 IS NULL"
+    };
+    if !chipped {
+        return format!(
+            "SELECT count(*) FROM sessions WHERE {} {project}",
+            listed!()
+        );
+    }
+    format!(
+        "SELECT count(*) FROM sessions LEFT JOIN projects ON projects.id = sessions.project_id
+        WHERE {} {project} AND {}",
+        listed!(),
+        ChipFilters::conditions(&SESSION_COLUMNS, 3),
+    )
+}
+
 /// The row of the session `?2` from the source `?1`.
 const ROW_BY_ID: &str = concat!(
     row_from!(),
     " WHERE sessions.source = ?1 AND sessions.session_id = ?2"
 );
 
-/// How many sessions a filter (`?1`) lists in every project, and in one
-/// (`?2`).
-pub(super) const TOTAL: &str = concat!("SELECT count(*) FROM sessions WHERE ", listed!());
-pub(super) const PROJECT_TOTAL: &str = concat!(
-    "SELECT count(*) FROM sessions WHERE ",
-    listed!(),
-    " AND sessions.project_id = ?2"
-);
-
 impl Index {
     /// Up to `limit` of the sessions `filter` lists, in `project` or in all
-    /// of them, from `offset` on, and how many it lists in all.
+    /// of them, narrowed by `chips`, from `offset` on, and how many it lists
+    /// in all.
     pub fn session_page(
         &self,
         filter: SessionFilter,
         project: Option<i64>,
         offset: u32,
         limit: u32,
+        chips: &ChipFilters,
     ) -> Result<SessionPage, DbError> {
         let kind = filter.kind();
-        let rows = match project {
-            None => self
-                .conn
-                .prepare_cached(ROWS)?
-                .query_map(params![kind, limit, offset], read_row)?
-                .collect::<rusqlite::Result<_>>()?,
-            Some(project) => self
-                .conn
-                .prepare_cached(PROJECT_ROWS)?
-                .query_map(params![kind, limit, offset, project], read_row)?
-                .collect::<rusqlite::Result<_>>()?,
-        };
+        let [a, b, c, d, e, f] = chips.params()?;
+        let rows = self
+            .conn
+            .prepare_cached(&rows_query(project.is_some()))?
+            .query_map(
+                params![kind, limit, offset, project, a, b, c, d, e, f],
+                read_row,
+            )?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(SessionPage {
             rows,
-            total: self.listed(filter, project)?,
+            total: self.listed(filter, project, chips)?,
         })
     }
 
@@ -175,22 +289,24 @@ impl Index {
         Ok(row)
     }
 
-    /// How many sessions `filter` lists, in `project` or in all of them.
+    /// How many sessions `filter` lists, in `project` or in all of them,
+    /// narrowed by `chips`.
     pub(super) fn listed(
         &self,
         filter: SessionFilter,
         project: Option<i64>,
+        chips: &ChipFilters,
     ) -> Result<u32, DbError> {
-        let kind = filter.kind();
-        let total = match project {
-            None => self
-                .conn
-                .prepare_cached(TOTAL)?
-                .query_row(params![kind], |row| row.get(0))?,
-            Some(project) => self
-                .conn
-                .prepare_cached(PROJECT_TOTAL)?
-                .query_row(params![kind, project], |row| row.get(0))?,
+        let mut statement = self
+            .conn
+            .prepare_cached(&total_query(project.is_some(), !chips.is_empty()))?;
+        let total = if chips.is_empty() {
+            statement.query_row(params![filter.kind(), project], |row| row.get(0))?
+        } else {
+            let [a, b, c, d, e, f] = chips.params()?;
+            statement.query_row(params![filter.kind(), project, a, b, c, d, e, f], |row| {
+                row.get(0)
+            })?
         };
         Ok(total)
     }
@@ -264,16 +380,16 @@ mod tests {
         }
 
         let mine = index
-            .session_page(SessionFilter::Mine, None, 0, 10)
+            .session_page(SessionFilter::Mine, None, 0, 10, &Default::default())
             .unwrap();
         assert_eq!(ids(&mine), ["new", "old"]);
         assert_eq!(mine.total, 2);
         let headless = index
-            .session_page(SessionFilter::Headless, None, 0, 10)
+            .session_page(SessionFilter::Headless, None, 0, 10, &Default::default())
             .unwrap();
         assert_eq!(ids(&headless), ["script"]);
         let everything = index
-            .session_page(SessionFilter::Everything, None, 0, 10)
+            .session_page(SessionFilter::Everything, None, 0, 10, &Default::default())
             .unwrap();
         assert_eq!(ids(&everything), ["new", "script", "old"]);
         assert_eq!(everything.total, 3);
@@ -302,7 +418,7 @@ mod tests {
         let mut seen = Vec::new();
         for offset in (0..25).step_by(10) {
             let page = index
-                .session_page(SessionFilter::Mine, None, offset, 10)
+                .session_page(SessionFilter::Mine, None, offset, 10, &Default::default())
                 .unwrap();
             assert_eq!(page.total, 25);
             seen.extend(page.rows);
@@ -316,7 +432,7 @@ mod tests {
         );
         assert!(
             index
-                .session_page(SessionFilter::Mine, None, 30, 10)
+                .session_page(SessionFilter::Mine, None, 30, 10, &Default::default())
                 .unwrap()
                 .rows
                 .is_empty()
@@ -338,7 +454,9 @@ mod tests {
                 counts["mine"].as_u64().unwrap() + counts["headless"].as_u64().unwrap(),
             ),
         ] {
-            let page = index.session_page(filter, None, 0, 100).unwrap();
+            let page = index
+                .session_page(filter, None, 0, 100, &Default::default())
+                .unwrap();
             assert_eq!(page.total as u64, want, "{filter:?}");
             assert_eq!(page.rows.len() as u64, want, "{filter:?}");
             assert!(
@@ -354,7 +472,7 @@ mod tests {
         }
 
         let everything = index
-            .session_page(SessionFilter::Everything, None, 0, 100)
+            .session_page(SessionFilter::Everything, None, 0, 100, &Default::default())
             .unwrap();
         for figure in expected_sessions(None) {
             if figure["kind"] == "subagent" {

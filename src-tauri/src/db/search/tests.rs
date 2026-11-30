@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::db::ChipFilters;
 use crate::reader::{claude, codex};
 use crate::test_support::{Corpus, expected, indexed_corpus};
 
@@ -18,6 +19,7 @@ fn query(text: &str, filter: SessionFilter) -> SearchQuery {
         text: text.into(),
         filter,
         order: SearchOrder::Relevance,
+        chips: ChipFilters::default(),
     }
 }
 
@@ -271,6 +273,7 @@ fn a_search_orders_sessions_by_relevance_or_newest_first() {
                 text: "the".into(),
                 filter: SessionFilter::Everything,
                 order,
+                chips: ChipFilters::default(),
             })
             .unwrap()
     };
@@ -311,4 +314,192 @@ fn a_search_of_the_fixture_corpus_answers_within_100_ms() {
             started.elapsed()
         );
     }
+}
+
+/// A search for `text` in Everything, narrowed by `chips`.
+fn with_chips(index: &Index, text: &str, chips: ChipFilters) -> SearchResults {
+    index
+        .search(&SearchQuery {
+            chips,
+            ..query(text, SessionFilter::Everything)
+        })
+        .unwrap()
+}
+
+#[test]
+fn search_chips_narrow_by_source_project_branch_model_and_date_all_at_once() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let all = with_chips(&index, "the", ChipFilters::default());
+    let sources = |results: &SearchResults| -> Vec<String> {
+        let mut sources: Vec<String> = results
+            .groups
+            .iter()
+            .map(|group| group.session.source.id().to_owned())
+            .collect();
+        sources.sort();
+        sources.dedup();
+        sources
+    };
+    assert_eq!(sources(&all), ["claudeCode", "codex"]);
+
+    let codex_only = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            sources: vec!["codex".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert_eq!(sources(&codex_only), ["codex"]);
+
+    let quartz = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            projects: vec!["QUARTZ-app".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert!(!quartz.groups.is_empty());
+    assert!(
+        quartz
+            .groups
+            .iter()
+            .all(|group| group.session.project.as_deref() == Some("quartz-app"))
+    );
+
+    let branch = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            branches: vec!["feature/search".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert!(!branch.groups.is_empty());
+    assert!(
+        branch
+            .groups
+            .iter()
+            .all(|group| group.session.branch.as_deref() == Some("feature/search"))
+    );
+
+    let model = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            models: vec!["claude-opus".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert_eq!(
+        sources(&model),
+        ["claudeCode"],
+        "a model by the start of its id"
+    );
+
+    // Both chips must hold: Codex sessions in quartz-app only.
+    let both = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            sources: vec!["codex".into()],
+            projects: vec!["quartz-app".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert!(!both.groups.is_empty());
+    assert!(both.groups.len() < quartz.groups.len());
+    assert!(
+        both.groups
+            .iter()
+            .all(|group| group.session.source.id() == "codex"
+                && group.session.project.as_deref() == Some("quartz-app"))
+    );
+    let none = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            sources: vec!["codex".into(), "claudeCode".into()],
+            ..ChipFilters::default()
+        },
+    );
+    assert!(none.groups.is_empty(), "two sources cannot both hold");
+
+    let moment = |text: &str| Some(text.parse().unwrap());
+    let before = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            before: moment("2026-11-15T00:00:00Z"),
+            ..ChipFilters::default()
+        },
+    );
+    let after = with_chips(
+        &index,
+        "the",
+        ChipFilters {
+            after: moment("2026-11-15T00:00:00Z"),
+            ..ChipFilters::default()
+        },
+    );
+    assert!(!before.groups.is_empty() && !after.groups.is_empty());
+    assert_eq!(before.groups.len() + after.groups.len(), all.groups.len());
+    let cut: crate::model::Timestamp = "2026-11-15T00:00:00Z".parse().unwrap();
+    assert!(
+        before
+            .groups
+            .iter()
+            .all(|group| group.session.last_active.unwrap() < cut)
+    );
+    assert!(
+        after
+            .groups
+            .iter()
+            .all(|group| group.session.last_active.unwrap() >= cut)
+    );
+}
+
+#[test]
+fn search_chips_filter_the_session_list_when_there_is_no_query() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let chips = ChipFilters {
+        sources: vec!["codex".into()],
+        projects: vec!["quartz-app".into()],
+        ..ChipFilters::default()
+    };
+    let page = index
+        .session_page(SessionFilter::Everything, None, 0, 100, &chips)
+        .unwrap();
+    assert!(page.total > 0);
+    assert_eq!(page.rows.len() as u32, page.total);
+    assert!(
+        page.rows
+            .iter()
+            .all(|row| row.source.id() == "codex" && row.project.as_deref() == Some("quartz-app"))
+    );
+    let all = index
+        .session_page(
+            SessionFilter::Everything,
+            None,
+            0,
+            100,
+            &ChipFilters::default(),
+        )
+        .unwrap();
+    assert!(page.total < all.total);
+}
+
+#[test]
+fn search_chip_values_are_suggested_from_the_index() {
+    let (_corpus, _data, index) = indexed_corpus();
+    assert_eq!(index.chip_values("project", "qua").unwrap(), ["quartz-app"]);
+    assert_eq!(
+        index.chip_values("branch", "feat").unwrap(),
+        ["feature/search"]
+    );
+    let models = index.chip_values("model", "claude").unwrap();
+    assert!(!models.is_empty() && models.iter().all(|model| model.starts_with("claude")));
+    assert!(index.chip_values("tag", "x").unwrap().is_empty());
+    assert!(index.chip_values("project", "%").unwrap().len() <= 8);
 }

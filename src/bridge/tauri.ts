@@ -22,8 +22,9 @@ export function createTauriBackend(): Backend {
     appInfo: () => call("appInfo"),
     libraryProblem: () => call("libraryProblem"),
     indexStatus: () => call("indexStatus"),
-    sessionPage: (filter, project, offset, limit) =>
-      call("sessionPage", { filter, project, offset, limit }),
+    sessionPage: (filter, project, offset, limit, chips) =>
+      call("sessionPage", { filter, project, offset, limit, chips }),
+    chipValues: (kind, prefix) => call("chipValues", { kind, prefix }),
     projects: (filter) => call("projects", { filter }),
     sessionDetail: (source, id) => call("sessionDetail", { source, id }),
     transcriptPage: (source, id, context, offset, limit) =>

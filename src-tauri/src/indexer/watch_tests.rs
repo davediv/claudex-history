@@ -189,7 +189,13 @@ fn a_message_appended_while_watched_is_read_on_from_its_offset_and_archived_agai
     let summary = watched.status().last_run.unwrap();
     assert_eq!((summary.resumed, summary.read), (1, 0), "read on, not over");
     let newest = index
-        .session_page(crate::db::SessionFilter::Everything, None, 0, 1)
+        .session_page(
+            crate::db::SessionFilter::Everything,
+            None,
+            0,
+            1,
+            &Default::default(),
+        )
         .unwrap();
     assert_eq!(newest.rows[0].id, PLAIN_ROLLOUT, "it moves to the top");
 }

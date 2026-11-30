@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { BridgeError, useBackend } from "../bridge";
+import type { ChipFilters } from "../bridge/generated/ChipFilters";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import type { SearchResults } from "../bridge/generated/SearchResults";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
@@ -30,17 +31,18 @@ export function useSearch(
   text: string,
   filter: SessionFilter,
   order: SearchOrder,
+  chips: ChipFilters,
 ): SearchState {
   const backend = useBackend();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const latest = useRef("");
-  const asked = JSON.stringify([text, filter, order]);
+  const asked = JSON.stringify([text, filter, order, chips]);
   const empty = text.trim() === "";
 
   useEffect(() => {
     if (empty) return;
     latest.current = asked;
-    backend.search({ text, filter, order }).then(
+    backend.search({ text, filter, order, chips }).then(
       (results) => {
         // A newer question was asked, or this one was replaced in the core.
         if (latest.current !== asked || results === null) return;
@@ -51,7 +53,7 @@ export function useSearch(
         setAnswer({ asked, error: BridgeError.from("search", reason) });
       },
     );
-  }, [backend, asked, empty, text, filter, order]);
+  }, [backend, asked, empty, text, filter, order, chips]);
 
   if (empty) return { status: "idle" };
   if (answer?.asked === asked) {

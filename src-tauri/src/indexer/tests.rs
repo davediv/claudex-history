@@ -680,7 +680,13 @@ fn export_mock_data() {
         transcripts.insert(key, index.messages(session.row_id).unwrap());
     }
     let library = index
-        .session_page(crate::db::SessionFilter::Everything, None, 0, u32::MAX)
+        .session_page(
+            crate::db::SessionFilter::Everything,
+            None,
+            0,
+            u32::MAX,
+            &Default::default(),
+        )
         .unwrap()
         .rows;
     let projects = index

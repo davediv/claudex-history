@@ -50,6 +50,14 @@ export function SettingsIcon(props: IconProps) {
   );
 }
 
+export function FilterIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M2.25 3.25h11.5l-4.5 5.25v4.25l-2.5 1v-5.25z" />
+    </Icon>
+  );
+}
+
 export function CloseIcon(props: IconProps) {
   return (
     <Icon {...props}>

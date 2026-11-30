@@ -15,9 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
-    DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession, SearchQuery,
-    SearchResults, SessionDetail, SessionFilter, SessionPage, Settings, SubagentSummary, Theme,
-    TranscriptPage,
+    ChipFilters, DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession,
+    SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage, Settings,
+    SubagentSummary, Theme, TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -131,10 +131,10 @@ pub fn index_status(indexing: State<'_, Indexing>) -> IndexStatus {
 }
 
 /// A page of the library's list: up to `limit` (at most [`MAX_PAGE`]) of
-/// the sessions `filter` lists, in `project` or in every project, newest
-/// first, from `offset` on, and how many it lists in all (US-06, US-07,
-/// US-25). It runs off the main thread, so a long list never holds up the
-/// window.
+/// the sessions `filter` lists, in `project` or in every project, narrowed
+/// by `chips` (US-17), newest first, from `offset` on, and how many it lists
+/// in all (US-06, US-07, US-25). It runs off the main thread, so a long list
+/// never holds up the window.
 #[tauri::command(async)]
 pub fn session_page(
     library: State<'_, Library>,
@@ -142,10 +142,29 @@ pub fn session_page(
     project: Option<i64>,
     offset: u32,
     limit: u32,
+    chips: Option<ChipFilters>,
 ) -> CommandResult<SessionPage> {
     read_index(&library, |index| {
-        index.session_page(filter, project, offset, limit.min(MAX_PAGE))
+        index.session_page(
+            filter,
+            project,
+            offset,
+            limit.min(MAX_PAGE),
+            &chips.unwrap_or_default(),
+        )
     })
+}
+
+/// Up to eight values the index holds for the chip `kind` (`project`,
+/// `branch` or `model`) that start with `prefix`, to suggest while an
+/// operator is typed (US-17).
+#[tauri::command(async)]
+pub fn chip_values(
+    library: State<'_, Library>,
+    kind: String,
+    prefix: String,
+) -> CommandResult<Vec<String>> {
+    read_index(&library, |index| index.chip_values(&kind, &prefix))
 }
 
 /// The sidebar's projects, most recently active first, each with how many
@@ -839,7 +858,15 @@ mod tests {
         let (_corpus, _data, index) = crate::test_support::indexed_corpus();
         let app = app("/tmp/claudex-bridge-test");
         app.manage(Library::Open(std::sync::Mutex::new(index)));
-        let page = session_page(app.state::<Library>(), SessionFilter::Mine, None, 2, 5).unwrap();
+        let page = session_page(
+            app.state::<Library>(),
+            SessionFilter::Mine,
+            None,
+            2,
+            5,
+            None,
+        )
+        .unwrap();
         assert_eq!((page.rows.len(), page.total), (5, 13));
         let json = serde_json::to_value(&page.rows[0]).unwrap();
         for field in [
@@ -862,6 +889,7 @@ mod tests {
             None,
             0,
             u32::MAX,
+            None,
         );
         assert_eq!(capped.unwrap().rows.len(), 17);
     }
@@ -889,6 +917,7 @@ mod tests {
             Some(all_quartz.id),
             0,
             100,
+            None,
         )
         .unwrap();
         assert_eq!(narrowed.total, 8);
@@ -922,8 +951,15 @@ mod tests {
     fn the_library_page_command_reports_an_unavailable_library() {
         let app = app("/tmp/claudex-bridge-test");
         app.manage(Library::Unavailable("The library is newer.".into()));
-        let error =
-            session_page(app.state::<Library>(), SessionFilter::Mine, None, 0, 10).unwrap_err();
+        let error = session_page(
+            app.state::<Library>(),
+            SessionFilter::Mine,
+            None,
+            0,
+            10,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.message, "The library is newer.");
     }
 
@@ -1006,6 +1042,7 @@ mod tests {
             None,
             0,
             100,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1144,6 +1181,7 @@ mod tests {
                     text: text.into(),
                     filter: SessionFilter::Everything,
                     order: crate::db::SearchOrder::Relevance,
+                    chips: ChipFilters::default(),
                 },
             )
         };

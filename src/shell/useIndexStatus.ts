@@ -36,3 +36,12 @@ export function useIndexStatus(): IndexStatus | null {
   }, [backend]);
   return status;
 }
+
+/**
+ * What changes when indexing has added sessions, so a list can fetch again:
+ * how far the run has got, and whether it is still going.
+ */
+export function indexRevision(status: IndexStatus | null): string {
+  if (!status) return "";
+  return `${status.running}:${status.progress?.done ?? 0}:${status.lastRun?.sessions ?? 0}`;
+}

@@ -94,6 +94,10 @@ pub struct Session {
     pub folders: Vec<String>,
     /// The git branch it started on: the one its first record names.
     pub branch: Option<String>,
+    /// The address of the repository's remote, when the source recorded it
+    /// (Codex does). It joins a session whose folder is gone to its project
+    /// (D-95).
+    pub remote: Option<String>,
     /// Every model it used, in the order first seen.
     pub models: Vec<String>,
     /// When its first record was written.
@@ -116,6 +120,7 @@ impl Session {
             folder: None,
             folders: Vec::new(),
             branch: None,
+            remote: None,
             models: Vec::new(),
             started: None,
             last_active: None,
@@ -191,7 +196,7 @@ impl Session {
 
     /// Folds in what a later read of the same session found: its kind and
     /// subagent link as now known, the latest titles, the first prompt,
-    /// starting folder and branch seen earliest, every folder and model, the
+    /// starting folder, branch and remote seen earliest, every folder and model, the
     /// widest span of time, and the sum of the usage.
     pub fn merge(&mut self, later: Session) {
         debug_assert!(
@@ -205,6 +210,7 @@ impl Session {
             self.see_folder(folder);
         }
         self.branch = self.branch.take().or(later.branch);
+        self.remote = self.remote.take().or(later.remote);
         for model in &later.models {
             self.see_model(model);
         }
@@ -386,6 +392,7 @@ mod tests {
                 "folder": "/work/app",
                 "folders": ["/work/app"],
                 "branch": "main",
+                "remote": null,
                 "models": ["model-a"],
                 "started": "2026-11-29T10:00:00Z",
                 "lastActive": "2026-11-29T10:05:00Z",

@@ -9,6 +9,7 @@
 mod content;
 mod library;
 pub mod migrations;
+mod projects;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -29,6 +30,7 @@ use crate::model::{
 use crate::reader::{Position, ReadReport, SessionFile};
 
 pub use library::{SessionFilter, SessionPage, SessionRow};
+pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
@@ -586,8 +588,9 @@ fn upsert_session(
             "INSERT INTO sessions (
             source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
             agent_description, custom_title, generated_title, first_prompt, folder, folders,
-            branch, models, started, last_active, usage
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            branch, models, started, last_active, usage, remote
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+            ?19)
         ON CONFLICT (source, session_id) DO UPDATE SET
             kind = excluded.kind, state = excluded.state,
             parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
@@ -596,7 +599,7 @@ fn upsert_session(
             first_prompt = excluded.first_prompt, folder = excluded.folder,
             folders = excluded.folders, branch = excluded.branch, models = excluded.models,
             started = excluded.started, last_active = excluded.last_active,
-            usage = excluded.usage
+            usage = excluded.usage, remote = excluded.remote
         RETURNING id",
         )?
         .query_row(
@@ -619,6 +622,7 @@ fn upsert_session(
                 session.started.map(|time| time.timestamp_millis()),
                 session.last_active.map(|time| time.timestamp_millis()),
                 serde_json::to_string(&session.usage)?,
+                session.remote,
             ],
             |row| row.get(0),
         )?;
@@ -686,7 +690,8 @@ macro_rules! select_session {
         concat!(
             "SELECT id, source, session_id, kind, state, project_id, parent_session_id,
             spawned_by, agent_type, agent_description, custom_title, generated_title,
-            first_prompt, folder, folders, branch, models, started, last_active, usage
+            first_prompt, folder, folders, branch, models, started, last_active, usage,
+            remote
             FROM sessions ",
             $tail
         )
@@ -723,6 +728,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         folder: row.get(13)?,
         folders: from_json(row.get(14)?)?,
         branch: row.get(15)?,
+        remote: row.get(20)?,
         models: from_json(row.get(16)?)?,
         started: to_time(row.get(17)?),
         last_active: to_time(row.get(18)?),

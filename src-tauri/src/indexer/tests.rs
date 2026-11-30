@@ -648,6 +648,8 @@ struct MockData {
     sessions: Vec<Session>,
     /// The library's list of every session, as the core pages it.
     library: Vec<crate::db::SessionRow>,
+    /// The sidebar's projects, counted under Everything.
+    projects: Vec<crate::db::ProjectSummary>,
     /// Each session's messages, by `<source>:<id>`.
     transcripts: std::collections::BTreeMap<String, Vec<Message>>,
 }
@@ -657,6 +659,7 @@ struct MockData {
 #[test]
 #[ignore = "writes the mock backend's data; run by `bun run mock:data`"]
 fn export_mock_data() {
+    crate::test_support::fixture_repos();
     let corpus = Corpus::new();
     let (_data, mut index) = temp_index();
     let mut status = IndexStatus::default();
@@ -688,13 +691,18 @@ fn export_mock_data() {
         transcripts.insert(key, index.messages(session.row_id).unwrap());
     }
     let library = index
-        .session_page(crate::db::SessionFilter::Everything, 0, u32::MAX)
+        .session_page(crate::db::SessionFilter::Everything, None, 0, u32::MAX)
         .unwrap()
         .rows;
+    let projects = index
+        .project_list(crate::db::SessionFilter::Everything)
+        .unwrap()
+        .projects;
     let data = MockData {
         note: "Generated from the fixture corpus by `bun run mock:data`. Synthetic data only (D-98).",
         index_status: status,
         library,
+        projects,
         sessions: stored.into_iter().map(|stored| stored.session).collect(),
         transcripts,
     };

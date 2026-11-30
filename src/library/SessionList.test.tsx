@@ -29,6 +29,7 @@ function Harness() {
     <SessionList
       filter={filter}
       onFilterChange={setFilter}
+      project={null}
       selected={selected && sessionKey(selected)}
       onSelect={setSelected}
     />
@@ -68,6 +69,8 @@ function generated(count: number, from = 0): SessionRow[] {
       kind: "mine",
       title: `Generated session ${n}`,
       folder: "/work/app",
+      projectId: null,
+      project: null,
       branch: "main",
       lastActive: new Date(Date.UTC(2026, 10, 30) - n * 60_000).toISOString(),
       subagents: 0,
@@ -100,7 +103,7 @@ describe("the library list", () => {
     const first = options()[0];
     expect(within(first).getByText("Rename the ranking flag")).toBeTruthy();
     expect(within(first).getByRole("img", { name: "Codex" })).toBeTruthy();
-    expect(first.textContent).toContain("quartz-app-old-clone · main");
+    expect(first.textContent).toContain("quartz-app · main");
     expect(first.querySelector("time")?.getAttribute("dateTime")).toBe(
       "2026-11-26T12:01:53.932Z",
     );

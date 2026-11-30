@@ -25,7 +25,7 @@ pub enum SessionFilter {
 
 impl SessionFilter {
     /// The kinds it lists, as stored: one kind twice, or both.
-    fn kinds(self) -> [&'static str; 2] {
+    pub(super) fn kinds(self) -> [&'static str; 2] {
         match self {
             Self::Mine => ["mine", "mine"],
             Self::Headless => ["headless", "headless"],
@@ -49,6 +49,10 @@ pub struct SessionRow {
     pub title: Option<String>,
     /// The folder it started in.
     pub folder: Option<String>,
+    /// Its project's row, once placed in one (D-32).
+    pub project_id: Option<i64>,
+    /// Its project's name, once placed in one.
+    pub project: Option<String>,
     /// The git branch it started on.
     pub branch: Option<String>,
     /// When its last record was written.
@@ -71,26 +75,32 @@ pub struct SessionPage {
 }
 
 /// The rows of the list, newest first; sessions active at the same moment
-/// keep one order by source and id, so pages never overlap or skip.
-const ROWS: &str = "SELECT source, session_id, kind, custom_title, generated_title, first_prompt,
-        folder, branch, last_active,
+/// keep one order by source and id, so pages never overlap or skip. With a
+/// project (`?5`), only that project's.
+const ROWS: &str = "SELECT sessions.source, sessions.session_id, sessions.kind,
+        sessions.custom_title, sessions.generated_title, sessions.first_prompt,
+        sessions.folder, sessions.branch, sessions.last_active,
         (SELECT count(*) FROM sessions AS child
             WHERE child.source = sessions.source
                 AND child.parent_session_id = sessions.session_id
-                AND child.kind = 'subagent')
+                AND child.kind = 'subagent'),
+        projects.id, projects.name
     FROM sessions
-    WHERE kind IN (?1, ?2)
-    ORDER BY last_active DESC, source, session_id
+    LEFT JOIN projects ON projects.id = sessions.project_id
+    WHERE sessions.kind IN (?1, ?2) AND (?5 IS NULL OR sessions.project_id = ?5)
+    ORDER BY sessions.last_active DESC, sessions.source, sessions.session_id
     LIMIT ?3 OFFSET ?4";
 
-const TOTAL: &str = "SELECT count(*) FROM sessions WHERE kind IN (?1, ?2)";
+const TOTAL: &str = "SELECT count(*) FROM sessions
+    WHERE kind IN (?1, ?2) AND (?3 IS NULL OR project_id = ?3)";
 
 impl Index {
-    /// Up to `limit` of the sessions `filter` lists, from `offset` on, and
-    /// how many it lists in all.
+    /// Up to `limit` of the sessions `filter` lists, in `project` or in all
+    /// of them, from `offset` on, and how many it lists in all.
     pub fn session_page(
         &self,
         filter: SessionFilter,
+        project: Option<i64>,
         offset: u32,
         limit: u32,
     ) -> Result<SessionPage, DbError> {
@@ -98,17 +108,23 @@ impl Index {
         let rows = self
             .conn
             .prepare_cached(ROWS)?
-            .query_map(params![first, second, limit, offset], read_row)?
+            .query_map(params![first, second, limit, offset, project], read_row)?
             .collect::<rusqlite::Result<_>>()?;
-        let total = self
-            .conn
-            .prepare_cached(TOTAL)?
-            .query_row(params![first, second], |row| row.get(0))?;
         Ok(SessionPage {
             offset,
             rows,
-            total,
+            total: self.listed(filter, project)?,
         })
+    }
+
+    /// How many sessions `filter` lists, in `project` or in all of them.
+    pub fn listed(&self, filter: SessionFilter, project: Option<i64>) -> Result<u32, DbError> {
+        let [first, second] = filter.kinds();
+        let total = self
+            .conn
+            .prepare_cached(TOTAL)?
+            .query_row(params![first, second, project], |row| row.get(0))?;
+        Ok(total)
     }
 }
 
@@ -124,6 +140,8 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         kind: from_text(row.get(2)?)?,
         title: titles.title(),
         folder: row.get(6)?,
+        project_id: row.get(10)?,
+        project: row.get(11)?,
         branch: row.get(7)?,
         last_active: to_time(row.get(8)?),
         subagents: row.get(9)?,
@@ -175,13 +193,17 @@ mod tests {
                 .unwrap();
         }
 
-        let mine = index.session_page(SessionFilter::Mine, 0, 10).unwrap();
+        let mine = index
+            .session_page(SessionFilter::Mine, None, 0, 10)
+            .unwrap();
         assert_eq!(ids(&mine), ["new", "old"]);
         assert_eq!(mine.total, 2);
-        let headless = index.session_page(SessionFilter::Headless, 0, 10).unwrap();
+        let headless = index
+            .session_page(SessionFilter::Headless, None, 0, 10)
+            .unwrap();
         assert_eq!(ids(&headless), ["script"]);
         let everything = index
-            .session_page(SessionFilter::Everything, 0, 10)
+            .session_page(SessionFilter::Everything, None, 0, 10)
             .unwrap();
         assert_eq!(ids(&everything), ["new", "script", "old"]);
         assert_eq!(everything.total, 3);
@@ -209,7 +231,9 @@ mod tests {
         }
         let mut seen = Vec::new();
         for offset in (0..25).step_by(10) {
-            let page = index.session_page(SessionFilter::Mine, offset, 10).unwrap();
+            let page = index
+                .session_page(SessionFilter::Mine, None, offset, 10)
+                .unwrap();
             assert_eq!(page.offset, offset);
             assert_eq!(page.total, 25);
             seen.extend(page.rows);
@@ -223,7 +247,7 @@ mod tests {
         );
         assert!(
             index
-                .session_page(SessionFilter::Mine, 30, 10)
+                .session_page(SessionFilter::Mine, None, 30, 10)
                 .unwrap()
                 .rows
                 .is_empty()
@@ -245,7 +269,7 @@ mod tests {
                 counts["mine"].as_u64().unwrap() + counts["headless"].as_u64().unwrap(),
             ),
         ] {
-            let page = index.session_page(filter, 0, 100).unwrap();
+            let page = index.session_page(filter, None, 0, 100).unwrap();
             assert_eq!(page.total as u64, want, "{filter:?}");
             assert_eq!(page.rows.len() as u64, want, "{filter:?}");
             assert!(
@@ -261,7 +285,7 @@ mod tests {
         }
 
         let everything = index
-            .session_page(SessionFilter::Everything, 0, 100)
+            .session_page(SessionFilter::Everything, None, 0, 100)
             .unwrap();
         for figure in expected_sessions(None) {
             if figure["kind"] == "subagent" {

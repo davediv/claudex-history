@@ -21,8 +21,9 @@ export function createTauriBackend(): Backend {
     appInfo: () => call("appInfo"),
     libraryProblem: () => call("libraryProblem"),
     indexStatus: () => call("indexStatus"),
-    sessionPage: (filter, offset, limit) =>
-      call("sessionPage", { filter, offset, limit }),
+    sessionPage: (filter, project, offset, limit) =>
+      call("sessionPage", { filter, project, offset, limit }),
+    projects: (filter) => call("projects", { filter }),
     listen: (event, handler) =>
       listen<Parameters<typeof handler>[0]>(event, ({ payload }) =>
         handler(payload),

@@ -5,6 +5,7 @@ import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { sessionKey } from "../library/pager";
 import { SessionList } from "../library/SessionList";
+import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SidebarIcon } from "../ui/icons";
@@ -33,8 +34,6 @@ function isToggleSidebar(event: KeyboardEvent): boolean {
   );
 }
 
-const SIDEBAR_ITEMS = ["All sessions", "Starred", "Stats"];
-
 const libraryProblem = (backend: Backend) => backend.libraryProblem();
 
 /**
@@ -47,6 +46,7 @@ export function AppShell() {
   const library = useCommand(libraryProblem);
   // The filter governs every list of sessions (D-57); it starts at Mine.
   const [filter, setFilter] = useState<SessionFilter>("mine");
+  const [project, setProject] = useState<number | null>(null);
   const [selected, setSelected] = useState<SessionRow | null>(null);
 
   useEffect(() => saveLayout(layout), [layout]);
@@ -113,21 +113,11 @@ export function AppShell() {
           aria-label="Sidebar"
           hidden={collapsed}
         >
-          <ul className="sidebar__items">
-            {SIDEBAR_ITEMS.map((item) => (
-              <li key={item}>
-                <button type="button" className="sidebar__item">
-                  {item}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <h2 className="sidebar__heading">Projects</h2>
-          <p className="sidebar__note">
-            Projects appear once sessions are indexed.
-          </p>
-          <h2 className="sidebar__heading">Tags</h2>
-          <p className="sidebar__note">No tags yet.</p>
+          <Sidebar
+            filter={filter}
+            project={project}
+            onSelectProject={setProject}
+          />
         </nav>
         {!collapsed && (
           <PaneDivider
@@ -144,6 +134,7 @@ export function AppShell() {
           <SessionList
             filter={filter}
             onFilterChange={setFilter}
+            project={project}
             selected={selected && sessionKey(selected)}
             onSelect={setSelected}
           />

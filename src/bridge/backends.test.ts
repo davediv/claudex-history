@@ -26,11 +26,11 @@ describe("the Tauri backend", () => {
       return page;
     });
     await expect(
-      createTauriBackend().sessionPage("headless", 100, 50),
+      createTauriBackend().sessionPage("headless", 7, 100, 50),
     ).resolves.toEqual(page);
     expect(asked).toEqual({
       command: "session_page",
-      args: { filter: "headless", offset: 100, limit: 50 },
+      args: { filter: "headless", project: 7, offset: 100, limit: 50 },
     });
   });
 
@@ -95,6 +95,12 @@ describe("the mock backend", () => {
     expect(status.lastRun?.sessions).toBe(21);
     expect(mockData.sessions).toHaveLength(21);
     expect(mockData.library).toHaveLength(17);
+    expect(mockData.projects.map((project) => project.name)).toEqual([
+      "quartz-app",
+      "scratch-notes",
+      "/tmp/claudex-fixtures/gone-project",
+      "harbor-cli",
+    ]);
     expect(Object.keys(mockData.transcripts)).toHaveLength(21);
   });
 });

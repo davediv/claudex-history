@@ -15,10 +15,13 @@ export function sessionKey(row: { source: string; id: string }): string {
   return `${row.source}:${row.id}`;
 }
 
+/** Which list: the sessions a filter lists, in one project or in all. */
+export type ListQuery = { filter: SessionFilter; project: number | null };
+
 /**
- * The pages of one filter's list that have arrived. It keeps what it has
- * while it fetches again, so a refresh never empties the list: the scroll
- * position and the selection stay where they were.
+ * The pages of one list that have arrived. It keeps what it has while it
+ * fetches again, so a refresh never empties the list: the scroll position
+ * and the selection stay where they were.
  */
 export class SessionPager {
   /** How many sessions the filter lists; null until the first page. */
@@ -28,7 +31,7 @@ export class SessionPager {
   /** Changes whenever anything above does, for `useSyncExternalStore`. */
   version = 0;
 
-  private filter: SessionFilter | null = null;
+  private query: ListQuery | null = null;
   private pages = new Map<number, readonly SessionRow[]>();
   /** Bumped by each load, so a stale answer is dropped. */
   private generation = 0;
@@ -46,14 +49,18 @@ export class SessionPager {
   getVersion = (): number => this.version;
 
   /**
-   * Fetches `filter`'s list again: from scratch when the filter changed,
-   * otherwise keeping the pages on screen until their fresh copies arrive.
+   * Fetches the list `query` names again: from scratch when it names another
+   * list, otherwise keeping the pages on screen until their fresh copies
+   * arrive.
    */
-  load(filter: SessionFilter): void {
+  load(query: ListQuery): void {
     this.generation += 1;
     this.inFlight.clear();
-    if (filter !== this.filter) {
-      this.filter = filter;
+    if (
+      query.filter !== this.query?.filter ||
+      query.project !== this.query.project
+    ) {
+      this.query = query;
       this.total = null;
       this.pages = new Map();
       this.visible = { first: 0, last: 0 };
@@ -110,10 +117,10 @@ export class SessionPager {
   private fetch(page: number): Promise<void> {
     const pending = this.inFlight.get(page);
     if (pending) return pending;
-    const { generation, filter } = this;
-    if (filter === null) return Promise.resolve();
+    const { generation, query } = this;
+    if (query === null) return Promise.resolve();
     const fetched = this.backend
-      .sessionPage(filter, page * PAGE_SIZE, PAGE_SIZE)
+      .sessionPage(query.filter, query.project, page * PAGE_SIZE, PAGE_SIZE)
       .then(
         (result) => {
           if (generation !== this.generation) return;
@@ -142,17 +149,21 @@ export class SessionPager {
 }
 
 /**
- * The pages of `filter`'s list, fetched again whenever `refresh` changes,
- * such as when indexing has added sessions. The component re-renders as
- * pages arrive.
+ * The pages of `filter`'s list in `project`, or in every project when null,
+ * fetched again whenever `refresh` changes, such as when indexing has added
+ * sessions. The component re-renders as pages arrive.
  */
 export function useSessionPager(
   filter: SessionFilter,
+  project: number | null,
   refresh: unknown,
 ): SessionPager {
   const backend = useBackend();
   const pager = useMemo(() => new SessionPager(backend), [backend]);
   useSyncExternalStore(pager.subscribe, pager.getVersion);
-  useEffect(() => pager.load(filter), [pager, filter, refresh]);
+  useEffect(
+    () => pager.load({ filter, project }),
+    [pager, filter, project, refresh],
+  );
   return pager;
 }

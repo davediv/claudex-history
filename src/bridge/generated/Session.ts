@@ -48,6 +48,12 @@ folders: Array<string>,
  */
 branch: string | null, 
 /**
+ * The address of the repository's remote, when the source recorded it
+ * (Codex does). It joins a session whose folder is gone to its project
+ * (D-95).
+ */
+remote: string | null, 
+/**
  * Every model it used, in the order first seen.
  */
 models: Array<string>, 

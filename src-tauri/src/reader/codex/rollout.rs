@@ -190,9 +190,11 @@ impl Rollout {
                     if let Some(folder) = str_at(meta, "cwd") {
                         self.session.see_folder(folder);
                     }
-                    self.session.branch = meta
-                        .get("git")
-                        .and_then(|git| str_at(git, "branch"))
+                    let git = meta.get("git");
+                    self.session.branch =
+                        git.and_then(|git| str_at(git, "branch")).map(str::to_owned);
+                    self.session.remote = git
+                        .and_then(|git| str_at(git, "repository_url"))
                         .map(str::to_owned);
                 }
                 true

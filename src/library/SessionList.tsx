@@ -9,7 +9,7 @@ import {
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
-import { useIndexStatus } from "../shell/useIndexStatus";
+import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
 import { EmptyState } from "../ui/Feedback";
@@ -30,6 +30,8 @@ const FALLBACK_HEIGHT = 720;
 type SessionListProps = {
   filter: SessionFilter;
   onFilterChange: (filter: SessionFilter) => void;
+  /** The project to list, or null for every project. */
+  project: number | null;
   /** The selected session's key, if any. */
   selected: string | null;
   onSelect: (row: SessionRow) => void;
@@ -44,11 +46,12 @@ type SessionListProps = {
 export function SessionList({
   filter,
   onFilterChange,
+  project,
   selected,
   onSelect,
 }: SessionListProps) {
   const status = useIndexStatus();
-  const pager = useSessionPager(filter, refreshKey(status));
+  const pager = useSessionPager(filter, project, indexRevision(status));
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(FALLBACK_HEIGHT);
@@ -63,15 +66,16 @@ export function SessionList({
     return () => observer.disconnect();
   }, []);
 
-  // A new filter starts at the top of its list.
-  const [listed, setListed] = useState(filter);
-  if (listed !== filter) {
-    setListed(filter);
+  // Another list starts at its top.
+  const list = `${filter}:${project}`;
+  const [listed, setListed] = useState(list);
+  if (listed !== list) {
+    setListed(list);
     setScrollTop(0);
   }
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0;
-  }, [filter]);
+  }, [list]);
 
   const total = pager.total ?? 0;
   const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
@@ -202,7 +206,11 @@ export function SessionList({
         <EmptyState
           title="The sessions could not be loaded"
           description={pager.error.message}
-          action={<Button onClick={() => pager.load(filter)}>Try again</Button>}
+          action={
+            <Button onClick={() => pager.load({ filter, project })}>
+              Try again
+            </Button>
+          }
         />
       )}
     </div>
@@ -225,9 +233,8 @@ function SessionOption({
   selected,
   onSelect,
 }: SessionOptionProps) {
-  const folder = row.folder ? folderName(row.folder) : null;
   const detail = [
-    folder,
+    row.project ?? (row.folder && folderName(row.folder)),
     row.branch,
     row.subagents > 0 &&
       `${row.subagents} ${row.subagents === 1 ? "subagent" : "subagents"}`,
@@ -316,15 +323,6 @@ function Empty({
 /** Whether indexing found no store at all: every one it looked for is missing. */
 function noStoreFound(status: IndexStatus): boolean {
   return status.stores.every((store) => store.state === "missing");
-}
-
-/**
- * What changes when indexing has added sessions, so the list is fetched
- * again: how far the run has got, and whether it is still going.
- */
-function refreshKey(status: IndexStatus | null): string {
-  if (!status) return "";
-  return `${status.running}:${status.progress?.done ?? 0}:${status.lastRun?.sessions ?? 0}`;
 }
 
 function optionId(key: string): string {

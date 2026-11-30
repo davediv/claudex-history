@@ -6,7 +6,9 @@
 //   bun scripts/dev-fixtures.ts --fresh   start over: a new copy, an empty library
 //
 // The copy and the data folder are kept between runs, under the system's
-// temporary folder, so a second launch finds its library up to date.
+// temporary folder, so a second launch finds its library up to date. The
+// fixture repositories the sessions worked in are created first
+// (fixtures/setup-repos.sh), so sessions resolve to their projects.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -33,6 +35,14 @@ if (!existsSync(stores)) {
   }
 }
 mkdirSync(data, { recursive: true });
+
+const repos = spawnSync("sh", [join(root, "fixtures", "setup-repos.sh")], {
+  stdio: "inherit",
+});
+if (repos.status !== 0) {
+  console.error("Creating the fixture repositories failed.");
+  process.exit(1);
+}
 
 // Every relocation variable is set, so the app never fills one in from the
 // login shell and reaches a real store: the copy holds its own state

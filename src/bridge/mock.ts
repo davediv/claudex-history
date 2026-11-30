@@ -10,6 +10,7 @@ import {
 import { BridgeError } from "./error";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
+import type { ProjectSummary } from "./generated/ProjectSummary";
 import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
@@ -18,12 +19,14 @@ import data from "./mock-data.json";
 /**
  * The fixture corpus as the core indexes it, written by `bun run mock:data`:
  * the stores found, every session, the library's list of them all as the
- * core pages it, and each session's transcript by `<source>:<id>`.
+ * core pages it, the sidebar's projects counted under Everything, and each
+ * session's transcript by `<source>:<id>`.
  */
 export type MockData = {
   indexStatus: IndexStatus;
   sessions: Session[];
   library: SessionRow[];
+  projects: ProjectSummary[];
   transcripts: Record<string, Message[]>;
 };
 
@@ -52,6 +55,8 @@ type MockOptions = {
    * read on every call, so a test can add rows as indexing would.
    */
   library?: SessionRow[];
+  /** Serve these projects, most recently active first, with `library`. */
+  projects?: ProjectSummary[];
 };
 
 /** Whether `filter` lists `row`, as the core decides it. */
@@ -82,12 +87,26 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     indexStatus: () =>
       respond("indexStatus", options.indexStatus ?? mockData.indexStatus),
 
-    sessionPage(filter, offset, limit) {
-      const listed = (options.library ?? mockData.library).filter((row) =>
-        lists(filter, row),
+    sessionPage(filter, project, offset, limit) {
+      const listed = (options.library ?? mockData.library).filter(
+        (row) =>
+          lists(filter, row) && (project === null || row.projectId === project),
       );
       const rows = listed.slice(offset, offset + Math.min(limit, MAX_PAGE));
       return respond("sessionPage", { offset, rows, total: listed.length });
+    },
+
+    projects(filter) {
+      const listed = (options.library ?? mockData.library).filter((row) =>
+        lists(filter, row),
+      );
+      const projects = (options.projects ?? mockData.projects).map(
+        (project) => ({
+          ...project,
+          sessions: listed.filter((row) => row.projectId === project.id).length,
+        }),
+      );
+      return respond("projects", { all: listed.length, projects });
     },
 
     async listen(event, handler): Promise<Unlisten> {

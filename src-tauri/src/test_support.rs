@@ -45,12 +45,30 @@ pub fn temp_index() -> (tempfile::TempDir, crate::db::Index) {
     (dir, index)
 }
 
+/// The fixture repositories the corpus's sessions worked in, created under
+/// `/tmp/claudex-fixtures` by `fixtures/setup-repos.sh` when not there yet
+/// (it does nothing once they are): their root.
+pub fn fixture_repos() -> std::path::PathBuf {
+    static SETUP: std::sync::Once = std::sync::Once::new();
+    SETUP.call_once(|| {
+        let status = std::process::Command::new("sh")
+            .arg(fixtures().join("setup-repos.sh"))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("sh runs fixtures/setup-repos.sh");
+        assert!(status.success(), "fixtures/setup-repos.sh failed");
+    });
+    std::path::PathBuf::from("/tmp/claudex-fixtures")
+}
+
 /// The fixture corpus copied to a temporary folder and indexed whole, as the
-/// app's first run leaves it: the copy and the index's data folder, which the
-/// index lives as long as, and the index.
+/// app's first run leaves it, with the fixture repositories in place so its
+/// sessions resolve to their projects: the copy and the index's data folder,
+/// which the index lives as long as, and the index.
 pub fn indexed_corpus() -> (tempfile::TempDir, tempfile::TempDir, crate::db::Index) {
     use crate::indexer::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, locate};
 
+    fixture_repos();
     let corpus = tempfile::tempdir().unwrap();
     let mut env = Environment::default();
     for (source, var) in [("claude", CLAUDE_CONFIG_DIR), ("codex", CODEX_HOME)] {

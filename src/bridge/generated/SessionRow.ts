@@ -27,6 +27,14 @@ title: string | null,
  */
 folder: string | null, 
 /**
+ * Its project's row, once placed in one (D-32).
+ */
+projectId: number | null, 
+/**
+ * Its project's name, once placed in one.
+ */
+project: string | null, 
+/**
  * The git branch it started on.
  */
 branch: string | null, 

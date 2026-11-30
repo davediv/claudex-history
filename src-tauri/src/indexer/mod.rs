@@ -11,6 +11,10 @@
 //! - anything else (new, moved, shrunk, a compressed file rewritten): read
 //!   from the start, replacing what was stored.
 //!
+//! As it goes, a run puts each session into its project (`projects.rs`):
+//! those whose folder is there along the way, so the sidebar fills with the
+//! list, and the rest once every session is read (D-95).
+//!
 //! A run never creates, changes or deletes a file in a store (NFR-01); it
 //! writes only to the index in the app's data folder.
 
@@ -30,6 +34,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::bridge::{self, CoreEvent, Progress};
 use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead};
 use crate::model::{MessageKind, Source};
+use crate::projects::Resolver;
 use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
 use stores::{Store, StoreReport};
 
@@ -38,6 +43,10 @@ pub const JOB: &str = "index";
 
 /// How often a run tells the interface how far it has got, at most.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How many session files a run reads between putting sessions into
+/// projects.
+const PLACE_EVERY: u64 = 25;
 
 /// What one run did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -141,6 +150,7 @@ pub fn index_stores(
         ..IndexSummary::default()
     };
     update(Update::Progress { done: 0, total });
+    let mut resolver = Resolver::default();
     for ((at, file), done) in files.iter().zip(1..) {
         let state = states
             .get(&file.source)
@@ -154,8 +164,12 @@ pub fn index_stores(
                 summary.failed += 1;
             }
         }
+        if done % PLACE_EVERY == 0 {
+            resolver.place_present(index)?;
+        }
         update(Update::Progress { done, total });
     }
+    resolver.place_all(index)?;
     Ok(summary)
 }
 

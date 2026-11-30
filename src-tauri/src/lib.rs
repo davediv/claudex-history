@@ -3,6 +3,7 @@ pub mod db;
 pub mod indexer;
 pub mod model;
 pub mod paths;
+pub mod projects;
 pub mod reader;
 #[cfg(test)]
 mod test_support;
@@ -57,7 +58,8 @@ pub fn run() {
             bridge::app_info,
             bridge::library_problem,
             bridge::index_status,
-            bridge::session_page
+            bridge::session_page,
+            bridge::projects
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

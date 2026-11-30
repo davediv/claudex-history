@@ -8,28 +8,21 @@ pub mod projects;
 pub mod reader;
 #[cfg(test)]
 mod test_support;
+pub mod tray;
 
-use tauri::{AppHandle, Manager};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 
 /// The main window's label.
-const MAIN_WINDOW: &str = "main";
-
-/// Brings the main window forward, for a second launch of the app (D-89).
-fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
+pub(crate) const MAIN_WINDOW: &str = "main";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         // First, so a second launch hands over before anything else starts.
+        // A second launch brings the main window forward instead (D-89).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_main_window(app)
+            tray::show_main_window(app)
         }))
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -53,6 +46,22 @@ pub fn run() {
             {
                 bridge::apply_settings(app.handle(), &settings);
             }
+            let login = match &library {
+                db::Library::Open(index) => index
+                    .lock()
+                    .map(|index| {
+                        index
+                            .settings()
+                            .is_ok_and(|settings| settings.launch_at_login)
+                    })
+                    .unwrap_or(false),
+                db::Library::Unavailable(_) => false,
+            };
+            // A login item asked for points at this copy of the app, wherever
+            // it was moved since.
+            if login && let Err(error) = tray::login::set_for_this_app(true) {
+                eprintln!("Claudex History: launch at login could not be kept: {error}");
+            }
             app.manage(library);
             app.manage(indexer::Indexing::default());
             if open {
@@ -64,7 +73,18 @@ pub fn run() {
                 )?;
             }
             app.manage(paths::DataDir(data_dir));
+            tray::setup(app.handle())?;
             Ok(())
+        })
+        // Closing the window leaves the app in the menu bar, still indexing
+        // (US-20); only Quit ends it.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == MAIN_WINDOW
+            {
+                api.prevent_close();
+                tray::hide_main_window(window);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             bridge::app_info,
@@ -96,6 +116,12 @@ pub fn run() {
             bridge::excluded_projects,
             bridge::include_project
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Clicking the app in the Dock opens its window again.
+            if let RunEvent::Reopen { .. } = event {
+                tray::show_main_window(app);
+            }
+        });
 }

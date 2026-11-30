@@ -42,6 +42,9 @@ pub struct Settings {
     /// them: backups, relocated stores, flat folders of session files
     /// (D-67).
     pub extra_folders: Vec<String>,
+    /// Whether the app opens when the person logs in; never turned on
+    /// without their asking (D-40).
+    pub launch_at_login: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +54,7 @@ impl Default for Settings {
             archive_enabled: true,
             indexing_paused: false,
             extra_folders: Vec::new(),
+            launch_at_login: false,
         }
     }
 }
@@ -150,6 +154,7 @@ mod tests {
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, Theme::Dark);
         assert!(settings.archive_enabled, "the archive is on by default");
+        assert!(!settings.launch_at_login, "never on unasked (D-40)");
     }
 
     #[test]
@@ -173,13 +178,15 @@ mod tests {
                 archive_enabled: false,
                 indexing_paused: true,
                 extra_folders: vec!["/backups/codex".into()],
+                launch_at_login: true,
             })
             .unwrap(),
             json!({
                 "theme": "system",
                 "archiveEnabled": false,
                 "indexingPaused": true,
-                "extraFolders": ["/backups/codex"]
+                "extraFolders": ["/backups/codex"],
+                "launchAtLogin": true
             })
         );
     }

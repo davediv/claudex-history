@@ -24,4 +24,9 @@ indexingPaused: boolean,
  * them: backups, relocated stores, flat folders of session files
  * (D-67).
  */
-extraFolders: Array<string>, };
+extraFolders: Array<string>, 
+/**
+ * Whether the app opens when the person logs in; never turned on
+ * without their asking (D-40).
+ */
+launchAtLogin: boolean, };

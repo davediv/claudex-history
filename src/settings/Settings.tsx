@@ -52,6 +52,36 @@ function AppearanceSection() {
   );
 }
 
+function GeneralSection() {
+  const { settings, update } = useSettings();
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <SettingsSection title="General">
+      <SettingRow
+        label="Launch at login"
+        description="Opens Claudex History in the menu bar when you log in, so it keeps indexing. Closing its window always leaves it there."
+      >
+        <Switch
+          label="Open at login"
+          checked={settings?.launchAtLogin ?? false}
+          disabled={!settings}
+          onChange={(launchAtLogin) => {
+            setProblem(null);
+            update({ launchAtLogin }).catch((error: Error) =>
+              setProblem(error.message),
+            );
+          }}
+        />
+      </SettingRow>
+      {problem && (
+        <NoticeBanner tone="error" title="Launch at login could not be changed">
+          {problem}
+        </NoticeBanner>
+      )}
+    </SettingsSection>
+  );
+}
+
 function IndexingSection() {
   const { settings, update } = useSettings();
   const [problem, setProblem] = useState<string | null>(null);
@@ -158,6 +188,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </header>
         <div className="settings__body">
           <AppearanceSection />
+          <GeneralSection />
           <FoldersSection />
           <IndexingSection />
           <ArchiveSection />

@@ -182,6 +182,30 @@ describe("the settings screen", () => {
     });
   });
 
+  it("leaves launch at login off on a fresh install, and turns it on when asked", async () => {
+    const user = userEvent.setup();
+    const backend = renderShell();
+    await openSettings();
+    const login = screen.getByRole("switch", { name: "Open at login" });
+    await waitFor(() =>
+      expect((login as HTMLInputElement).disabled).toBe(false),
+    );
+    expect((login as HTMLInputElement).checked).toBe(false);
+    await user.click(login);
+    await expect(backend.settings()).resolves.toMatchObject({
+      launchAtLogin: true,
+    });
+  });
+
+  it("opens when the menu bar menu asks for it", async () => {
+    const backend = renderShell();
+    await screen.findByRole("searchbox", { name: "Search" });
+    await waitFor(() => {
+      act(() => backend.emit("show", "settings"));
+      expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    });
+  });
+
   it("says when a choice could not be saved, and keeps the theme", async () => {
     const user = userEvent.setup();
     const backend = renderShell();

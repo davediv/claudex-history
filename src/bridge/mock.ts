@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   archiveEnabled: true,
   indexingPaused: false,
   extraFolders: [],
+  launchAtLogin: false,
 };
 
 /** The data the mock serves unless a test gives its own. */

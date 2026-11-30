@@ -1,6 +1,6 @@
 import { type CSSProperties, useCallback, useEffect, useState } from "react";
 
-import { type Backend, sessionKey, useCommand } from "../bridge";
+import { type Backend, sessionKey, useBackend, useCommand } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
@@ -79,6 +79,23 @@ export function AppShell() {
   );
 
   useEffect(() => saveLayout(layout), [layout]);
+
+  // The menu bar menu's Settings item opens settings here (D-109).
+  const backend = useBackend();
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    backend
+      .listen("show", (view) => {
+        if (view === "settings") setSettingsOpen(true);
+      })
+      .then((stop) => (live ? (unlisten = stop) : stop()))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [backend]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

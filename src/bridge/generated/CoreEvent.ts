@@ -2,10 +2,11 @@
 import type { IndexStatus } from "./IndexStatus";
 import type { Progress } from "./Progress";
 import type { Settings } from "./Settings";
+import type { View } from "./View";
 
 /**
  * The events the core sends the interface, each named by its tag and
  * carrying its payload. The interface's event names and payload types are
  * generated from this one declaration.
  */
-export type CoreEvent = { "event": "progress", "payload": Progress } | { "event": "indexStatus", "payload": IndexStatus } | { "event": "settings", "payload": Settings };
+export type CoreEvent = { "event": "progress", "payload": Progress } | { "event": "indexStatus", "payload": IndexStatus } | { "event": "settings", "payload": Settings } | { "event": "show", "payload": View };

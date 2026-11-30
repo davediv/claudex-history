@@ -275,6 +275,13 @@ pub fn update_settings<R: Runtime>(
     library: State<'_, Library>,
     changes: Map<String, Value>,
 ) -> CommandResult<Settings> {
+    // Turned on or off at once, before it is saved: a login item that cannot
+    // be registered leaves the setting as it was.
+    if let Some(Value::Bool(enabled)) = changes.get("launchAtLogin") {
+        crate::tray::login::set_for_this_app(*enabled).map_err(|error| {
+            CommandError::new(format!("Launch at login could not be changed: {error}"))
+        })?;
+    }
     let settings = write_index(&library, |index| index.update_settings(&changes))?;
     announce_settings(&app, &settings);
     // Turned on, the archive copies every session soon, not on its next
@@ -285,6 +292,22 @@ pub fn update_settings<R: Runtime>(
         indexing.rescan();
     }
     Ok(settings)
+}
+
+/// Pauses or resumes indexing as the settings screen does, for the menu bar
+/// menu: the choice is saved, holds across a relaunch, and every window
+/// hears it (D-94).
+pub fn set_indexing_paused<R: Runtime>(app: &AppHandle<R>, paused: bool) -> CommandResult<()> {
+    let library = app.state::<Library>();
+    let settings = write_index(&library, |index| {
+        index.update_settings(
+            serde_json::json!({ "indexingPaused": paused })
+                .as_object()
+                .expect("an object"),
+        )
+    })?;
+    announce_settings(app, &settings);
+    Ok(())
 }
 
 /// Makes the app follow `settings`, and tells every window.
@@ -650,6 +673,18 @@ pub enum CoreEvent {
     IndexStatus(IndexStatus),
     /// A setting changed: every setting as it now stands.
     Settings(Settings),
+    /// The main window should show a view, such as settings chosen from
+    /// the menu bar menu (D-109).
+    Show(View),
+}
+
+/// A view of the main window the core can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+    /// The settings screen.
+    Settings,
 }
 
 /// How far a long-running job has got.
@@ -844,7 +879,8 @@ mod tests {
                 "theme": "light",
                 "archiveEnabled": true,
                 "indexingPaused": false,
-                "extraFolders": []
+                "extraFolders": [],
+                "launchAtLogin": false
             })
         );
 

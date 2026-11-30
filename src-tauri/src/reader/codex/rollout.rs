@@ -10,14 +10,14 @@
 
 use std::mem;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::tools;
 use crate::model::{
     Author, ContextKind, Image, Marker, MarkerKind, Message, MessageKind, Session, SessionKind,
-    Source, SubagentLink, Timestamp, TokenCounts, ToolCall, ToolResult, Unrecognised,
-    UnrecognisedReason, Usage,
+    SubagentLink, Timestamp, TokenCounts, ToolCall, ToolResult, UnrecognisedReason, Usage,
 };
+use crate::reader::str_at;
 
 /// Top-level record types skipped by design: the same numbers as the next
 /// `token_count` (`token_usage_record`), and state Codex keeps for itself
@@ -64,9 +64,9 @@ pub(super) struct Rollout {
 
 impl Rollout {
     /// A translation of the rollout of session `id`.
-    pub(super) fn new(source: Source, id: &str) -> Self {
+    pub(super) fn new(id: &str) -> Self {
         Self {
-            session: Session::new(source, id, SessionKind::Mine),
+            session: Session::new(super::SOURCE, id, SessionKind::Mine),
             messages: Vec::new(),
             first: true,
             legacy: false,
@@ -79,7 +79,7 @@ impl Rollout {
     /// token total, so the usage read after it converts to per-turn figures.
     pub(super) fn skim(&mut self, line: &[u8]) {
         if mem::take(&mut self.first)
-            && let Ok(Value::Object(record)) = serde_json::from_slice::<Value>(line)
+            && let Ok(record) = serde_json::from_slice::<Value>(line)
             && self.meta(&record, false)
         {
             return;
@@ -91,71 +91,70 @@ impl Rollout {
         if !text.contains("\"turn_context\"") && !text.contains("\"token_count\"") {
             return;
         }
-        let Ok(Value::Object(record)) = serde_json::from_str::<Value>(text) else {
+        let Ok(record) = serde_json::from_str::<Value>(text) else {
             return;
         };
         let Some(payload) = record.get("payload") else {
             return;
         };
-        match str_of(&record, "type") {
+        match str_at(&record, "type") {
             Some("turn_context") => {
-                if let Some(model) = tools::str_at(payload, "model") {
+                if let Some(model) = str_at(payload, "model") {
                     self.turns.see_model(model, &mut self.messages);
                 }
             }
-            Some("event_msg") if tools::str_at(payload, "type") == Some("token_count") => {
+            Some("event_msg") if str_at(payload, "type") == Some("token_count") => {
                 self.turns.count(payload.get("info"));
             }
             _ => {}
         }
     }
 
-    /// Translates a line read from the read's offset on.
+    /// Translates a line read from the read's offset on. The record is
+    /// translated as owned: what a message or call carries moves out of it.
     pub(super) fn read(&mut self, line: &[u8]) {
-        let record = match serde_json::from_slice::<Value>(line) {
-            Ok(Value::Object(record)) => record,
-            Ok(_) => {
-                self.first = false;
-                return self.unrecognised(UnrecognisedReason::Unknown, None, None, raw(line));
-            }
+        let first = mem::take(&mut self.first);
+        let mut record = match serde_json::from_slice::<Value>(line) {
+            Ok(record @ Value::Object(_)) => record,
+            Ok(_) => return self.unrecognised(UnrecognisedReason::Unknown, None, None, raw(line)),
             Err(_) => {
-                self.first = false;
                 return self.unrecognised(UnrecognisedReason::Malformed, None, None, raw(line));
             }
         };
-        if mem::take(&mut self.first) && self.meta(&record, true) {
+        if first && self.meta(&record, true) {
             return;
         }
         let time = record.get("timestamp").and_then(timestamp);
         if let Some(time) = time {
             self.session.see_time(time);
         }
-        let Some(kind) = str_of(&record, "type") else {
+        let payload = record.get_mut("payload").map(Value::take);
+        let Some(kind) = str_at(&record, "type") else {
             // A 2025 `{"record_type": "state"}` line, or a record of no
             // known shape.
-            let record_type = str_of(&record, "record_type");
+            let record_type = str_at(&record, "record_type");
             if record_type != Some("state") {
                 self.unrecognised(UnrecognisedReason::Unknown, record_type, time, raw(line));
             }
             return;
         };
-        let Some(Value::Object(payload)) = record.get("payload") else {
+        let Some(payload @ Value::Object(_)) = payload else {
             // The 2025 schema writes response items bare.
-            return self.item(&record, time, line);
+            return self.item(record, time, line);
         };
         match kind {
             "response_item" => self.item(payload, time, line),
-            "event_msg" => self.event(payload, time, line),
+            "event_msg" => self.event(&payload, time, line),
             "turn_context" => {
-                if let Some(model) = str_of(payload, "model") {
+                if let Some(model) = str_at(&payload, "model") {
                     self.session.see_model(model);
                     self.turns.see_model(model, &mut self.messages);
                 }
-                if let Some(folder) = str_of(payload, "cwd") {
+                if let Some(folder) = str_at(&payload, "cwd") {
                     self.session.see_folder(folder);
                 }
             }
-            "compacted" => self.marker(MarkerKind::Compaction, str_of(payload, "message"), time),
+            "compacted" => self.marker(MarkerKind::Compaction, str_at(&payload, "message"), time),
             // A later copy of the metadata, as a forked thread may carry.
             "session_meta" => {}
             kind if PLUMBING_RECORDS.contains(&kind) => {}
@@ -175,9 +174,9 @@ impl Rollout {
 
     /// Reads the session's description from the rollout's first line, when
     /// it is one; its folder, branch and time only when `reading` it.
-    fn meta(&mut self, record: &Map<String, Value>, reading: bool) -> bool {
+    fn meta(&mut self, record: &Value, reading: bool) -> bool {
         let time = record.get("timestamp").and_then(timestamp);
-        match str_of(record, "type") {
+        match str_at(record, "type") {
             Some("session_meta") => {
                 let null = Value::Null;
                 let meta = record.get("payload").unwrap_or(&null);
@@ -188,18 +187,18 @@ impl Rollout {
                     if let Some(time) = time {
                         self.session.see_time(time);
                     }
-                    if let Some(folder) = tools::str_at(meta, "cwd") {
+                    if let Some(folder) = str_at(meta, "cwd") {
                         self.session.see_folder(folder);
                     }
                     self.session.branch = meta
                         .get("git")
-                        .and_then(|git| tools::str_at(git, "branch"))
+                        .and_then(|git| str_at(git, "branch"))
                         .map(str::to_owned);
                 }
                 true
             }
             // The 2025 schema: no source, so the person's own (D-74).
-            None if record.contains_key("id") && !record.contains_key("record_type") => {
+            None if record.get("id").is_some() && record.get("record_type").is_none() => {
                 self.legacy = true;
                 if reading && let Some(time) = time {
                     self.session.see_time(time);
@@ -212,16 +211,13 @@ impl Rollout {
 
     /// A response item: `item` is the payload, or in the 2025 schema the
     /// record itself.
-    fn item(&mut self, item: &Map<String, Value>, time: Option<Timestamp>, line: &[u8]) {
-        let item_value = |key: &str| item.get(key);
-        let text_of = |key: &str| str_of(item, key);
-        let call_id = text_of("call_id").unwrap_or_default();
-        match text_of("type") {
+    fn item(&mut self, mut item: Value, time: Option<Timestamp>, line: &[u8]) {
+        match str_at(&item, "type") {
             Some("message") => self.message(item, time, line),
             Some("reasoning") => {
-                let summary = texts(item_value("summary"));
+                let summary = texts(item.get("summary"));
                 let thinking = if summary.is_empty() {
-                    texts(item_value("content"))
+                    texts(item.get("content"))
                 } else {
                     summary
                 };
@@ -237,38 +233,55 @@ impl Rollout {
                 }
             }
             Some("function_call") => {
-                let name = text_of("name").unwrap_or_default();
-                let call = tools::function_call(call_id, name, item_value("arguments"));
+                let arguments = item.get_mut("arguments").map(Value::take);
+                let call = tools::function_call(
+                    str_at(&item, "call_id").unwrap_or_default(),
+                    str_at(&item, "name").unwrap_or_default(),
+                    arguments,
+                );
                 self.push(tool_call(time, call));
             }
             Some("custom_tool_call") => {
-                let name = text_of("name").unwrap_or_default();
-                let input = text_of("input").unwrap_or_default();
-                self.push(tool_call(time, tools::custom_call(call_id, name, input)));
+                let input = match item.get_mut("input").map(Value::take) {
+                    Some(Value::String(input)) => input,
+                    _ => String::new(),
+                };
+                let call = tools::custom_call(
+                    str_at(&item, "call_id").unwrap_or_default(),
+                    str_at(&item, "name").unwrap_or_default(),
+                    input,
+                );
+                self.push(tool_call(time, call));
             }
             Some("local_shell_call") => {
-                let call_id = text_of("call_id").or(text_of("id")).unwrap_or_default();
-                let call = tools::local_shell_call(call_id, item_value("action"));
+                let action = item.get_mut("action").map(Value::take).unwrap_or_default();
+                let call_id = str_at(&item, "call_id").or(str_at(&item, "id"));
+                let call = tools::local_shell_call(call_id.unwrap_or_default(), action);
                 self.push(tool_call(time, call));
             }
             Some("web_search_call") => {
-                let call_id = text_of("call_id").or(text_of("id")).unwrap_or_default();
-                self.push(tool_call(time, tools::web_search_call(call_id, item)));
+                let action = item.get_mut("action").map(Value::take).unwrap_or_default();
+                let call_id = str_at(&item, "call_id").or(str_at(&item, "id"));
+                let call = tools::web_search_call(
+                    call_id.unwrap_or_default(),
+                    action,
+                    str_at(&item, "status"),
+                );
+                self.push(tool_call(time, call));
             }
             Some("function_call_output" | "custom_tool_call_output") => {
+                let output = tools::output(item.get_mut("output").map(Value::take));
+                let call_id = str_at(&item, "call_id").unwrap_or_default().to_owned();
                 self.push(Message::new(
                     time,
                     Author::Agent,
-                    MessageKind::ToolResult(ToolResult {
-                        call_id: call_id.to_owned(),
-                        output: tools::output(item_value("output")),
-                    }),
+                    MessageKind::ToolResult(ToolResult { call_id, output }),
                 ));
             }
             // A message between agents, such as a parent's task or a
             // subagent's report (D-80).
             Some("agent_message") => {
-                let content = Content::of(item_value("content"));
+                let content = Content::of(item.get_mut("content").map(Value::take));
                 self.push_text(time, Author::Agent, None, content);
             }
             Some(kind) if PLUMBING_ITEMS.contains(&kind) => {}
@@ -279,9 +292,9 @@ impl Rollout {
     /// A `message` item, attributed by its role and, for the user role, by
     /// whether it is text Codex injected rather than the person typed
     /// (D-77).
-    fn message(&mut self, item: &Map<String, Value>, time: Option<Timestamp>, line: &[u8]) {
-        let content = Content::of(item.get("content"));
-        let (author, context) = match str_of(item, "role") {
+    fn message(&mut self, mut item: Value, time: Option<Timestamp>, line: &[u8]) {
+        let content = Content::of(item.get_mut("content").map(Value::take));
+        let (author, context) = match str_at(&item, "role") {
             Some("assistant") => (Author::Agent, None),
             Some("developer" | "system") => (Author::Context, Some(ContextKind::Developer)),
             Some("user") => {
@@ -321,17 +334,15 @@ impl Rollout {
 
     /// An event. Turn boundaries become markers and token counts become the
     /// turn's usage; events that repeat a response item are skipped.
-    fn event(&mut self, event: &Map<String, Value>, time: Option<Timestamp>, line: &[u8]) {
-        match str_of(event, "type") {
+    fn event(&mut self, event: &Value, time: Option<Timestamp>, line: &[u8]) {
+        match str_at(event, "type") {
             Some("task_started") => {
+                // The marker, read next, carries the new turn's usage.
                 self.turns.close(&mut self.messages);
-                let carrier = self.messages.len();
-                self.messages
-                    .push(marker_message(MarkerKind::TurnStarted, None, time));
-                self.turns.open(Some(carrier));
+                self.marker(MarkerKind::TurnStarted, None, time);
             }
             Some("turn_aborted") => {
-                self.marker(MarkerKind::TurnAborted, str_of(event, "reason"), time);
+                self.marker(MarkerKind::TurnAborted, str_at(event, "reason"), time);
             }
             Some("token_count") => {
                 if let Some(tokens) = self.turns.count(event.get("info")) {
@@ -344,7 +355,16 @@ impl Rollout {
     }
 
     fn marker(&mut self, kind: MarkerKind, text: Option<&str>, time: Option<Timestamp>) {
-        self.push(marker_message(kind, text, time));
+        self.push(Message::new(
+            time,
+            Author::Context,
+            MessageKind::Marker(Marker {
+                kind,
+                text: text
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_owned),
+            }),
+        ));
     }
 
     /// A text message, then each content item no reader knows, kept raw.
@@ -378,15 +398,8 @@ impl Rollout {
         time: Option<Timestamp>,
         raw: String,
     ) {
-        self.push(Message::new(
-            time,
-            Author::Context,
-            MessageKind::Unrecognised(Unrecognised {
-                reason,
-                record_type: record_type.map(str::to_owned),
-                raw,
-            }),
-        ));
+        let record_type = record_type.map(str::to_owned);
+        self.push(Message::unrecognised(time, reason, record_type, raw));
     }
 
     fn push(&mut self, message: Message) {
@@ -401,28 +414,22 @@ impl Rollout {
 /// review, a compaction) is Headless, even with a parent. A source this
 /// reader does not know is Mine unless the thread names a parent.
 pub(super) fn kind_of(meta: &Value) -> (SessionKind, Option<SubagentLink>) {
-    let has_parent = tools::str_at(meta, "parent_thread_id").is_some_and(|id| !id.is_empty());
-    let source = meta.get("source");
-    match source {
+    let has_parent = str_at(meta, "parent_thread_id").is_some_and(|id| !id.is_empty());
+    match meta.get("source") {
         Some(Value::String(source)) if source == "cli" || source == "vscode" => {
             (SessionKind::Mine, None)
         }
         Some(Value::String(source)) if source == "exec" || source == "mcp" => {
             (SessionKind::Headless, None)
         }
-        Some(Value::Object(source)) if source.contains_key("subagent") => {
-            match source
-                .get("subagent")
-                .and_then(|agent| agent.get("thread_spawn"))
-            {
-                Some(spawn) => match link(spawn, meta) {
-                    Some(link) => (SessionKind::Subagent, Some(link)),
-                    // A subagent with no parent to open it from.
-                    None => (SessionKind::Headless, None),
-                },
-                None => (SessionKind::Headless, None),
-            }
-        }
+        // A subagent that is not a spawned thread, or has no parent to open
+        // it from, is Headless.
+        Some(Value::Object(source)) if let Some(agent) = source.get("subagent") => agent
+            .get("thread_spawn")
+            .and_then(|spawn| link(spawn, meta))
+            .map_or((SessionKind::Headless, None), |link| {
+                (SessionKind::Subagent, Some(link))
+            }),
         _ if has_parent => (SessionKind::Subagent, link(&Value::Null, meta)),
         _ => (SessionKind::Mine, None),
     }
@@ -435,8 +442,8 @@ pub(super) fn kind_of(meta: &Value) -> (SessionKind, Option<SubagentLink>) {
 /// call returned, not the call's id, so `spawned_by` stays empty (D-80).
 fn link(spawn: &Value, meta: &Value) -> Option<SubagentLink> {
     let field = |key: &str| {
-        tools::str_at(spawn, key)
-            .or_else(|| tools::str_at(meta, key))
+        str_at(spawn, key)
+            .or_else(|| str_at(meta, key))
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
@@ -457,23 +464,27 @@ struct Content {
 }
 
 impl Content {
-    fn of(content: Option<&Value>) -> Self {
+    /// The content, its texts and unknown items moved out of it.
+    fn of(content: Option<Value>) -> Self {
         let mut texts = Vec::new();
         let mut images = Vec::new();
         let mut unknown = Vec::new();
         match content {
-            Some(Value::String(text)) => texts.push(text.as_str()),
+            Some(Value::String(text)) => texts.push(text),
             Some(Value::Array(items)) => {
-                for item in items {
-                    match tools::str_at(item, "type") {
+                for mut item in items {
+                    match str_at(&item, "type") {
                         Some("input_text" | "output_text" | "text") => {
-                            texts.extend(tools::str_at(item, "text"));
+                            if let Some(Value::String(text)) = item.get_mut("text").map(Value::take)
+                            {
+                                texts.push(text);
+                            }
                         }
-                        Some("input_image") => match tools::image(item) {
+                        Some("input_image") => match tools::image(&item) {
                             Some(image) => images.push(image),
-                            None => unknown.push((Some("input_image".to_owned()), item.clone())),
+                            None => unknown.push((Some("input_image".to_owned()), item)),
                         },
-                        kind => unknown.push((kind.map(str::to_owned), item.clone())),
+                        kind => unknown.push((kind.map(str::to_owned), item)),
                     }
                 }
             }
@@ -493,7 +504,7 @@ fn texts(items: Option<&Value>) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|item| tools::str_at(item, "text"))
+        .filter_map(|item| str_at(item, "text"))
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned)
         .collect()
@@ -506,30 +517,12 @@ fn element<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(text[start..end].trim()).filter(|value| !value.is_empty())
 }
 
-fn marker_message(kind: MarkerKind, text: Option<&str>, time: Option<Timestamp>) -> Message {
-    Message::new(
-        time,
-        Author::Context,
-        MessageKind::Marker(Marker {
-            kind,
-            text: text
-                .filter(|text| !text.trim().is_empty())
-                .map(str::to_owned),
-        }),
-    )
-}
-
 fn tool_call(time: Option<Timestamp>, call: ToolCall) -> Message {
     Message::new(time, Author::Agent, MessageKind::ToolCall(call))
 }
 
 fn timestamp(value: &Value) -> Option<Timestamp> {
     value.as_str()?.parse().ok()
-}
-
-/// The string at `key` of a record or payload, when it is one.
-fn str_of<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    fields.get(key)?.as_str()
 }
 
 fn raw(line: &[u8]) -> String {
@@ -599,44 +592,28 @@ struct Turns {
     model: Option<String>,
     /// The last running total seen.
     total: Option<RawTokens>,
-    /// The usage gathered for the current turn.
-    bucket: Bucket,
+    /// The usage gathered for the current turn, all of `model`.
+    tokens: TokenCounts,
+    /// The message that carries the current turn's usage.
+    carrier: Option<usize>,
     /// Usage no message of the read could carry.
     unplaced: Vec<Usage>,
 }
 
-#[derive(Debug, Default)]
-struct Bucket {
-    model: Option<String>,
-    tokens: TokenCounts,
-    /// The message that carries the usage.
-    carrier: Option<usize>,
-}
-
 impl Turns {
-    /// Starts gathering a turn's usage, carried by message `carrier`, or by
-    /// the next message when `None`.
-    fn open(&mut self, carrier: Option<usize>) {
-        self.bucket = Bucket {
-            model: self.model.clone(),
-            tokens: TokenCounts::default(),
-            carrier,
-        };
-    }
-
-    /// Puts the gathered usage on its carrier.
+    /// Puts the gathered usage on its carrier, and starts gathering afresh:
+    /// the next message read carries what follows.
     fn close(&mut self, messages: &mut [Message]) {
-        let bucket = mem::take(&mut self.bucket);
-        self.open(None);
-        if bucket.tokens == TokenCounts::default() {
+        let tokens = mem::take(&mut self.tokens);
+        let carrier = self.carrier.take();
+        if tokens == TokenCounts::default() {
             return;
         }
         let usage = Usage {
-            model: bucket.model,
-            tokens: bucket.tokens,
+            model: self.model.clone(),
+            tokens,
         };
-        match bucket
-            .carrier
+        match carrier
             .and_then(|index| messages.get_mut(index))
             .filter(|message| message.usage.is_none())
         {
@@ -648,16 +625,15 @@ impl Turns {
     /// Message `index` was read: it carries the usage gathered so far when
     /// nothing else does.
     fn claim(&mut self, index: usize) {
-        self.bucket.carrier.get_or_insert(index);
+        self.carrier.get_or_insert(index);
     }
 
     /// The turn's model, from its `turn_context`. Usage already gathered for
     /// another model is closed first, as one message carries one model's.
     fn see_model(&mut self, model: &str, messages: &mut [Message]) {
-        let gathered = self.bucket.tokens != TokenCounts::default();
+        let gathered = self.tokens != TokenCounts::default();
         if gathered
             && self
-                .bucket
                 .model
                 .as_deref()
                 .is_some_and(|earlier| earlier != model)
@@ -665,7 +641,6 @@ impl Turns {
             self.close(messages);
         }
         self.model = Some(model.to_owned());
-        self.bucket.model = Some(model.to_owned());
     }
 
     /// The tokens a `token_count` event's `info` adds: its running total less
@@ -688,11 +663,9 @@ impl Turns {
         added.map(RawTokens::normalised)
     }
 
+    /// Adds what a `token_count` added to the current turn's usage.
     fn add(&mut self, tokens: TokenCounts) {
-        if self.bucket.model.is_none() {
-            self.bucket.model.clone_from(&self.model);
-        }
-        self.bucket.tokens += tokens;
+        self.tokens += tokens;
     }
 }
 

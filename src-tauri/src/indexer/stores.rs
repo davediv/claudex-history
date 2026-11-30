@@ -10,14 +10,20 @@
 //! rollouts are inside its store and are listed with it (D-47).
 
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::db::{StoreOrigin, StoreState};
 use crate::model::Source;
+use crate::paths::folder_from;
 use crate::reader::claude::{self, ClaudeReader};
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{Reader, SessionFile};
@@ -31,6 +37,12 @@ pub const CODEX_HOME: &str = "CODEX_HOME";
 /// Moves Codex's SQLite files apart from its store (D-45).
 pub const CODEX_SQLITE_HOME: &str = "CODEX_SQLITE_HOME";
 
+/// The variables that move a store or its files (D-45).
+const RELOCATION: [&str; 3] = [CLAUDE_CONFIG_DIR, CODEX_HOME, CODEX_SQLITE_HOME];
+
+/// How long the login shell may take to report its environment.
+const SHELL_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// What finding the stores reads from the process: the home folder and the
 /// environment variables that move a store. Tests supply their own.
 #[derive(Debug, Clone, Default)]
@@ -42,37 +54,87 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// This process's home folder and environment.
+    /// This process's home folder and environment, completed from the
+    /// person's login shell for any relocation variable the process lacks:
+    /// an app opened from Finder or the Dock does not inherit what the
+    /// shell's startup files export (D-45). Asking the shell can take a
+    /// moment, so this belongs off the main thread.
     pub fn current() -> Self {
-        let vars = [CLAUDE_CONFIG_DIR, CODEX_HOME, CODEX_SQLITE_HOME]
+        let vars = RELOCATION
             .into_iter()
             .filter_map(|name| Some((name.to_owned(), std::env::var_os(name)?)))
             .collect();
-        Self {
+        let mut env = Self {
             home: std::env::home_dir(),
             vars,
+        };
+        env.complete_from(login_shell_vars);
+        env
+    }
+
+    /// Sets each relocation variable not yet set to its value in `shell`,
+    /// which is asked only when one is missing.
+    fn complete_from(&mut self, shell: impl FnOnce() -> HashMap<String, OsString>) {
+        if RELOCATION.iter().all(|name| self.vars.contains_key(*name)) {
+            return;
+        }
+        for (name, value) in shell() {
+            if RELOCATION.contains(&name.as_str()) {
+                self.vars.entry(name).or_insert(value);
+            }
         }
     }
 
-    /// The folder the variable `name` names, when it is set and not empty.
+    /// The folder the variable `name` names, when it is set and not blank.
     fn folder(&self, name: &str) -> Option<PathBuf> {
-        let value = self.vars.get(name)?.to_str()?;
-        self.resolve(value)
+        folder_from(self.vars.get(name)?, self.home.as_deref())
     }
+}
 
-    /// `value` as an absolute folder, with a leading `~` meaning the home
-    /// folder; `None` when it is empty.
-    fn resolve(&self, value: &str) -> Option<PathBuf> {
-        let value = value.trim();
-        let path = match (value.strip_prefix('~'), &self.home) {
-            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-                home.join(rest.trim_start_matches('/'))
-            }
-            _ if value.is_empty() => return None,
-            _ => PathBuf::from(value),
-        };
-        Some(std::path::absolute(&path).unwrap_or(path))
-    }
+/// The environment an interactive login shell of the person's sets up
+/// (`$SHELL -l -i -c 'env -0'`); empty when there is no shell, it fails, or
+/// it takes longer than [`SHELL_TIMEOUT`].
+fn login_shell_vars() -> HashMap<String, OsString> {
+    let Some(shell) = std::env::var_os("SHELL") else {
+        return HashMap::new();
+    };
+    let Ok(mut child) = Command::new(shell)
+        .args(["-l", "-i", "-c", "env -0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return HashMap::new();
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return HashMap::new();
+    };
+    // Read on a thread of its own, so a shell that never finishes is left
+    // behind at the timeout instead of holding the run up.
+    let (sender, received) = mpsc::channel();
+    thread::spawn(move || {
+        let mut output = Vec::new();
+        let _ = stdout.read_to_end(&mut output);
+        let _ = sender.send(output);
+    });
+    let output = received.recv_timeout(SHELL_TIMEOUT);
+    let _ = child.kill();
+    let _ = child.wait();
+    output.map(|output| parse_env(&output)).unwrap_or_default()
+}
+
+/// The variables in `env -0` output: `NAME=value` entries, each ended by a
+/// NUL byte.
+fn parse_env(output: &[u8]) -> HashMap<String, OsString> {
+    output
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let entry = String::from_utf8_lossy(entry);
+            let (name, value) = entry.split_once('=')?;
+            Some((name.to_owned(), OsString::from(value)))
+        })
+        .collect()
 }
 
 /// Where one source keeps its sessions, and how that was found.
@@ -84,63 +146,59 @@ pub struct StoreLocation {
     pub path: PathBuf,
     /// Whether it is the source's default folder or one it was moved to.
     pub origin: StoreOrigin,
-    /// For Codex, the folder its SQLite files were moved to, when they were
-    /// (`CODEX_SQLITE_HOME`).
-    pub state_folder: Option<PathBuf>,
 }
 
-impl StoreLocation {
-    /// The reader for the store's files.
-    pub fn reader(&self) -> Box<dyn Reader> {
-        if self.source == claude::SOURCE {
-            Box::new(ClaudeReader)
-        } else {
-            match &self.state_folder {
-                Some(folder) => Box::new(CodexReader::new().with_state_folder(folder)),
-                None => Box::new(CodexReader::new()),
-            }
-        }
-    }
+/// A store and the reader for its files.
+pub struct Store {
+    /// Where it is and how it was found.
+    pub location: StoreLocation,
+    /// The reader for its source, set up for this store.
+    pub reader: Box<dyn Reader>,
 }
 
-/// The store of each source: its default folder under `home`, unless its
-/// settings name another (D-45). A source whose store cannot be placed, with
-/// no home folder and no setting, is left out.
-pub fn locate(env: &Environment) -> Vec<StoreLocation> {
+/// The store of each source, with its reader: its default folder under
+/// `home`, unless its settings name another (D-45). A source whose store
+/// cannot be placed, with no home folder and no setting, is left out.
+pub fn locate(env: &Environment) -> Vec<Store> {
     [claude_store(env), codex_store(env)]
         .into_iter()
         .flatten()
         .collect()
 }
 
-fn claude_store(env: &Environment) -> Option<StoreLocation> {
+fn claude_store(env: &Environment) -> Option<Store> {
     let default = env.home.as_ref().map(|home| home.join(".claude"));
     let relocated = env.folder(CLAUDE_CONFIG_DIR).or_else(|| {
         let settings = default.as_ref()?.join("settings.json");
-        env.resolve(settings_env(&settings, CLAUDE_CONFIG_DIR)?.as_str())
+        let value = settings_env(&settings, CLAUDE_CONFIG_DIR)?;
+        folder_from(OsStr::new(&value), env.home.as_deref())
     });
     let (path, origin) = match relocated {
         Some(path) => (path, StoreOrigin::Relocated),
         None => (default?, StoreOrigin::Default),
     };
-    Some(StoreLocation {
-        source: claude::SOURCE,
-        path,
-        origin,
-        state_folder: None,
+    Some(Store {
+        location: StoreLocation {
+            source: claude::SOURCE,
+            path,
+            origin,
+        },
+        reader: Box::new(ClaudeReader),
     })
 }
 
-fn codex_store(env: &Environment) -> Option<StoreLocation> {
+fn codex_store(env: &Environment) -> Option<Store> {
     let (path, origin) = match env.folder(CODEX_HOME) {
         Some(path) => (path, StoreOrigin::Relocated),
         None => (env.home.as_ref()?.join(".codex"), StoreOrigin::Default),
     };
-    Some(StoreLocation {
-        source: codex::SOURCE,
-        path,
-        origin,
-        state_folder: env.folder(CODEX_SQLITE_HOME),
+    Some(Store {
+        location: StoreLocation {
+            source: codex::SOURCE,
+            path,
+            origin,
+        },
+        reader: Box::new(CodexReader::new(env.folder(CODEX_SQLITE_HOME))),
     })
 }
 
@@ -175,10 +233,10 @@ pub struct StoreReport {
     pub problem: Option<String>,
 }
 
-/// Lists the sessions of the store at `location` with `reader`, and reports
-/// what was found. A folder that is not there is reported missing, not as a
-/// problem.
-pub fn survey(location: &StoreLocation, reader: &dyn Reader) -> (StoreReport, Vec<SessionFile>) {
+/// Lists the sessions of `store`, and reports what was found. A folder that
+/// is not there is reported missing, not as a problem.
+pub fn survey(store: &Store) -> (StoreReport, Vec<SessionFile>) {
+    let (location, reader) = (&store.location, store.reader.as_ref());
     let mut report = StoreReport {
         source: location.source.clone(),
         name: reader.name().to_owned(),
@@ -223,8 +281,40 @@ mod tests {
         env
     }
 
-    fn surveyed(location: &StoreLocation) -> StoreReport {
-        survey(location, location.reader().as_ref()).0
+    fn surveyed(store: &Store) -> StoreReport {
+        survey(store).0
+    }
+
+    fn locations(stores: &[Store]) -> Vec<StoreLocation> {
+        stores.iter().map(|store| store.location.clone()).collect()
+    }
+
+    #[test]
+    fn relocation_variables_the_process_lacks_come_from_the_login_shell() {
+        let mut env = with(
+            env_at(Path::new("/home/someone")),
+            CLAUDE_CONFIG_DIR,
+            Path::new("/from/process"),
+        );
+        env.complete_from(|| {
+            parse_env(b"CLAUDE_CONFIG_DIR=/from/shell\0CODEX_HOME=/a=b\0PATH=/bin\0\0")
+        });
+        assert_eq!(
+            env.vars[CLAUDE_CONFIG_DIR], "/from/process",
+            "the process wins"
+        );
+        assert_eq!(env.vars[CODEX_HOME], "/a=b");
+        assert!(
+            !env.vars.contains_key("PATH"),
+            "only the relocation variables"
+        );
+        assert!(!env.vars.contains_key(CODEX_SQLITE_HOME));
+
+        let mut complete = env_at(Path::new("/home/someone"));
+        for name in RELOCATION {
+            complete.vars.insert(name.into(), "/set".into());
+        }
+        complete.complete_from(|| panic!("the shell is not asked when nothing is missing"));
     }
 
     #[test]
@@ -258,7 +348,6 @@ mod tests {
                 },
             ]
         );
-        assert!(stores.iter().all(|store| store.state_folder.is_none()));
     }
 
     #[test]
@@ -287,19 +376,17 @@ mod tests {
 
         let stores = locate(&env);
         assert_eq!(
-            stores,
+            locations(&stores),
             [
                 StoreLocation {
                     source: claude::SOURCE,
                     path: std::path::absolute(fixtures().join("claude")).unwrap(),
                     origin: StoreOrigin::Relocated,
-                    state_folder: None,
                 },
                 StoreLocation {
                     source: codex::SOURCE,
                     path: std::path::absolute(fixtures().join("codex")).unwrap(),
                     origin: StoreOrigin::Relocated,
-                    state_folder: Some(state.path().to_owned()),
                 },
             ]
         );
@@ -323,14 +410,14 @@ mod tests {
         .unwrap();
 
         let store = &locate(&env_at(home.path()))[0];
-        assert_eq!(store.path, std::path::absolute(&claude).unwrap());
-        assert_eq!(store.origin, StoreOrigin::Relocated);
+        assert_eq!(store.location.path, std::path::absolute(&claude).unwrap());
+        assert_eq!(store.location.origin, StoreOrigin::Relocated);
         assert_eq!(surveyed(store).sessions, 11);
 
         let elsewhere = tempfile::tempdir().unwrap();
         let env = with(env_at(home.path()), CLAUDE_CONFIG_DIR, elsewhere.path());
         assert_eq!(
-            locate(&env)[0].path,
+            locate(&env)[0].location.path,
             elsewhere.path(),
             "the environment wins over the settings file"
         );
@@ -343,23 +430,11 @@ mod tests {
         fs::write(home.path().join(".claude/settings.json"), "{ not json").unwrap();
         let env = with(env_at(home.path()), CODEX_HOME, Path::new(""));
 
-        let stores = locate(&env);
+        let stores = locations(&locate(&env));
         assert_eq!(stores[0].path, home.path().join(".claude"));
         assert_eq!(stores[0].origin, StoreOrigin::Default);
         assert_eq!(stores[1].path, home.path().join(".codex"));
         assert_eq!(stores[1].origin, StoreOrigin::Default);
-    }
-
-    #[test]
-    fn a_leading_tilde_is_the_home_folder() {
-        let home = tempfile::tempdir().unwrap();
-        let env = env_at(home.path());
-        assert_eq!(
-            env.resolve("~/elsewhere/.claude"),
-            Some(home.path().join("elsewhere/.claude"))
-        );
-        assert_eq!(env.resolve("~"), Some(home.path().to_owned()));
-        assert_eq!(env.resolve("  "), None);
     }
 
     #[test]
@@ -375,15 +450,14 @@ mod tests {
         let env = with(Environment::default(), CODEX_HOME, store.path());
         let env = with(env, CODEX_SQLITE_HOME, state.path());
 
-        let location = locate(&env).pop().unwrap();
-        let reader = location.reader();
-        let (_, files) = survey(&location, reader.as_ref());
+        let store = locate(&env).pop().unwrap();
+        let reader = store.reader.as_ref();
+        let (_, files) = survey(&store);
         let guardian = files
             .iter()
             .find(|file| file.id == "c0de0000-0000-7000-8000-000000000005")
             .unwrap();
-        let read =
-            crate::reader::read(reader.as_ref(), guardian, crate::reader::Position::START).unwrap();
+        let read = crate::reader::read(reader, guardian, crate::reader::Position::START).unwrap();
         assert_eq!(
             read.session.title().as_deref(),
             Some("Review the tag filter patch"),

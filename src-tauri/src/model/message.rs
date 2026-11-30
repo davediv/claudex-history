@@ -43,6 +43,31 @@ impl Message {
             abandoned: false,
         }
     }
+
+    /// A record the reader could not read, kept as recorded (D-78): context,
+    /// never the person's.
+    pub fn unrecognised(
+        time: Option<Timestamp>,
+        reason: UnrecognisedReason,
+        record_type: Option<String>,
+        raw: String,
+    ) -> Self {
+        Self::new(
+            time,
+            Author::Context,
+            MessageKind::Unrecognised(Unrecognised {
+                reason,
+                record_type,
+                raw,
+            }),
+        )
+    }
+
+    /// Whether it is a line that was not a well-formed record (NFR-08).
+    pub fn is_malformed(&self) -> bool {
+        matches!(&self.kind, MessageKind::Unrecognised(record)
+            if record.reason == UnrecognisedReason::Malformed)
+    }
 }
 
 /// Who a message came from.
@@ -109,6 +134,20 @@ pub enum MessageKind {
     Marker(Marker),
     /// A record the reader could not read, kept as recorded (D-78).
     Unrecognised(Unrecognised),
+}
+
+impl MessageKind {
+    /// The name its `type` field carries, such as `toolCall`.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::Text { .. } => "text",
+            Self::Thinking { .. } => "thinking",
+            Self::ToolCall(_) => "toolCall",
+            Self::ToolResult(_) => "toolResult",
+            Self::Marker(_) => "marker",
+            Self::Unrecognised(_) => "unrecognised",
+        }
+    }
 }
 
 /// An image in a message or a tool's output.
@@ -225,7 +264,7 @@ pub fn pair_tool_results(messages: Vec<Message>) -> Vec<Message> {
 mod tests {
     use super::*;
     use crate::model::{ToolName, ToolOutput, ToolStatus};
-    use crate::test_support::{output, text};
+    use crate::test_support::text;
 
     fn call(id: &str) -> Message {
         Message::new(
@@ -247,7 +286,7 @@ mod tests {
             Author::Agent,
             MessageKind::ToolResult(ToolResult {
                 call_id: id.into(),
-                output: output(status, text),
+                output: ToolOutput::text(status, text),
             }),
         )
     }
@@ -256,6 +295,33 @@ mod tests {
         match &message.kind {
             MessageKind::ToolCall(call) => call.output.as_ref(),
             other => panic!("expected a tool call, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_kind_tag_is_the_type_it_crosses_the_bridge_with() {
+        let kinds = [
+            MessageKind::Text {
+                text: "hi".into(),
+                images: Vec::new(),
+            },
+            MessageKind::Thinking { text: "hm".into() },
+            MessageKind::ToolResult(ToolResult {
+                call_id: "c1".into(),
+                output: ToolOutput::text(ToolStatus::Succeeded, "ok"),
+            }),
+            MessageKind::Marker(Marker {
+                kind: MarkerKind::Compaction,
+                text: None,
+            }),
+            MessageKind::Unrecognised(Unrecognised {
+                reason: UnrecognisedReason::Unknown,
+                record_type: None,
+                raw: "{}".into(),
+            }),
+        ];
+        for kind in kinds {
+            assert_eq!(serde_json::to_value(&kind).unwrap()["type"], kind.tag());
         }
     }
 
@@ -273,11 +339,11 @@ mod tests {
         assert_eq!(paired[0], text(Author::Person, "read both"));
         assert_eq!(
             call_output(&paired[1]),
-            Some(&output(ToolStatus::Succeeded, "fn main() {}"))
+            Some(&ToolOutput::text(ToolStatus::Succeeded, "fn main() {}"))
         );
         assert_eq!(
             call_output(&paired[2]),
-            Some(&output(ToolStatus::Failed, "no such file"))
+            Some(&ToolOutput::text(ToolStatus::Failed, "no such file"))
         );
         assert_eq!(paired[3], text(Author::Agent, "done"));
     }
@@ -301,7 +367,7 @@ mod tests {
         assert_eq!(paired.len(), 2);
         assert_eq!(
             call_output(&paired[0]),
-            Some(&output(ToolStatus::Succeeded, "first"))
+            Some(&ToolOutput::text(ToolStatus::Succeeded, "first"))
         );
         assert_eq!(paired[1], second);
     }

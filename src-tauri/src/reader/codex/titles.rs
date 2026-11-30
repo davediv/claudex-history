@@ -25,8 +25,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -37,12 +38,40 @@ use crate::reader::lines::Lines;
 /// The session index's file name in a store.
 const SESSION_INDEX: &str = "session_index.jsonl";
 
+/// How long a store's titles are served as last checked when no listing
+/// comes between two reads.
+const RECHECK_AFTER: Duration = Duration::from_secs(1);
+
 /// The titles of each store read, reloaded when its index files change.
+///
+/// Those files are checked once per listing, or once a second for reads no
+/// listing comes before, so reading every session of a store looks for its
+/// state database and stats its index files once, not once per session.
 #[derive(Debug, Default)]
 pub(super) struct Titles {
     /// Where the state databases are, when not in the store (D-45).
     state_folder: Option<PathBuf>,
-    stores: Mutex<HashMap<PathBuf, Arc<StoreTitles>>>,
+    /// How many listings there have been. One since a store was checked has
+    /// its next read check it again.
+    listings: AtomicU64,
+    stores: Mutex<HashMap<PathBuf, Checked>>,
+}
+
+/// A store's titles, and when its index files were last checked.
+#[derive(Debug)]
+struct Checked {
+    titles: Arc<StoreTitles>,
+    /// The listing count when checked.
+    listing: u64,
+    at: Instant,
+}
+
+impl Checked {
+    /// Whether the titles can be served without checking the index files:
+    /// no listing since they were checked, under a second ago.
+    fn is_current(&self, listing: u64) -> bool {
+        self.listing == listing && self.at.elapsed() < RECHECK_AFTER
+    }
 }
 
 /// The titles of one store, as its index files were when last loaded.
@@ -58,17 +87,18 @@ struct StoreTitles {
 /// What the index files were when loaded: a change to either reloads them.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Stamp {
-    index: Option<FileStamp>,
-    database: Option<(PathBuf, FileStamp)>,
+    index: Option<IndexStamp>,
+    database: Option<(PathBuf, IndexStamp)>,
 }
 
+/// The size and modification time of one index file when loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
+struct IndexStamp {
     len: u64,
     modified: Option<SystemTime>,
 }
 
-impl FileStamp {
+impl IndexStamp {
     /// The stamp of the file at `path`; `None` when it is missing or is not a
     /// file.
     fn of(path: &Path) -> Option<Self> {
@@ -86,14 +116,21 @@ impl Titles {
     pub(super) fn new(state_folder: Option<PathBuf>) -> Self {
         Self {
             state_folder,
+            listings: AtomicU64::default(),
             stores: Mutex::default(),
         }
     }
 
+    /// Has the next read of each store check its index files again, as a
+    /// folder is listed.
+    pub(super) fn recheck(&self) {
+        self.listings.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The custom and generated titles of session `id` in `store`: the
     /// session index's name as custom, the threads table's name as generated
-    /// (D-09, D-14). The index files are read once per change, not per
-    /// session.
+    /// (D-09, D-14). The index files are read once per change, and checked
+    /// once per listing or second, not per session.
     pub(super) fn of(&self, store: &Path, id: &str) -> TitleCandidates {
         let titles = self.load(store);
         TitleCandidates {
@@ -103,36 +140,48 @@ impl Titles {
         }
     }
 
+    /// The titles of `store`: as last checked while current, else as its
+    /// index files are now, read again only when they changed.
     fn load(&self, store: &Path) -> Arc<StoreTitles> {
+        let listing = self.listings.load(Ordering::Relaxed);
+        let cached = match self.lock().get(store) {
+            Some(checked) if checked.is_current(listing) => return Arc::clone(&checked.titles),
+            checked => checked.map(|checked| Arc::clone(&checked.titles)),
+        };
         let index = store.join(SESSION_INDEX);
         let database = newest_state_database(self.state_folder.as_deref().unwrap_or(store));
         let stamp = Stamp {
-            index: FileStamp::of(&index),
-            database: database.and_then(|path| Some((path.clone(), FileStamp::of(&path)?))),
+            index: IndexStamp::of(&index),
+            database: database.and_then(|path| Some((path.clone(), IndexStamp::of(&path)?))),
         };
-        if let Some(cached) = self.lock().get(store)
-            && cached.stamp == stamp
-        {
-            return Arc::clone(cached);
-        }
-        let named = match stamp.index {
-            Some(_) => read_index(&index),
-            None => HashMap::new(),
+        let titles = match cached {
+            Some(cached) if cached.stamp == stamp => cached,
+            _ => {
+                let named = match stamp.index {
+                    Some(_) => read_index(&index),
+                    None => HashMap::new(),
+                };
+                let threads = match &stamp.database {
+                    Some((path, _)) => read_threads(path).unwrap_or_default(),
+                    None => HashMap::new(),
+                };
+                Arc::new(StoreTitles {
+                    stamp,
+                    named,
+                    threads,
+                })
+            }
         };
-        let threads = match &stamp.database {
-            Some((path, _)) => read_threads(path).unwrap_or_default(),
-            None => HashMap::new(),
+        let checked = Checked {
+            titles: Arc::clone(&titles),
+            listing,
+            at: Instant::now(),
         };
-        let loaded = Arc::new(StoreTitles {
-            stamp,
-            named,
-            threads,
-        });
-        self.lock().insert(store.to_owned(), Arc::clone(&loaded));
-        loaded
+        self.lock().insert(store.to_owned(), checked);
+        titles
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Arc<StoreTitles>>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Checked>> {
         // A panic elsewhere leaves only a cache behind: keep using it.
         self.stores.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -290,5 +339,40 @@ mod tests {
         assert_eq!(named.get("a").map(String::as_str), Some("Second"));
         assert_eq!(named.get("b"), None, "a blank last name clears the name");
         assert_eq!(named.get("c"), None, "an unfinished last line is not read");
+    }
+
+    #[test]
+    fn codex_titles_are_checked_again_after_a_listing_or_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = dir.path().join(SESSION_INDEX);
+        let name = |name: &str| {
+            fs::write(
+                &index,
+                format!("{{\"id\":\"a\",\"thread_name\":\"{name}\"}}\n"),
+            )
+            .unwrap();
+        };
+        let titles = Titles::default();
+        let custom = || titles.of(dir.path(), "a").custom;
+        // Set when the cached titles were checked, so the test cannot
+        // depend on how long it takes.
+        let checked_at = |at: Instant| titles.lock().get_mut(dir.path()).unwrap().at = at;
+        let hour = Duration::from_secs(3600);
+
+        name("First");
+        assert_eq!(custom().as_deref(), Some("First"));
+        name("Second");
+        checked_at(Instant::now() + hour);
+        assert_eq!(custom().as_deref(), Some("First"), "served as checked");
+        titles.recheck();
+        assert_eq!(
+            custom().as_deref(),
+            Some("Second"),
+            "a listing checks again"
+        );
+
+        name("Third");
+        checked_at(Instant::now().checked_sub(RECHECK_AFTER).unwrap());
+        assert_eq!(custom().as_deref(), Some("Third"), "a second later too");
     }
 }

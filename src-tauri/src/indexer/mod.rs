@@ -19,7 +19,6 @@ pub mod stores;
 mod tests;
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
@@ -30,35 +29,15 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::bridge::{self, CoreEvent, Progress};
 use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead};
-use crate::reader::{self, ReadError, Reader, SessionFile};
-use stores::{Environment, StoreLocation, StoreReport};
+use crate::model::{MessageKind, Source};
+use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
+use stores::{Store, StoreReport};
 
 /// The name indexing's progress goes by.
 pub const JOB: &str = "index";
 
 /// How often a run tells the interface how far it has got, at most.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
-
-/// A store and the reader for its files.
-pub struct Store {
-    /// Where it is and how it was found.
-    pub location: StoreLocation,
-    /// The reader for its source.
-    pub reader: Box<dyn Reader>,
-}
-
-impl Store {
-    /// The store at `location`, read by its source's reader.
-    pub fn new(location: StoreLocation) -> Self {
-        let reader = location.reader();
-        Self { location, reader }
-    }
-}
-
-/// The stores on this machine (see `stores.rs`), each with its reader.
-pub fn find_stores(env: &Environment) -> Vec<Store> {
-    stores::locate(env).into_iter().map(Store::new).collect()
-}
 
 /// What one run did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -128,10 +107,9 @@ pub fn index_stores(
 ) -> Result<IndexSummary, DbError> {
     let mut reports = Vec::with_capacity(stores.len());
     let mut store_rows = Vec::with_capacity(stores.len());
-    // One copy of each session, whichever store it was found in (D-75).
-    let mut chosen: HashMap<(String, String), (usize, SessionFile)> = HashMap::new();
+    let mut found: Vec<(usize, SessionFile)> = Vec::new();
     for (store, at) in stores.iter().zip(0..) {
-        let (report, files) = stores::survey(&store.location, store.reader.as_ref());
+        let (report, files) = stores::survey(store);
         store_rows.push(index.upsert_store(
             &report.source,
             &report.path,
@@ -140,24 +118,23 @@ pub fn index_stores(
             report.sessions,
         )?);
         reports.push(report);
-        for file in files {
-            match chosen.entry((file.source.id().to_owned(), file.id.clone())) {
-                Entry::Vacant(entry) => {
-                    entry.insert((at, file));
-                }
-                Entry::Occupied(mut entry) => {
-                    if file.is_preferred_to(&entry.get().1) {
-                        entry.insert((at, file));
-                    }
-                }
-            }
-        }
+        found.extend(files.into_iter().map(|file| (at, file)));
     }
     update(Update::Stores(reports));
 
-    // The most recently active first, so the library fills from the top.
-    let mut files: Vec<(usize, SessionFile)> = chosen.into_values().collect();
+    // One copy of each session, whichever store it was found in (D-75), the
+    // most recently active first, so the library fills from the top.
+    let mut files = reader::keep_preferred(found, |(_, file)| file);
     files.sort_by(|(_, a), (_, b)| b.modified.cmp(&a.modified).then(a.id.cmp(&b.id)));
+    // What the index holds about each source's sessions, read at once.
+    let mut states: HashMap<Source, HashMap<String, ReadState>> = HashMap::new();
+    for store in stores {
+        let source = &store.location.source;
+        if !states.contains_key(source) {
+            states.insert(source.clone(), index.read_states(source)?);
+        }
+    }
+
     let total = files.len() as u64;
     let mut summary = IndexSummary {
         sessions: total,
@@ -165,8 +142,10 @@ pub fn index_stores(
     };
     update(Update::Progress { done: 0, total });
     for ((at, file), done) in files.iter().zip(1..) {
-        let store = &stores[*at];
-        match index_file(index, store, store_rows[*at], file)? {
+        let state = states
+            .get(&file.source)
+            .and_then(|states| states.get(&file.id));
+        match index_file(index, &stores[*at], store_rows[*at], file, state)? {
             Outcome::Read => summary.read += 1,
             Outcome::Resumed => summary.resumed += 1,
             Outcome::Unchanged => summary.unchanged += 1,
@@ -180,21 +159,27 @@ pub fn index_stores(
     Ok(summary)
 }
 
-/// Brings the index up to date with one session file.
+/// Brings the index up to date with one session file, given what the index
+/// holds about its session.
 fn index_file(
     index: &mut Index,
     store: &Store,
     store_row: i64,
     file: &SessionFile,
+    state: Option<&ReadState>,
 ) -> Result<Outcome, DbError> {
-    let state = index.read_state(&file.source, &file.id)?;
-    let resume = match &state {
-        Some(state) if state.file == Some(FileStamp::of(file)) => return Ok(Outcome::Unchanged),
-        Some(state) if grew(state, file) => Some(state),
-        _ => None,
-    };
-    let from = resume.map_or(reader::Position::START, |state| state.position);
-    let read = match reader::read(store.reader.as_ref(), file, from) {
+    let stamp = FileStamp::of(file);
+    if let Some(state) = state
+        && state.file.as_ref() == Some(&stamp)
+    {
+        // The file is as last read, but titles kept outside it may not be.
+        if let Some(titles) = store.reader.titles(file) {
+            index.set_titles(state.row_id, &titles)?;
+        }
+        return Ok(Outcome::Unchanged);
+    }
+    let resume = state.filter(|state| grew(state, &stamp, file.compressed));
+    let (read, resume) = match read_file(store.reader.as_ref(), file, resume) {
         Ok(read) => read,
         Err(error) => return Ok(Outcome::Failed(error)),
     };
@@ -202,18 +187,21 @@ fn index_file(
         Some(state) => {
             let mut report = state.report;
             report += read.report;
-            let mut session = index
-                .session(&file.source, &file.id)?
-                .map(|stored| stored.session)
-                .unwrap_or_else(|| read.session.clone());
-            session.merge(read.session);
+            let session = match index.session(&file.source, &file.id)? {
+                Some(stored) => {
+                    let mut session = stored.session;
+                    session.merge(read.session);
+                    session
+                }
+                None => read.session,
+            };
             (session, report)
         }
         None => (read.session, read.report),
     };
     index.record_read(&RecordedRead {
         session: &session,
-        store_row: Some(store_row),
+        store_row,
         file,
         messages: &read.messages,
         position: read.position,
@@ -226,14 +214,37 @@ fn index_file(
     })
 }
 
-/// Whether `file` is the plain file last read, grown since: its new records
-/// follow the ones read, so the read goes on from where it stopped. A
-/// compressed file is rewritten whole, and is read again from the start.
-fn grew(state: &ReadState, file: &SessionFile) -> bool {
-    let Some(last) = &state.file else {
-        return false;
-    };
-    !file.compressed && last.path == FileStamp::of(file).path && file.size > last.size
+/// Reads `file` on from where `resume` stopped, or from the start without
+/// it; returns the read and the state it went on from. A read on that finds
+/// a result whose call an earlier read stored cannot pair them, so the
+/// session is read again whole instead.
+fn read_file<'a>(
+    reader: &dyn Reader,
+    file: &SessionFile,
+    resume: Option<&'a ReadState>,
+) -> Result<(SessionRead, Option<&'a ReadState>), ReadError> {
+    if let Some(state) = resume {
+        let read = reader::read(reader, file, state.position)?;
+        let unpaired = read
+            .messages
+            .iter()
+            .any(|message| matches!(message.kind, MessageKind::ToolResult(_)));
+        if !unpaired {
+            return Ok((read, Some(state)));
+        }
+    }
+    Ok((reader::read(reader, file, Position::START)?, None))
+}
+
+/// Whether the file stamped `stamp` is the plain file last read, grown
+/// since: its new records follow the ones read, so the read goes on from
+/// where it stopped. A compressed file is rewritten whole, and is read again
+/// from the start.
+fn grew(state: &ReadState, stamp: &FileStamp, compressed: bool) -> bool {
+    state
+        .file
+        .as_ref()
+        .is_some_and(|last| !compressed && last.path == stamp.path && stamp.size > last.size)
 }
 
 /// The app's indexing status, shared between the run and the commands.
@@ -255,13 +266,14 @@ impl Indexing {
 }
 
 /// Starts a run on a thread of its own, so the window stays responsive while
-/// it reads (NFR-05). It writes through its own connection to the index in
-/// `data_dir`, and keeps the app's [`Indexing`] status and the interface's
+/// it finds the stores with `find_stores` and reads them (NFR-05). It writes
+/// through its own connection to the index in `data_dir`, and keeps the
+/// app's [`Indexing`] status, which the app must manage, and the interface's
 /// `indexStatus` event up to date as it goes.
 pub fn start<R: Runtime>(
     app: &AppHandle<R>,
     data_dir: PathBuf,
-    stores: Vec<Store>,
+    find_stores: impl FnOnce() -> Vec<Store> + Send + 'static,
 ) -> std::io::Result<thread::JoinHandle<()>> {
     set_status(app, |status| {
         status.running = true;
@@ -271,16 +283,13 @@ pub fn start<R: Runtime>(
     thread::Builder::new()
         .name("indexer".into())
         .spawn(move || {
+            let stores = find_stores();
             let result = Index::open_in(&data_dir).and_then(|mut index| {
                 let mut last_sent: Option<Instant> = None;
                 index_stores(&mut index, &stores, |update| {
-                    let finished = matches!(
-                        update,
-                        Update::Progress { done, total } if done == total
-                    );
                     apply(&mut app.state::<Indexing>().lock(), update);
-                    let due = last_sent.is_none_or(|sent| sent.elapsed() >= UPDATE_INTERVAL);
-                    if due || finished {
+                    // The run's last state is sent when it ends.
+                    if last_sent.is_none_or(|sent| sent.elapsed() >= UPDATE_INTERVAL) {
                         last_sent = Some(Instant::now());
                         send(&app);
                     }

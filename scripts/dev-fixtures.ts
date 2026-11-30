@@ -34,14 +34,16 @@ if (!existsSync(stores)) {
 }
 mkdirSync(data, { recursive: true });
 
+// Every relocation variable is set, so the app never fills one in from the
+// login shell and reaches a real store: the copy holds its own state
+// database.
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   CLAUDE_CONFIG_DIR: join(stores, "claude"),
   CODEX_HOME: join(stores, "codex"),
+  CODEX_SQLITE_HOME: join(stores, "codex"),
   CLAUDEX_DATA_DIR: data,
 };
-// The copy holds its own state database; never fall back to the real one.
-delete env.CODEX_SQLITE_HOME;
 
 console.log(`Fixture stores: ${stores}`);
 console.log(`Data folder:    ${data}`);

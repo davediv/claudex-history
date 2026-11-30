@@ -15,15 +15,16 @@ mod tests;
 mod titles;
 mod tools;
 
-use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use super::lines::Lines;
-use super::{ReadError, Reader, SessionFile, Translation};
-use crate::model::{Source, Timestamp};
+use super::{
+    ReadError, Reader, SessionFile, Translation, Visit, find_all, finds_any, is_folder, is_uuid,
+    sorted_entries, transcript_name,
+};
+use crate::model::{Source, TitleCandidates};
 use rollout::Rollout;
 use titles::Titles;
 
@@ -43,27 +44,21 @@ const MAX_DEPTH: usize = 5;
 /// Reads Codex rollouts, from a store or any folder of them.
 ///
 /// It keeps the titles of each store it reads, reloading them only when
-/// Codex's index files change, so reading many sessions reads those files
-/// once.
+/// Codex's index files change, and checks those files once per listing (or
+/// second), so reading many sessions reads them once.
 #[derive(Debug, Default)]
 pub struct CodexReader {
     titles: Titles,
 }
 
 impl CodexReader {
-    /// A reader that takes thread titles from the state database inside each
-    /// store it reads.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The reader, taking thread titles from the state databases in `folder`
-    /// instead, for a Codex whose SQLite files were moved apart from its
-    /// store (`CODEX_SQLITE_HOME`, D-45). It applies to every folder this
-    /// reader lists.
-    pub fn with_state_folder(self, folder: impl Into<PathBuf>) -> Self {
+    /// A reader that takes thread titles from the state databases in
+    /// `state_folder`, for a Codex whose SQLite files were moved apart from
+    /// its store (`CODEX_SQLITE_HOME`, D-45), or else from the state
+    /// database inside each store it reads.
+    pub fn new(state_folder: Option<PathBuf>) -> Self {
         Self {
-            titles: Titles::new(Some(folder.into())),
+            titles: Titles::new(state_folder),
         }
     }
 }
@@ -80,31 +75,26 @@ impl Reader for CodexReader {
     /// Whether `folder` holds a rollout: under `sessions/` or
     /// `archived_sessions/` for a store, anywhere within it otherwise.
     fn recognises(&self, folder: &Path) -> Result<bool, ReadError> {
-        let mut found = false;
-        walk_rollouts(folder, &mut |_| {
-            found = true;
-            ControlFlow::Break(())
-        })?;
-        Ok(found)
+        if !is_folder(folder)? {
+            return Ok(false);
+        }
+        finds_any(|visit| walk_rollouts(folder, visit))
     }
 
     /// The rollouts of `folder`: for a store (`CODEX_HOME`), those under
     /// `sessions/` and `archived_sessions/` (D-47); for any other folder,
     /// those anywhere within it. A session's id comes from its file name. The
     /// same id found twice is listed once: the plain file over the
-    /// compressed one, then the newest (D-46, D-75).
+    /// compressed one, then the newest (D-46, D-75), in id order. A missing
+    /// folder is an error.
+    ///
+    /// Listing has the next read of each store check Codex's index files
+    /// again, so a rename made since reaches the sessions listed (D-76).
     fn list(&self, folder: &Path) -> Result<Vec<SessionFile>, ReadError> {
-        let mut sessions: BTreeMap<String, SessionFile> = BTreeMap::new();
-        walk_rollouts(folder, &mut |file| {
-            match sessions.get(&file.id) {
-                Some(kept) if !file.is_preferred_to(kept) => {}
-                _ => {
-                    sessions.insert(file.id.clone(), file);
-                }
-            }
-            ControlFlow::Continue(())
-        })?;
-        Ok(sessions.into_values().collect())
+        self.titles.recheck();
+        let mut sessions = find_all(|visit| walk_rollouts(folder, visit))?;
+        sessions.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        Ok(sessions)
     }
 
     /// Translates the rollout from `offset`. A read from part-way first runs
@@ -114,16 +104,14 @@ impl Reader for CodexReader {
     /// read next converts to per-turn figures (D-106).
     fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError> {
         let mut lines = Lines::open(file, 0)?;
-        let mut rollout = Rollout::new(SOURCE, &file.id);
-        loop {
-            let start = lines.offset();
-            let Some(line) = lines.next_line()? else {
-                break;
-            };
-            if start < offset {
-                rollout.skim(line);
+        let mut rollout = Rollout::new(&file.id);
+        while lines.advance()? {
+            // Lines before `offset` were read before: they are skimmed for
+            // what describes the whole session.
+            if lines.line_start() < offset {
+                rollout.skim(lines.line());
             } else {
-                rollout.read(line);
+                rollout.read(lines.line());
             }
         }
         let (mut session, messages) = rollout.finish();
@@ -135,6 +123,12 @@ impl Reader for CodexReader {
             messages,
             offset: lines.offset(),
         })
+    }
+
+    /// The names Codex keeps in its index files, which a rename changes
+    /// without touching the rollout (D-76).
+    fn titles(&self, file: &SessionFile) -> Option<TitleCandidates> {
+        Some(self.titles.of(store_of(&file.path), &file.id))
     }
 }
 
@@ -163,10 +157,7 @@ fn store_of(rollout: &Path) -> &Path {
 /// Calls `visit` with each rollout in `folder`, in name order, until it
 /// breaks: under `sessions/` and `archived_sessions/` when `folder` is a
 /// store, anywhere within it otherwise.
-fn walk_rollouts(
-    folder: &Path,
-    visit: &mut dyn FnMut(SessionFile) -> ControlFlow<()>,
-) -> Result<(), ReadError> {
+fn walk_rollouts(folder: &Path, visit: &mut Visit<'_>) -> Result<(), ReadError> {
     let store: Vec<PathBuf> = [SESSIONS, ARCHIVED_SESSIONS]
         .iter()
         .map(|name| folder.join(name))
@@ -186,22 +177,9 @@ fn walk_rollouts(
 /// Calls `visit` with each rollout in `dir`, `depth` folders below the
 /// folder listed. A folder or file that disappears while listing is left
 /// out; symbolic links to folders are not followed.
-fn walk(
-    dir: &Path,
-    depth: usize,
-    visit: &mut dyn FnMut(SessionFile) -> ControlFlow<()>,
-) -> Result<ControlFlow<()>, ReadError> {
-    let error = |error| ReadError::new(dir, error);
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(gone) if depth > 0 && gone.kind() == io::ErrorKind::NotFound => {
-            return Ok(ControlFlow::Continue(()));
-        }
-        Err(other) => return Err(error(other)),
-    };
-    let mut entries = entries.collect::<Result<Vec<_>, _>>().map_err(error)?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
+fn walk(dir: &Path, depth: usize, visit: &mut Visit<'_>) -> Result<ControlFlow<()>, ReadError> {
+    // The folder listed must be there; a subfolder may go while listing.
+    for entry in sorted_entries(dir, depth == 0)? {
         let path = entry.path();
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
@@ -218,22 +196,8 @@ fn walk(
         let Some((id, compressed)) = name.to_str().and_then(rollout_name) else {
             continue;
         };
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => metadata,
-            Ok(_) => continue,
-            Err(gone) if gone.kind() == io::ErrorKind::NotFound => continue,
-            Err(other) => return Err(ReadError::new(path, other)),
-        };
-        let modified = metadata
-            .modified()
-            .map_err(|other| ReadError::new(&path, other))?;
-        let file = SessionFile {
-            source: SOURCE,
-            id: id.to_owned(),
-            path,
-            size: metadata.len(),
-            modified: Timestamp::from(modified),
-            compressed,
+        let Some(file) = SessionFile::stat(SOURCE, id, path, compressed)? else {
+            continue;
         };
         if visit(file).is_break() {
             return Ok(ControlFlow::Break(()));
@@ -246,10 +210,7 @@ fn walk(
 /// `.jsonl.zst`, and whether it is compressed. The id is the UUID that ends
 /// the name; failing that, whatever follows the `YYYY-MM-DDTHH-MM-SS` time.
 fn rollout_name(name: &str) -> Option<(&str, bool)> {
-    let (stem, compressed) = match name.strip_suffix(".jsonl.zst") {
-        Some(stem) => (stem, true),
-        None => (name.strip_suffix(".jsonl")?, false),
-    };
+    let (stem, compressed) = transcript_name(name)?;
     let rest = stem.strip_prefix("rollout-")?;
     const UUID_LEN: usize = 36;
     if let Some(split) = rest.len().checked_sub(UUID_LEN + 1)
@@ -262,14 +223,4 @@ fn rollout_name(name: &str) -> Option<(&str, bool)> {
     const TIME_LEN: usize = "YYYY-MM-DDTHH-MM-SS".len();
     let id = rest.get(TIME_LEN + 1..)?;
     (rest.as_bytes().get(TIME_LEN) == Some(&b'-') && !id.is_empty()).then_some((id, compressed))
-}
-
-/// Whether `text` is a UUID in its usual hyphenated form.
-fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }

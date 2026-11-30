@@ -13,10 +13,12 @@ use serde_json::{Value, json};
 use super::*;
 use crate::model::{
     Author, DiffLine, FileChange, MarkerKind, Message, MessageKind, Session, SessionKind,
-    TokenCounts, ToolName, ToolStatus, UnrecognisedReason,
+    Timestamp, TokenCounts, ToolName, ToolStatus, UnrecognisedReason,
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
-use crate::test_support::{copy_tree, fixtures, snapshot};
+use crate::test_support::{
+    copy_tree, expected_sessions, fixtures, serde_name, set_modified, snapshot,
+};
 
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 const SUBAGENT: &str = "c0de0000-0000-7000-8000-000000000002";
@@ -34,19 +36,6 @@ fn store() -> PathBuf {
     fixtures().join("codex")
 }
 
-/// The Codex sessions of `fixtures/expected.json`.
-fn expected_sessions() -> Vec<Value> {
-    let text = fs::read_to_string(fixtures().join("expected.json")).unwrap();
-    let all: Value = serde_json::from_str(&text).unwrap();
-    all["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|session| session["source"] == "codex")
-        .cloned()
-        .collect()
-}
-
 fn listed(reader: &CodexReader, folder: &Path) -> HashMap<String, SessionFile> {
     reader
         .list(folder)
@@ -58,19 +47,6 @@ fn listed(reader: &CodexReader, folder: &Path) -> HashMap<String, SessionFile> {
 
 fn read_whole(reader: &CodexReader, file: &SessionFile) -> SessionRead {
     read(reader, file, Position::START).unwrap()
-}
-
-/// A listing of the rollout at `path`.
-fn session_file(id: &str, path: PathBuf) -> SessionFile {
-    let metadata = fs::metadata(&path).unwrap();
-    SessionFile {
-        source: SOURCE,
-        id: id.to_owned(),
-        compressed: path.extension().is_some_and(|ext| ext == "zst"),
-        size: metadata.len(),
-        modified: Timestamp::from(metadata.modified().unwrap()),
-        path,
-    }
 }
 
 /// A rollout's records, decompressed when stored compressed.
@@ -102,43 +78,26 @@ fn store_copy() -> tempfile::TempDir {
     dir
 }
 
-/// A message kind's name in the fixture figures, and how to tell it.
-type KindFigure = (&'static str, fn(&MessageKind) -> bool);
-
 /// Messages other than malformed lines, which the fixture figures leave out.
 fn counted(read: &SessionRead) -> Vec<&Message> {
     read.messages
         .iter()
-        .filter(|message| {
-            !matches!(&message.kind, MessageKind::Unrecognised(record)
-                if record.reason == UnrecognisedReason::Malformed)
-        })
+        .filter(|message| !message.is_malformed())
         .collect()
 }
 
 /// A message's author, context label and kind, for comparing sequences.
 fn describe(message: &Message) -> String {
-    let name = |value: Value| value.as_str().unwrap_or_default().to_owned();
-    let mut parts = vec![name(serde_json::to_value(message.author).unwrap())];
+    let mut parts = vec![serde_name(message.author)];
     if let Some(context) = message.context {
-        parts.push(name(serde_json::to_value(context).unwrap()));
+        parts.push(serde_name(context));
     }
     parts.push(match &message.kind {
-        MessageKind::Text { .. } => "text".into(),
-        MessageKind::Thinking { .. } => "thinking".into(),
-        MessageKind::ToolCall(call) => format!(
-            "{} {}",
-            name(serde_json::to_value(call.name).unwrap()),
-            call.source_name
-        ),
-        MessageKind::ToolResult(_) => "toolResult".into(),
+        MessageKind::ToolCall(call) => format!("{} {}", serde_name(call.name), call.source_name),
         MessageKind::Marker(marker) => {
-            format!(
-                "marker {}",
-                name(serde_json::to_value(marker.kind).unwrap())
-            )
+            format!("{} {}", message.kind.tag(), serde_name(marker.kind))
         }
-        MessageKind::Unrecognised(_) => "unrecognised".into(),
+        kind => kind.tag().to_owned(),
     });
     parts.join(" ")
 }
@@ -172,7 +131,7 @@ fn without_usage(messages: &[Message]) -> Vec<Message> {
 
 #[test]
 fn the_codex_store_lists_ten_sessions_from_eleven_rollouts() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     assert_eq!(reader.source().id(), "codex");
     assert_eq!(reader.name(), "Codex");
     assert!(reader.recognises(&store()).unwrap());
@@ -180,7 +139,7 @@ fn the_codex_store_lists_ten_sessions_from_eleven_rollouts() {
     let files = reader.list(&store()).unwrap();
     let mut ids: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
     ids.sort_unstable();
-    let mut expected: Vec<String> = expected_sessions()
+    let mut expected: Vec<String> = expected_sessions(Some(SOURCE.id()))
         .iter()
         .map(|session| session["id"].as_str().unwrap().to_owned())
         .collect();
@@ -208,9 +167,9 @@ fn the_codex_store_lists_ten_sessions_from_eleven_rollouts() {
 
 #[test]
 fn every_codex_fixture_session_reads_with_its_expected_figures() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let files = listed(&reader, &store());
-    let expected = expected_sessions();
+    let expected = expected_sessions(Some(SOURCE.id()));
     assert_eq!(expected.len(), 10);
     for want in &expected {
         let key = want["key"].as_str().unwrap();
@@ -285,19 +244,12 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
         ] {
             assert_eq!(count(&|m| m.author == author), figure(name), "{key} {name}");
         }
-        let kinds: [KindFigure; 5] = [
-            ("text", |kind| matches!(kind, MessageKind::Text { .. })),
-            ("thinking", |kind| {
-                matches!(kind, MessageKind::Thinking { .. })
-            }),
-            ("toolCall", |kind| matches!(kind, MessageKind::ToolCall(_))),
-            ("marker", |kind| matches!(kind, MessageKind::Marker(_))),
-            ("unrecognised", |kind| {
-                matches!(kind, MessageKind::Unrecognised(_))
-            }),
-        ];
-        for (name, is) in kinds {
-            assert_eq!(count(&|m| is(&m.kind)), figure(name), "{key} {name}");
+        for name in ["text", "thinking", "toolCall", "marker", "unrecognised"] {
+            assert_eq!(
+                count(&|m| m.kind.tag() == name),
+                figure(name),
+                "{key} {name}"
+            );
         }
         assert_eq!(count(&|m| m.abandoned), figure("abandoned"), "{key}");
         assert_eq!(
@@ -381,7 +333,7 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
 
 #[test]
 fn codex_records_are_read_in_recorded_order_with_context_apart() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let files = listed(&reader, &store());
     let got = read_whole(&reader, &files[CLI_MAIN]);
     let sequence: Vec<String> = got.messages.iter().map(describe).collect();
@@ -517,9 +469,12 @@ fn codex_records_are_read_in_recorded_order_with_context_apart() {
 
 #[test]
 fn a_plain_codex_rollout_and_its_compressed_twin_read_identically() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let plain = listed(&reader, &store()).remove(VSCODE).unwrap();
-    let compressed = session_file(VSCODE, plain.path.with_extension("jsonl.zst"));
+    let compressed =
+        SessionFile::stat(SOURCE, VSCODE, plain.path.with_extension("jsonl.zst"), true)
+            .unwrap()
+            .unwrap();
     assert!(compressed.compressed && compressed.path.exists());
 
     let whole = read_whole(&reader, &plain);
@@ -537,7 +492,7 @@ fn a_plain_codex_rollout_and_its_compressed_twin_read_identically() {
 
 #[test]
 fn the_2025_codex_schema_reads_into_the_same_model() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let file = listed(&reader, &store()).remove(LEGACY).unwrap();
     let got = read_whole(&reader, &file);
     assert_eq!(got.session.kind, SessionKind::Mine);
@@ -560,7 +515,7 @@ fn the_2025_codex_schema_reads_into_the_same_model() {
 #[test]
 fn a_codex_read_from_an_offset_keeps_the_whole_sessions_kind_link_and_usage() {
     let dir = store_copy();
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let files = listed(&reader, dir.path());
     // (session, lines in the first read, stored compressed)
     for (id, first_lines, compressed) in [(CLI_MAIN, 17, false), (SUBAGENT, 10, true)] {
@@ -582,7 +537,9 @@ fn a_codex_read_from_an_offset_keeps_the_whole_sessions_kind_link_and_usage() {
                 bytes.to_vec()
             };
             fs::write(&path, bytes).unwrap();
-            session_file(id, path.clone())
+            SessionFile::stat(SOURCE, id, path.clone(), compressed)
+                .unwrap()
+                .unwrap()
         };
 
         let split = after_lines(&records, first_lines) as usize;
@@ -624,18 +581,13 @@ fn the_same_codex_id_twice_is_listed_once_the_plain_newest_winning() {
     let at = |seconds: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000 + seconds);
     let write = |path: PathBuf, modified: SystemTime| {
         fs::write(&path, b"{}\n").unwrap();
-        File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(modified)
-            .unwrap();
+        set_modified(&path, modified);
         path
     };
     let live = write(day.join(format!("{name}.jsonl")), at(10));
     let cold = write(day.join(format!("{name}.jsonl.zst")), at(30));
     let moved = write(archived.join(format!("{name}.jsonl")), at(20));
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let only = |reader: &CodexReader| {
         let files = reader.list(dir.path()).unwrap();
         assert_eq!(files.len(), 1);
@@ -643,12 +595,7 @@ fn the_same_codex_id_twice_is_listed_once_the_plain_newest_winning() {
     };
     assert_eq!(only(&reader), moved, "the newest plain copy");
 
-    File::options()
-        .write(true)
-        .open(&moved)
-        .unwrap()
-        .set_modified(at(5))
-        .unwrap();
+    set_modified(&moved, at(5));
     assert_eq!(
         only(&reader),
         live,
@@ -676,7 +623,7 @@ fn a_folder_of_codex_rollouts_in_any_layout_is_listed() {
     ] {
         fs::write(path, b"").unwrap();
     }
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     assert!(reader.recognises(dir.path()).unwrap());
     let ids: Vec<String> = reader
         .list(dir.path())
@@ -696,11 +643,19 @@ fn a_folder_of_codex_rollouts_in_any_layout_is_listed() {
     let empty = tempfile::tempdir().unwrap();
     assert!(!reader.recognises(empty.path()).unwrap());
     assert!(!reader.recognises(&fixtures().join("claude")).unwrap());
-    let missing = reader
-        .recognises(&empty.path().join("missing"))
-        .unwrap_err();
-    assert_eq!(missing.error.kind(), io::ErrorKind::NotFound);
-    assert!(reader.list(&empty.path().join("missing")).is_err());
+    let missing = empty.path().join("missing");
+    assert!(
+        !reader.recognises(&missing).unwrap(),
+        "a missing folder is not recognised"
+    );
+    let rollout = dir
+        .path()
+        .join("rollout-2026-11-01T10-00-00-c0de0000-0000-7000-8000-0000000000a1.jsonl");
+    assert!(
+        !reader.recognises(&rollout).unwrap(),
+        "nor is a file, even a rollout"
+    );
+    assert!(reader.list(&missing).is_err(), "listing it is an error");
 }
 
 #[test]
@@ -722,7 +677,7 @@ fn a_codex_rollout_belongs_to_the_store_above_its_folder() {
 
 #[test]
 fn codex_titles_absent_stale_or_unreadable_leave_sessions_untitled_without_error() {
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let untitled = |folder: &Path| {
         let files = reader.list(folder).unwrap();
         assert_eq!(files.len(), 10);
@@ -785,8 +740,8 @@ fn codex_thread_titles_come_from_a_state_folder_kept_elsewhere() {
         let file = listed(reader, &home).remove(GUARDIAN).unwrap();
         read_whole(reader, &file).session.titles.generated
     };
-    assert_eq!(guardian(&CodexReader::new()), None);
-    let moved = CodexReader::new().with_state_folder(&sqlite_home);
+    assert_eq!(guardian(&CodexReader::default()), None);
+    let moved = CodexReader::new(Some(sqlite_home.clone()));
     assert_eq!(
         guardian(&moved).as_deref(),
         Some("Review the tag filter patch")
@@ -796,7 +751,7 @@ fn codex_thread_titles_come_from_a_state_folder_kept_elsewhere() {
 #[test]
 fn codex_titles_reload_when_the_session_index_changes() {
     let dir = store_copy();
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let file = listed(&reader, dir.path()).remove(EXEC).unwrap();
     assert_eq!(read_whole(&reader, &file).session.titles.custom, None);
 
@@ -805,6 +760,8 @@ fn codex_titles_reload_when_the_session_index_changes() {
         .open(dir.path().join("session_index.jsonl"))
         .unwrap();
     writeln!(index, r#"{{"id":"{EXEC}","thread_name":"Renamed later"}}"#).unwrap();
+    // A listing has the next read check the index files again.
+    reader.list(dir.path()).unwrap();
     assert_eq!(
         read_whole(&reader, &file).session.titles.custom.as_deref(),
         Some("Renamed later")
@@ -814,7 +771,7 @@ fn codex_titles_reload_when_the_session_index_changes() {
 #[test]
 fn reading_the_codex_store_changes_no_file_in_it_sqlite_side_files_included() {
     let before = snapshot(&store());
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     assert!(reader.recognises(&store()).unwrap());
     let files = reader.list(&store()).unwrap();
     for file in &files {
@@ -851,7 +808,7 @@ fn reading_codex_titles_beside_a_live_writer_changes_no_file() {
     assert!(dir.path().join("state_5.sqlite-shm").exists());
 
     let before = snapshot(dir.path());
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let files = listed(&reader, dir.path());
     for file in files.values() {
         read_whole(&reader, file);
@@ -904,8 +861,15 @@ fn unknown_and_malformed_codex_records_are_kept_and_an_unfinished_line_waits() {
     let complete = format!("{}\n", lines.join("\n"));
     fs::write(&path, format!("{complete}{written}")).unwrap();
 
-    let reader = CodexReader::new();
-    let file = session_file("c0de0000-0000-7000-8000-00000000beef", path.clone());
+    let reader = CodexReader::default();
+    let file = SessionFile::stat(
+        SOURCE,
+        "c0de0000-0000-7000-8000-00000000beef",
+        path.clone(),
+        false,
+    )
+    .unwrap()
+    .unwrap();
     let first = read_whole(&reader, &file);
     assert_eq!(
         first.messages.iter().map(describe).collect::<Vec<_>>(),
@@ -954,7 +918,10 @@ fn unknown_and_malformed_codex_records_are_kept_and_an_unfinished_line_waits() {
 
     let mut append = File::options().append(true).open(&path).unwrap();
     writeln!(append, "{unfinished}").unwrap();
-    let later = read(&reader, &session_file(&file.id, path), first.position).unwrap();
+    let grown = SessionFile::stat(SOURCE, &file.id, path, false)
+        .unwrap()
+        .unwrap();
+    let later = read(&reader, &grown, first.position).unwrap();
     assert_eq!(
         later.messages.iter().map(describe).collect::<Vec<_>>(),
         ["agent text"]
@@ -964,9 +931,62 @@ fn unknown_and_malformed_codex_records_are_kept_and_an_unfinished_line_waits() {
 }
 
 #[test]
+fn a_codex_read_resumed_after_a_blank_line_reads_the_record_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "c0de0000-0000-7000-8000-00000000b1a2";
+    let path = dir
+        .path()
+        .join(format!("rollout-2026-11-28T10-00-00-{id}.jsonl"));
+    let meta = json!({
+        "timestamp": "2026-11-28T10:00:00Z", "type": "session_meta",
+        "payload": { "id": id, "cwd": "/w", "source": "cli" }
+    });
+    let message = |time: &str, role: &str, kind: &str, text: &str| {
+        json!({
+            "timestamp": time, "type": "response_item",
+            "payload": { "type": "message", "role": role,
+                         "content": [{ "type": kind, "text": text }] }
+        })
+    };
+    let prompt = message("2026-11-28T10:00:01Z", "user", "input_text", "first");
+    // The first read's offset lands after the blank line that ends it.
+    let written = format!("{meta}\n{prompt}\n\n");
+    fs::write(&path, &written).unwrap();
+    let reader = CodexReader::default();
+    let stat = || {
+        SessionFile::stat(SOURCE, id, path.clone(), false)
+            .unwrap()
+            .unwrap()
+    };
+    let first = read_whole(&reader, &stat());
+    assert_eq!(
+        first.messages.iter().map(describe).collect::<Vec<_>>(),
+        ["person text"]
+    );
+    assert_eq!(first.position.offset, written.len() as u64);
+
+    let reply = message("2026-11-28T10:00:05Z", "assistant", "output_text", "done");
+    let mut append = File::options().append(true).open(&path).unwrap();
+    writeln!(append, "{reply}").unwrap();
+    let grown = stat();
+    let later = read(&reader, &grown, first.position).unwrap();
+    assert_eq!(
+        later.messages.iter().map(describe).collect::<Vec<_>>(),
+        ["agent text"],
+        "the record after the blank line is read, not skimmed"
+    );
+    let MessageKind::Text { text, .. } = &later.messages[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(text, "done");
+    assert_eq!(later.messages[0].order, 1);
+    assert_eq!(later.position.offset, grown.size);
+}
+
+#[test]
 fn a_corrupt_or_truncated_codex_rollout_is_unreadable_without_stopping_the_listing() {
     let dir = store_copy();
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let files = listed(&reader, dir.path());
     let truncated = files[EXEC].path.clone();
     let corrupt = files[MCP].path.clone();
@@ -1059,10 +1079,10 @@ fn a_generated_9_mb_codex_rollout_with_a_2_mb_line_reads() {
     )
     .unwrap();
     let id = "c0de0000-0000-7000-8000-00000000f00d";
-    let plain = session_file(id, path);
+    let plain = SessionFile::stat(SOURCE, id, path, false).unwrap().unwrap();
     assert!(plain.size > 9 * 1024 * 1024);
 
-    let reader = CodexReader::new();
+    let reader = CodexReader::default();
     let got = read_whole(&reader, &plain);
     assert_eq!(got.messages.len() as u64, turns * 5);
     assert_eq!(got.report, ReadReport::default());
@@ -1087,6 +1107,8 @@ fn a_generated_9_mb_codex_rollout_with_a_2_mb_line_reads() {
         }
     );
 
-    let compressed = session_file(id, compressed_path);
+    let compressed = SessionFile::stat(SOURCE, id, compressed_path, true)
+        .unwrap()
+        .unwrap();
     assert_eq!(read_whole(&reader, &compressed), got);
 }

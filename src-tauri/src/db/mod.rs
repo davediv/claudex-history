@@ -9,6 +9,7 @@
 mod content;
 pub mod migrations;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,8 +22,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Message, MessageKind, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates,
-    TokenCounts, Usage,
+    Message, Session, SessionKind, Source, SubagentLink, Timestamp, TitleCandidates, TokenCounts,
+    Usage,
 };
 use crate::reader::{Position, ReadReport, SessionFile};
 
@@ -146,6 +147,7 @@ pub struct StoredSession {
 }
 
 /// A store as the index records it.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredStore {
     /// The source whose sessions it holds.
@@ -201,8 +203,8 @@ pub struct ReadState {
 pub struct RecordedRead<'a> {
     /// The session as now known, every read so far folded together.
     pub session: &'a Session,
-    /// The store its file was listed in.
-    pub store_row: Option<i64>,
+    /// The row of the store its file was listed in.
+    pub store_row: i64,
     /// The file it was read from.
     pub file: &'a SessionFile,
     /// The messages this read found.
@@ -388,6 +390,7 @@ impl Index {
     }
 
     /// Every store recorded, by source and folder.
+    #[cfg(test)]
     pub fn stores(&self) -> Result<Vec<StoredStore>, DbError> {
         let mut statement = self.conn.prepare_cached(
             "SELECT source, path, origin, state, session_count FROM stores ORDER BY source, path",
@@ -419,18 +422,17 @@ impl Index {
         Ok(())
     }
 
-    /// How far the session `id` from `source` has been read, and from which
-    /// file, if it is indexed.
-    pub fn read_state(&self, source: &Source, id: &str) -> Result<Option<ReadState>, DbError> {
-        let found = self
-            .conn
-            .prepare_cached(
-                "SELECT id, file_path, file_size, file_modified, read_offset, next_order,
-                    unrecognised_count, malformed_count
-                FROM sessions WHERE source = ?1 AND session_id = ?2",
-            )?
-            .query_row(params![source.id(), id], |row| {
-                let file = match (row.get(1)?, row.get(2)?, row.get(3)?) {
+    /// How far each indexed session from `source` has been read, and from
+    /// which file, by session id.
+    pub fn read_states(&self, source: &Source) -> Result<HashMap<String, ReadState>, DbError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT session_id, id, file_path, file_size, file_modified, read_offset,
+                next_order, unrecognised_count, malformed_count
+            FROM sessions WHERE source = ?1",
+        )?;
+        let states = statement
+            .query_map([source.id()], |row| {
+                let file = match (row.get(2)?, row.get(3)?, row.get(4)?) {
                     (Some(path), Some(size), Some(modified)) => Some(FileStamp {
                         path,
                         size,
@@ -438,21 +440,34 @@ impl Index {
                     }),
                     _ => None,
                 };
-                Ok(ReadState {
-                    row_id: row.get(0)?,
+                let state = ReadState {
+                    row_id: row.get(1)?,
                     file,
                     position: Position {
-                        offset: row.get(4)?,
-                        next_order: row.get(5)?,
+                        offset: row.get(5)?,
+                        next_order: row.get(6)?,
                     },
                     report: ReadReport {
-                        unrecognised: row.get(6)?,
-                        malformed: row.get(7)?,
+                        unrecognised: row.get(7)?,
+                        malformed: row.get(8)?,
                     },
-                })
-            })
-            .optional()?;
-        Ok(found)
+                };
+                Ok((row.get(0)?, state))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(states)
+    }
+
+    /// Sets a session's custom and generated titles to `titles`, the ones its
+    /// source keeps outside its file (see
+    /// [`Reader::titles`](crate::reader::Reader::titles)).
+    pub fn set_titles(&self, row_id: i64, titles: &TitleCandidates) -> Result<(), DbError> {
+        self.conn
+            .prepare_cached(
+                "UPDATE sessions SET custom_title = ?2, generated_title = ?3 WHERE id = ?1",
+            )?
+            .execute(params![row_id, titles.custom, titles.generated])?;
+        Ok(())
     }
 
     /// Records one read of a session file in one transaction: the session as
@@ -632,7 +647,7 @@ fn insert_messages(
             message.time.map(|time| time.timestamp_millis()),
             to_text(&message.author),
             message.context.as_ref().map(to_text),
-            kind_name(&message.kind),
+            message.kind.tag(),
             message.abandoned,
             content,
             compressed,
@@ -716,17 +731,6 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         state: from_text(row.get(4)?)?,
         project_id: row.get(5)?,
     })
-}
-
-fn kind_name(kind: &MessageKind) -> &'static str {
-    match kind {
-        MessageKind::Text { .. } => "text",
-        MessageKind::Thinking { .. } => "thinking",
-        MessageKind::ToolCall(_) => "toolCall",
-        MessageKind::ToolResult(_) => "toolResult",
-        MessageKind::Marker(_) => "marker",
-        MessageKind::Unrecognised(_) => "unrecognised",
-    }
 }
 
 /// A fieldless enum as the string it crosses the bridge as.

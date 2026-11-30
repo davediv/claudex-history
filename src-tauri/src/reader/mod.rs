@@ -12,15 +12,19 @@ mod lines;
 #[cfg(test)]
 mod sample;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
+use std::fs::{self, DirEntry};
 use std::io;
-use std::ops::AddAssign;
+use std::ops::{AddAssign, ControlFlow};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    Message, MessageKind, Session, Source, Timestamp, UnrecognisedReason, pair_tool_results,
+    Message, MessageKind, Session, Source, Timestamp, TitleCandidates, UnrecognisedReason,
+    pair_tool_results,
 };
 
 /// Reads one source's session files into the model.
@@ -36,7 +40,7 @@ pub trait Reader: Send + Sync {
     fn name(&self) -> &str;
 
     /// Whether `folder` holds this source's session files, laid out as a store
-    /// or flat (D-67).
+    /// or flat (D-67); `false` when it is missing or is a file.
     fn recognises(&self, folder: &Path) -> Result<bool, ReadError>;
 
     /// The sessions in `folder`, found without reading their records. Each
@@ -54,6 +58,14 @@ pub trait Reader: Send + Sync {
     /// line that is not a record, become unrecognised messages, and neither
     /// stops the read (D-78, NFR-08). Callers go through [`read`].
     fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError>;
+
+    /// The titles the source keeps for a session outside its file, such as
+    /// Codex's index files (D-76): they can change while the file does not.
+    /// `None` when the source keeps none, so every title is in the file and
+    /// comes with [`translate`](Reader::translate).
+    fn titles(&self, _file: &SessionFile) -> Option<TitleCandidates> {
+        None
+    }
 }
 
 /// What a reader translated from a session file, before the shared rules.
@@ -105,12 +117,154 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
+    /// The session file at `path`, as it is on disk now; `None` when it is
+    /// not a file, or has gone since it was found.
+    pub fn stat(
+        source: Source,
+        id: impl Into<String>,
+        path: PathBuf,
+        compressed: bool,
+    ) -> Result<Option<Self>, ReadError> {
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            Ok(_) => return Ok(None),
+            Err(gone) if gone.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(other) => return Err(ReadError::new(path, other)),
+        };
+        let modified = metadata
+            .modified()
+            .map_err(|error| ReadError::new(&path, error))?;
+        Ok(Some(Self {
+            source,
+            id: id.into(),
+            path,
+            size: metadata.len(),
+            modified: Timestamp::from(modified),
+            compressed,
+        }))
+    }
+
     /// Whether this copy of a session wins over `other`, a copy of the same
     /// session found elsewhere: the plain copy over a compressed one, then
     /// the newest (D-75).
     pub fn is_preferred_to(&self, other: &SessionFile) -> bool {
         (!self.compressed, self.modified) > (!other.compressed, other.modified)
     }
+}
+
+/// Keeps one copy of each session among `items`: the one
+/// [preferred](SessionFile::is_preferred_to) (D-75). `file` finds an item's
+/// session file. The kept items stay in the order each session was first
+/// met.
+pub fn keep_preferred<T>(
+    items: impl IntoIterator<Item = T>,
+    file: impl Fn(&T) -> &SessionFile,
+) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
+    let mut at: HashMap<(Source, String), usize> = HashMap::new();
+    for item in items {
+        let found = file(&item);
+        match at.entry((found.source.clone(), found.id.clone())) {
+            Entry::Occupied(slot) => {
+                let index = *slot.get();
+                if found.is_preferred_to(file(&kept[index])) {
+                    kept[index] = item;
+                }
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(kept.len());
+                kept.push(item);
+            }
+        }
+    }
+    kept
+}
+
+/// Called with each session file a listing finds, until it breaks.
+pub type Visit<'a> = dyn FnMut(SessionFile) -> ControlFlow<()> + 'a;
+
+/// Whether `walk`, a reader's listing, finds any session file; it stops at
+/// the first.
+pub fn finds_any(
+    walk: impl FnOnce(&mut Visit<'_>) -> Result<(), ReadError>,
+) -> Result<bool, ReadError> {
+    let mut found = false;
+    walk(&mut |_| {
+        found = true;
+        ControlFlow::Break(())
+    })?;
+    Ok(found)
+}
+
+/// Every session file `walk`, a reader's listing, finds, each session once
+/// (D-75), in the order each session was first found.
+pub fn find_all(
+    walk: impl FnOnce(&mut Visit<'_>) -> Result<(), ReadError>,
+) -> Result<Vec<SessionFile>, ReadError> {
+    let mut found = Vec::new();
+    walk(&mut |file| {
+        found.push(file);
+        ControlFlow::Continue(())
+    })?;
+    Ok(keep_preferred(found, |file| file))
+}
+
+/// Whether `folder` is a folder there to list: `false` when it is missing or
+/// is a file, as [`Reader::recognises`] reports them.
+pub fn is_folder(folder: &Path) -> Result<bool, ReadError> {
+    match fs::metadata(folder) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(missing)
+            if matches!(
+                missing.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(other) => Err(ReadError::new(folder, other)),
+    }
+}
+
+/// The entries of `folder`, in name order. A folder that is not there is an
+/// error when `required`, and otherwise has no entries, as a subfolder that
+/// has gone while listing.
+pub fn sorted_entries(folder: &Path, required: bool) -> Result<Vec<DirEntry>, ReadError> {
+    let error = |error| ReadError::new(folder, error);
+    let read = match fs::read_dir(folder) {
+        Err(gone) if !required && gone.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        read => read.map_err(error)?,
+    };
+    let mut entries = read.collect::<Result<Vec<_>, _>>().map_err(error)?;
+    entries.sort_by_key(DirEntry::file_name);
+    Ok(entries)
+}
+
+/// The string at `key` in a JSON object, if it is one.
+pub fn str_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str()
+}
+
+/// A session file's name without its extension, and whether it is stored
+/// compressed: `<stem>.jsonl` or `<stem>.jsonl.zst` (D-46). `None` for any
+/// other file.
+pub fn transcript_name(name: &str) -> Option<(&str, bool)> {
+    match name.strip_suffix(".jsonl.zst") {
+        Some(stem) => Some((stem, true)),
+        None => Some((name.strip_suffix(".jsonl")?, false)),
+    }
+}
+
+/// Whether `text` is a UUID in its usual hyphenated form, as both sources
+/// name their sessions.
+pub fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(index, c)| match index {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 /// Where a read of a session file starts, and where the next one resumes.
@@ -234,26 +388,56 @@ impl std::error::Error for ReadError {
 mod tests {
     use super::*;
     use crate::model::{
-        Author, ContextKind, SessionKind, TokenCounts, ToolCall, ToolName, ToolResult, ToolStatus,
-        Unrecognised, Usage,
+        Author, ContextKind, SessionKind, TokenCounts, ToolCall, ToolName, ToolOutput, ToolResult,
+        ToolStatus, Usage,
     };
 
-    use crate::test_support::{TEST, at, output};
+    use crate::test_support::{TEST, at};
 
     fn text(author: Author, body: &str) -> Message {
         crate::test_support::text_at("10:00:00", author, body)
     }
 
     fn unrecognised(reason: UnrecognisedReason, raw: &str) -> Message {
-        Message::new(
-            None,
-            Author::Context,
-            MessageKind::Unrecognised(Unrecognised {
-                reason,
-                record_type: None,
-                raw: raw.into(),
-            }),
-        )
+        Message::unrecognised(None, reason, None, raw.into())
+    }
+
+    fn file(id: &str, path: &str, compressed: bool, modified: &str) -> SessionFile {
+        SessionFile {
+            source: TEST,
+            id: id.into(),
+            path: path.into(),
+            size: 1,
+            modified: at(modified),
+            compressed,
+        }
+    }
+
+    #[test]
+    fn one_copy_of_each_model_session_is_kept_the_plain_newest_winning() {
+        let files = vec![
+            file("s1", "/a/s1.jsonl.zst", true, "10:00:09"),
+            file("s2", "/a/s2.jsonl", false, "10:00:00"),
+            file("s1", "/b/s1.jsonl", false, "10:00:01"),
+            file("s2", "/b/s2.jsonl", false, "10:00:05"),
+            file("s1", "/c/s1.jsonl", false, "10:00:00"),
+        ];
+        let kept: Vec<String> = keep_preferred(files, |file| file)
+            .into_iter()
+            .map(|file| file.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, ["/b/s1.jsonl", "/b/s2.jsonl"]);
+    }
+
+    #[test]
+    fn model_session_file_names_and_ids_are_recognised() {
+        assert_eq!(transcript_name("s1.jsonl"), Some(("s1", false)));
+        assert_eq!(transcript_name("s1.jsonl.zst"), Some(("s1", true)));
+        assert_eq!(transcript_name("s1.json"), None);
+        assert!(is_uuid("c1a0de00-0000-4000-8000-000000000001"));
+        assert!(!is_uuid("c1a0de00-0000-4000-8000-00000000000"));
+        assert!(!is_uuid("c1a0de00_0000-4000-8000-000000000001"));
+        assert!(!is_uuid("g1a0de00-0000-4000-8000-000000000001"));
     }
 
     #[test]
@@ -274,7 +458,7 @@ mod tests {
             Author::Agent,
             MessageKind::ToolResult(ToolResult {
                 call_id: "call-1".into(),
-                output: output(ToolStatus::Succeeded, "3 pass"),
+                output: ToolOutput::text(ToolStatus::Succeeded, "3 pass"),
             }),
         );
         let from = Position {

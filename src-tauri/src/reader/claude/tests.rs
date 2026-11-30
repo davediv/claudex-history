@@ -18,7 +18,8 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    GENERATED_FOLDER, GeneratedSession, MemoryUse, copy_tree, fixtures, measure_memory, snapshot,
+    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MemoryUse, copy_tree, expected,
+    expected_sessions, fixtures, measure_memory, serde_name, set_modified, snapshot,
     write_claude_session,
 };
 
@@ -37,19 +38,6 @@ const MB: usize = 1024 * 1024;
 /// The fixture Claude Code store.
 fn store() -> PathBuf {
     fixtures().join("claude")
-}
-
-/// The figures the fixture README gives for each Claude Code session.
-fn figures() -> Vec<Value> {
-    let path = fixtures().join("expected.json");
-    let expected: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    expected["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|session| session["source"] == "claudeCode")
-        .cloned()
-        .collect()
 }
 
 fn listed(folder: &Path) -> Vec<SessionFile> {
@@ -74,30 +62,6 @@ fn text_of(message: &Message) -> &str {
         MessageKind::ToolCall(call) => call.target.as_deref().unwrap_or_default(),
         MessageKind::ToolResult(result) => &result.output.text,
         MessageKind::Unrecognised(record) => &record.raw,
-    }
-}
-
-fn is_malformed(message: &Message) -> bool {
-    matches!(&message.kind, MessageKind::Unrecognised(record) if record.reason == UnrecognisedReason::Malformed)
-}
-
-/// The kind's tag, as the fixture figures name it.
-fn kind_tag(message: &Message) -> &'static str {
-    match message.kind {
-        MessageKind::Text { .. } => "text",
-        MessageKind::Thinking { .. } => "thinking",
-        MessageKind::ToolCall(_) => "toolCall",
-        MessageKind::ToolResult(_) => "toolResult",
-        MessageKind::Marker(_) => "marker",
-        MessageKind::Unrecognised(_) => "unrecognised",
-    }
-}
-
-fn author_tag(author: Author) -> &'static str {
-    match author {
-        Author::Person => "person",
-        Author::Agent => "agent",
-        Author::Context => "context",
     }
 }
 
@@ -131,9 +95,7 @@ fn tokens_by_model(session: &Session) -> BTreeMap<String, Value> {
 
 /// A Claude Code project folder in a temporary store.
 fn project(store: &Path) -> PathBuf {
-    let project = store
-        .join("projects")
-        .join("-tmp-claudex-fixtures-scratch-notes");
+    let project = store.join("projects").join(GENERATED_PROJECT);
     fs::create_dir_all(&project).unwrap();
     project
 }
@@ -158,7 +120,7 @@ fn transcript(store: &Path, id: &str, records: &[Value]) -> SessionFile {
 fn record(kind: &str, uuid: &str, parent: Option<&str>, fields: Value) -> Value {
     let mut record = json!({
         "parentUuid": parent,
-        "cwd": "/tmp/claudex-fixtures/scratch-notes",
+        "cwd": GENERATED_FOLDER,
         "sessionId": "c1a0de00-0000-4000-8000-0000000000a1",
         "version": "2.1.332",
         "gitBranch": "main",
@@ -194,7 +156,7 @@ fn tool_result(uuid: &str, parent: &str, call: &str, text: &str) -> Value {
 
 #[test]
 fn every_claude_fixture_session_reads_to_its_expected_figures() {
-    let figures = figures();
+    let figures = expected_sessions(Some(SOURCE.id()));
     assert_eq!(figures.len(), 11);
     for figure in &figures {
         let key = figure["key"].as_str().unwrap();
@@ -202,11 +164,7 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
         let read = read_whole(&file);
         let session = &read.session;
 
-        assert_eq!(
-            serde_json::to_value(session.kind).unwrap(),
-            figure["kind"],
-            "{key} kind"
-        );
+        assert_eq!(serde_name(session.kind), figure["kind"], "{key} kind");
         assert_eq!(
             session.title().as_deref(),
             figure["title"].as_str(),
@@ -247,7 +205,7 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
 
         // The figures count messages without malformed lines, which the
         // reader keeps as unrecognised messages so they can be counted.
-        let messages: Vec<&Message> = read.messages.iter().filter(|m| !is_malformed(m)).collect();
+        let messages: Vec<&Message> = read.messages.iter().filter(|m| !m.is_malformed()).collect();
         let expected = &figure["messages"];
         assert_eq!(
             messages.len() as u64,
@@ -257,12 +215,12 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
         for tag in ["person", "agent", "context"] {
             let count = messages
                 .iter()
-                .filter(|m| author_tag(m.author) == tag)
+                .filter(|m| serde_name(m.author) == tag)
                 .count();
             assert_eq!(json!(count), expected[tag], "{key} {tag} messages");
         }
         for tag in ["text", "thinking", "toolCall", "marker", "unrecognised"] {
-            let count = messages.iter().filter(|m| kind_tag(m) == tag).count();
+            let count = messages.iter().filter(|m| m.kind.tag() == tag).count();
             assert_eq!(json!(count), expected[tag], "{key} {tag} messages");
         }
         let abandoned = messages.iter().filter(|m| m.abandoned).count();
@@ -318,13 +276,13 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
 fn the_claude_fixture_store_lists_each_session_once_with_its_kind() {
     let files = listed(&store());
     let ids: HashSet<&str> = files.iter().map(|file| file.id.as_str()).collect();
-    let figures = figures();
-    let expected: HashSet<&str> = figures
+    let figures = expected_sessions(Some(SOURCE.id()));
+    let expected_ids: HashSet<&str> = figures
         .iter()
         .map(|figure| figure["id"].as_str().unwrap())
         .collect();
     assert_eq!(files.len(), 11);
-    assert_eq!(ids, expected);
+    assert_eq!(ids, expected_ids);
     assert!(
         files
             .iter()
@@ -340,18 +298,10 @@ fn the_claude_fixture_store_lists_each_session_once_with_its_kind() {
     let mut kinds = BTreeMap::new();
     for file in &files {
         *kinds
-            .entry(
-                serde_json::to_value(read_whole(file).session.kind)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            )
+            .entry(serde_name(read_whole(file).session.kind))
             .or_insert(0) += 1;
     }
-    let expected: Value =
-        serde_json::from_slice(&fs::read(store().join("../expected.json")).unwrap()).unwrap();
-    let counts = &expected["sessionCounts"]["claudeCode"];
+    let counts = &expected()["sessionCounts"][SOURCE.id()];
     for kind in ["mine", "headless", "subagent"] {
         assert_eq!(
             json!(kinds.get(kind).copied().unwrap_or(0)),
@@ -366,10 +316,10 @@ fn the_claude_fixture_store_lists_each_session_once_with_its_kind() {
 #[test]
 fn a_claude_session_reads_prompts_replies_thinking_tools_and_images_in_recorded_order() {
     let read = read_whole(&fixture(MAIN));
-    let shape: Vec<(&str, &str)> = read
+    let shape: Vec<(String, &str)> = read
         .messages
         .iter()
-        .map(|m| (author_tag(m.author), kind_tag(m)))
+        .map(|m| (serde_name(m.author), m.kind.tag()))
         .collect();
     assert_eq!(
         shape,
@@ -390,6 +340,7 @@ fn a_claude_session_reads_prompts_replies_thinking_tools_and_images_in_recorded_
             ("person", "text"),
             ("agent", "text"),
         ]
+        .map(|(author, kind)| (author.to_owned(), kind))
     );
     let orders: Vec<u64> = read.messages.iter().map(|m| m.order).collect();
     assert_eq!(orders, (0..15).collect::<Vec<u64>>());
@@ -687,10 +638,10 @@ fn a_claude_sessions_kind_follows_its_first_entrypoint() {
 #[test]
 fn claude_context_is_never_the_persons_and_a_compaction_is_a_marker_with_its_summary() {
     let read = read_whole(&fixture(CONTEXT));
-    let labelled: Vec<(&str, Option<ContextKind>, &str)> = read
+    let labelled: Vec<(String, Option<ContextKind>, &str)> = read
         .messages
         .iter()
-        .map(|m| (author_tag(m.author), m.context, kind_tag(m)))
+        .map(|m| (serde_name(m.author), m.context, m.kind.tag()))
         .collect();
     use ContextKind::*;
     assert_eq!(
@@ -714,6 +665,7 @@ fn claude_context_is_never_the_persons_and_a_compaction_is_a_marker_with_its_sum
             ("agent", None, "toolCall"),
             ("agent", None, "text"),
         ]
+        .map(|(author, context, kind)| (author.to_owned(), context, kind))
     );
     let typed: Vec<&str> = read
         .messages
@@ -891,10 +843,7 @@ fn claude_folders_come_from_the_records_not_the_store_folder_name() {
     );
     assert_eq!(
         read.session.folders,
-        [
-            "/tmp/claudex-fixtures/harbor-cli",
-            "/tmp/claudex-fixtures/scratch-notes"
-        ]
+        ["/tmp/claudex-fixtures/harbor-cli", GENERATED_FOLDER]
     );
     assert_eq!(
         read.session.branch.as_deref(),
@@ -925,10 +874,10 @@ fn claude_folders_come_from_the_records_not_the_store_folder_name() {
 #[test]
 fn a_rewound_claude_prompt_keeps_both_attempts_with_the_abandoned_one_flagged() {
     let read = read_whole(&fixture(REWIND));
-    let shape: Vec<(&str, bool, &str)> = read
+    let shape: Vec<(String, bool, &str)> = read
         .messages
         .iter()
-        .map(|m| (author_tag(m.author), m.abandoned, text_of(m)))
+        .map(|m| (serde_name(m.author), m.abandoned, text_of(m)))
         .collect();
     assert_eq!(shape.len(), 8);
     let flagged: Vec<usize> = shape
@@ -941,7 +890,7 @@ fn a_rewound_claude_prompt_keeps_both_attempts_with_the_abandoned_one_flagged() 
     assert_eq!(
         shape[3],
         (
-            "person",
+            "person".to_owned(),
             true,
             "Use the juniperanvil index for created dates"
         )
@@ -949,7 +898,7 @@ fn a_rewound_claude_prompt_keeps_both_attempts_with_the_abandoned_one_flagged() 
     assert_eq!(shape[4].0, "agent");
     assert_eq!(
         shape[5],
-        ("person", false, "Filter by updated date instead")
+        ("person".to_owned(), false, "Filter by updated date instead")
     );
     assert_eq!(read.messages[0].context, Some(ContextKind::SystemReminder));
 }
@@ -989,7 +938,7 @@ fn only_the_records_of_a_rewound_claude_attempt_are_flagged_among_lines_that_are
     let flags: Vec<(bool, bool)> = read
         .messages
         .iter()
-        .map(|m| (is_malformed(m), m.abandoned))
+        .map(|m| (m.is_malformed(), m.abandoned))
         .collect();
     assert_eq!(
         flags,
@@ -1090,7 +1039,11 @@ fn claude_plumbing_is_skipped_and_unknown_and_malformed_records_are_kept_and_cou
     assert_eq!(unknown.1.raw, lines[22], "kept exactly as recorded");
     assert_eq!(unknown.0.author, Author::Context);
     assert!(unknown.0.time.is_some());
-    let malformed = read.messages.iter().position(is_malformed).unwrap();
+    let malformed = read
+        .messages
+        .iter()
+        .position(Message::is_malformed)
+        .unwrap();
     let MessageKind::Unrecognised(record) = &read.messages[malformed].kind else {
         unreachable!()
     };
@@ -1202,7 +1155,7 @@ fn a_claude_session_read_as_it_grows_adds_up_to_one_whole_read() {
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("claude");
     copy_tree(&store().join("projects"), &copy.join("projects"));
-    for figure in figures() {
+    for figure in expected_sessions(Some(SOURCE.id())) {
         let id = figure["id"].as_str().unwrap();
         if id == LARGE {
             continue;
@@ -1262,7 +1215,7 @@ fn a_claude_session_read_as_it_grows_adds_up_to_one_whole_read() {
                 read.messages
                     .iter()
                     .filter(|m| !matches!(m.kind, MessageKind::ToolResult(_)))
-                    .map(|m| (m.author, kind_tag(m), text_of(m).to_owned()))
+                    .map(|m| (m.author, m.kind.tag(), text_of(m).to_owned()))
                     .collect()
             };
             let mut parts = entries(&first);
@@ -1403,12 +1356,7 @@ fn the_plain_newest_copy_of_a_claude_session_is_listed_once() {
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join(name);
         fs::write(&path, bytes).unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(base - Duration::from_secs(age))
-            .unwrap();
+        set_modified(&path, base - Duration::from_secs(age));
         path
     };
     put("a-older", format!("{PRINT}.jsonl"), contents.clone(), 60);

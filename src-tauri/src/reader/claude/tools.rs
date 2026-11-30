@@ -7,27 +7,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::model::{DiffHunk, DiffLine, FileChange, FileEdit, Image, ToolName};
+use crate::reader::str_at;
 
-/// The tool a Claude Code tool name stands for. Built-in tools are mapped by
-/// name; MCP tools (`mcp__<server>__<tool>`) and anything else are
-/// [`ToolName::Other`].
-pub(super) fn tool_name(name: &str) -> ToolName {
-    match name {
-        "Read" => ToolName::Read,
-        "Write" => ToolName::Write,
-        "Edit" | "MultiEdit" | "NotebookEdit" => ToolName::Edit,
-        "Bash" => ToolName::Command,
-        "Glob" | "Grep" | "LS" => ToolName::Search,
-        "WebFetch" | "web_fetch" => ToolName::WebFetch,
-        "WebSearch" | "web_search" => ToolName::WebSearch,
-        // `Task` is the name the Agent tool had before it was renamed.
-        "Agent" | "Task" => ToolName::Agent,
-        "TodoWrite" | "TaskCreate" | "TaskUpdate" | "ExitPlanMode" => ToolName::Plan,
-        _ => ToolName::Other,
-    }
-}
-
-/// The input field that says what a tool acted on.
+/// The input fields that may say what a tool with no field of its own acted
+/// on.
 const TARGET_FIELDS: &[&str] = &[
     "file_path",
     "notebook_path",
@@ -39,47 +22,56 @@ const TARGET_FIELDS: &[&str] = &[
     "description",
 ];
 
+/// The tool a Claude Code tool name stands for, and the input fields that
+/// may say what a call to it acted on, the first the input has winning.
+/// Built-in tools are mapped by name, each with the one field it names its
+/// target by when it has one; MCP tools (`mcp__<server>__<tool>`) and
+/// anything else are [`ToolName::Other`]. A tool with no field of its own is
+/// read for any of [`TARGET_FIELDS`].
+fn tool(name: &str) -> (ToolName, &'static [&'static str]) {
+    match name {
+        "Read" => (ToolName::Read, &["file_path"]),
+        "Write" => (ToolName::Write, &["file_path"]),
+        "Edit" | "MultiEdit" => (ToolName::Edit, &["file_path"]),
+        "NotebookEdit" => (ToolName::Edit, &["notebook_path"]),
+        "Bash" => (ToolName::Command, &["command"]),
+        "Glob" | "Grep" => (ToolName::Search, &["pattern"]),
+        "LS" => (ToolName::Search, &["path"]),
+        "WebFetch" | "web_fetch" => (ToolName::WebFetch, &["url"]),
+        "WebSearch" | "web_search" => (ToolName::WebSearch, &["query"]),
+        // `Task` is the name the Agent tool had before it was renamed.
+        "Agent" | "Task" => (ToolName::Agent, &["description"]),
+        "TodoWrite" | "TaskCreate" | "TaskUpdate" | "ExitPlanMode" => {
+            (ToolName::Plan, TARGET_FIELDS)
+        }
+        _ => (ToolName::Other, TARGET_FIELDS),
+    }
+}
+
+/// The tool a Claude Code tool name stands for (see [`tool`]).
+pub(super) fn tool_name(name: &str) -> ToolName {
+    tool(name).0
+}
+
 /// What a call to tool `name` with `input` acted on: the field each built-in
 /// tool names it by, else the first of [`TARGET_FIELDS`] the input has.
 pub(super) fn target<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
-    let field = match name {
-        "Read" | "Write" | "Edit" | "MultiEdit" => "file_path",
-        "NotebookEdit" => "notebook_path",
-        "Bash" => "command",
-        "Glob" | "Grep" => "pattern",
-        "LS" => "path",
-        "WebFetch" | "web_fetch" => "url",
-        "WebSearch" | "web_search" => "query",
-        "Agent" | "Task" => "description",
-        _ => {
-            return TARGET_FIELDS
-                .iter()
-                .find_map(|field| input.get(field).and_then(Value::as_str));
-        }
-    };
-    input.get(field).and_then(Value::as_str)
+    tool(name).1.iter().find_map(|field| str_at(input, field))
 }
 
 /// The files a call to tool `name` with `input` changes, as its input
 /// describes them: an Edit's replaced lines, or every line a Write puts in a
 /// file. The call's result, when read with it, refines them ([`refine`]).
 pub(super) fn edits(name: &str, input: &Value) -> Vec<FileEdit> {
-    let Some(path) = input.get("file_path").and_then(Value::as_str) else {
+    let Some(path) = str_at(input, "file_path") else {
         return Vec::new();
-    };
-    let text = |field: &str, value: &Value| {
-        value
-            .get(field)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
     };
     let (change, hunks) = match name {
         "Edit" => (
             FileChange::Modified,
             vec![replacement(
-                &text("old_string", input),
-                &text("new_string", input),
+                str_at(input, "old_string").unwrap_or_default(),
+                str_at(input, "new_string").unwrap_or_default(),
             )],
         ),
         "MultiEdit" => (
@@ -91,7 +83,10 @@ pub(super) fn edits(name: &str, input: &Value) -> Vec<FileEdit> {
                     edits
                         .iter()
                         .map(|edit| {
-                            replacement(&text("old_string", edit), &text("new_string", edit))
+                            replacement(
+                                str_at(edit, "old_string").unwrap_or_default(),
+                                str_at(edit, "new_string").unwrap_or_default(),
+                            )
                         })
                         .collect()
                 })
@@ -102,7 +97,8 @@ pub(super) fn edits(name: &str, input: &Value) -> Vec<FileEdit> {
             vec![DiffHunk {
                 old_start: None,
                 new_start: Some(1),
-                lines: text("content", input)
+                lines: str_at(input, "content")
+                    .unwrap_or_default()
                     .lines()
                     .map(|line| DiffLine::Added(line.to_owned()))
                     .collect(),
@@ -232,12 +228,12 @@ pub(super) fn output(content: Value) -> (String, Vec<Image>) {
 /// An `image` block: base64 data held in the session, or an address that is
 /// never fetched.
 pub(super) fn image(block: &Value) -> Option<Image> {
-    if block.get("type").and_then(Value::as_str) != Some("image") {
+    if str_at(block, "type") != Some("image") {
         return None;
     }
     let source = block.get("source")?;
-    let field = |name: &str| source.get(name).and_then(Value::as_str).map(str::to_owned);
-    match source.get("type").and_then(Value::as_str) {
+    let field = |name: &str| str_at(source, name).map(str::to_owned);
+    match str_at(source, "type") {
         Some("base64") => Some(Image::Inline {
             media_type: field("media_type")?,
             data: field("data")?,
@@ -251,9 +247,13 @@ pub(super) fn image(block: &Value) -> Option<Image> {
 /// large for it, followed by where the output was stored and a preview.
 const STORED_OUTPUT: &str = "<persisted-output>";
 
+/// The folder in a session's folder that holds its stored tool outputs.
+const TOOL_RESULTS: &str = "tool-results";
+
 /// The full output a [`STORED_OUTPUT`] wrapper stands for, read from the
-/// session's `tool-results/` folder; `None` when `text` is not a wrapper or
-/// the file cannot be read, so the wrapper is kept.
+/// [`TOOL_RESULTS`] folder of the session folder `session`; `None` when
+/// `text` is not a wrapper or the file cannot be read, so the wrapper is
+/// kept.
 ///
 /// The recorded path names the store the session was written in, which may
 /// have moved since (D-45), so only its file name is used: the one in
@@ -263,7 +263,7 @@ pub(super) fn stored_output(
     text: &str,
     call_id: &str,
     recorded_path: Option<&str>,
-    folder: &Path,
+    session: &Path,
 ) -> Option<String> {
     if !text.trim_start().starts_with(STORED_OUTPUT) {
         return None;
@@ -280,7 +280,7 @@ pub(super) fn stored_output(
         .and_then(file_name)
         .or_else(|| saved_to.and_then(file_name))
         .unwrap_or_else(|| format!("{call_id}.txt").into());
-    let bytes = fs::read(folder.join(name)).ok()?;
+    let bytes = fs::read(session.join(TOOL_RESULTS).join(name)).ok()?;
     Some(match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
@@ -394,7 +394,12 @@ mod tests {
     #[test]
     fn a_claude_stored_output_is_found_by_file_name_beside_the_transcript() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("toolu_1.txt"), "full output").unwrap();
+        fs::create_dir(dir.path().join(TOOL_RESULTS)).unwrap();
+        fs::write(
+            dir.path().join(TOOL_RESULTS).join("toolu_1.txt"),
+            "full output",
+        )
+        .unwrap();
         let wrapper = "<persisted-output>\nOutput too large (1KB). Full output saved to: \
                        /elsewhere/.claude/projects/p/s/tool-results/toolu_1.txt\n\nPreview…";
         assert_eq!(

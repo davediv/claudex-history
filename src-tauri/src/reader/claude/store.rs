@@ -13,15 +13,15 @@
 //! rollout (`rollout-<time>-<id>.jsonl`). A transcript may also be stored
 //! zstd-compressed, as a backup might hold it (D-46, D-75).
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::fs;
-use std::io;
+use std::fs::DirEntry;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use super::SOURCE;
-use crate::model::Timestamp;
-use crate::reader::{ReadError, SessionFile};
+use crate::reader::{
+    ReadError, SessionFile, Visit, find_all, finds_any, is_folder, is_uuid, sorted_entries,
+    transcript_name,
+};
 
 /// The folder of a store that holds its sessions.
 const PROJECTS: &str = "projects";
@@ -32,22 +32,25 @@ const SUBAGENTS: &str = "subagents";
 /// The prefix of a subagent transcript's file name.
 const AGENT: &str = "agent-";
 
-/// The file names a transcript is stored under, and whether each is
-/// compressed.
-const TRANSCRIPT: [(&str, bool); 2] = [(".jsonl", false), (".jsonl.zst", true)];
-
 /// Where the files that belong with one transcript are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Layout {
-    /// For a subagent transcript, the id of the session it belongs to, from
-    /// the `<session id>/subagents/` folder it is in.
+    /// The session's own folder, `<session id>/`, beside its transcript:
+    /// it holds the session's stored tool outputs and its subagents.
+    pub session_folder: PathBuf,
+    /// For a transcript in a `subagents/` folder, a subagent's (D-74), the
+    /// files that tie it to its parent session.
+    pub subagent: Option<SubagentFiles>,
+}
+
+/// What ties a subagent transcript to its parent session (D-06).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SubagentFiles {
+    /// The id of the session it belongs to: the name of the session folder
+    /// its `subagents/` folder is in.
     pub parent: Option<String>,
-    /// Whether the transcript is in a `subagents/` folder (D-74).
-    pub subagent: bool,
-    /// For a subagent transcript, its metadata file.
-    pub meta: Option<PathBuf>,
-    /// The folder of the session's stored tool outputs.
-    pub tool_results: PathBuf,
+    /// Its metadata file, `agent-<agent id>.meta.json`.
+    pub meta: PathBuf,
 }
 
 impl Layout {
@@ -57,53 +60,35 @@ impl Layout {
         let stem = path
             .file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| transcript_stem(name).map(|(stem, _)| stem))
+            .and_then(|name| transcript_name(name).map(|(stem, _)| stem))
             .unwrap_or_default();
-        if folder.file_name().is_some_and(|name| name == SUBAGENTS) {
-            let session = folder.parent().unwrap_or(Path::new(""));
-            Self {
-                parent: session
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_owned),
-                subagent: true,
-                meta: Some(folder.join(format!("{stem}.meta.json"))),
-                tool_results: session.join("tool-results"),
-            }
-        } else {
-            Self {
-                parent: None,
-                subagent: false,
-                meta: None,
-                tool_results: folder.join(stem).join("tool-results"),
-            }
+        match session_above(folder) {
+            Some(session) => Self {
+                session_folder: session.to_owned(),
+                subagent: Some(SubagentFiles {
+                    parent: session
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_owned),
+                    meta: folder.join(format!("{stem}.meta.json")),
+                }),
+            },
+            None => Self {
+                session_folder: folder.join(stem),
+                subagent: None,
+            },
         }
     }
 }
 
-/// The name of a transcript file without its extension, and whether it is
-/// compressed; `None` for any other file.
-fn transcript_stem(name: &str) -> Option<(&str, bool)> {
-    TRANSCRIPT
-        .iter()
-        .find_map(|(extension, compressed)| Some((name.strip_suffix(extension)?, *compressed)))
-}
-
-/// Whether `id` is shaped like a Claude Code session id: a UUID in its
-/// hyphenated form.
-pub(super) fn is_session_id(id: &str) -> bool {
-    id.len() == 36
-        && id.char_indices().all(|(index, c)| match index {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
-
-/// A transcript found by name.
-struct Found {
-    path: PathBuf,
-    id: String,
-    compressed: bool,
+/// When `folder`, which holds a transcript, is a `subagents/` folder, the
+/// session folder it is in; `None` when it holds sessions' transcripts.
+fn session_above(folder: &Path) -> Option<&Path> {
+    if folder.file_name()? == SUBAGENTS {
+        folder.parent()
+    } else {
+        None
+    }
 }
 
 /// The folders that may hold transcripts directly: the project folders of a
@@ -113,173 +98,117 @@ struct Found {
 fn project_folders(folder: &Path) -> Result<Vec<PathBuf>, ReadError> {
     let projects = folder.join(PROJECTS);
     if projects.is_dir() {
-        return subfolders(&projects);
+        return Ok(subfolders(sorted_entries(&projects, false)?));
     }
-    let mut folders = subfolders(folder)?;
+    // The folder itself must be there: a missing folder, or a file, is an
+    // error, not an empty folder.
+    let mut folders = subfolders(sorted_entries(folder, true)?);
     folders.insert(0, folder.to_owned());
     Ok(folders)
 }
 
-/// The folders in `folder`, sorted; none when it has gone.
-fn subfolders(folder: &Path) -> Result<Vec<PathBuf>, ReadError> {
-    let mut folders: Vec<PathBuf> = entries(folder)?
+/// The paths of the folders among `entries`, in their order.
+fn subfolders(entries: Vec<DirEntry>) -> Vec<PathBuf> {
+    entries
         .into_iter()
-        .filter(|path| path.is_dir())
-        .collect();
-    folders.sort();
-    Ok(folders)
+        .filter(leads_to_folder)
+        .map(|entry| entry.path())
+        .collect()
 }
 
-/// The paths in `folder`, sorted; none when it has gone while listing.
-fn entries(folder: &Path) -> Result<Vec<PathBuf>, ReadError> {
-    let error = |error| ReadError::new(folder, error);
-    let read = match fs::read_dir(folder) {
-        Ok(read) => read,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(other) => return Err(error(other)),
-    };
-    let mut paths = Vec::new();
-    for entry in read {
-        paths.push(entry.map_err(error)?.path());
+/// Whether `entry` is a folder, or a link to one.
+fn leads_to_folder(entry: &DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(file_type) if file_type.is_symlink() => entry.path().is_dir(),
+        Ok(file_type) => file_type.is_dir(),
+        Err(_) => false,
     }
-    paths.sort();
-    Ok(paths)
 }
 
-/// Calls `found` with each transcript under `folder`, in path order, until
-/// it returns `false`. Only names are read.
-fn walk(folder: &Path, found: &mut dyn FnMut(Found) -> bool) -> Result<(), ReadError> {
-    // A missing folder, or a file, is an error, not an empty folder.
-    let metadata = fs::metadata(folder).map_err(|error| ReadError::new(folder, error))?;
-    if !metadata.is_dir() {
-        return Err(ReadError::new(
-            folder,
-            io::Error::from(io::ErrorKind::NotADirectory),
-        ));
-    }
+/// Calls `visit` with each transcript under `folder`, in path order, until
+/// it breaks. Only names and file metadata are read; a transcript that has
+/// gone since it was found is left out.
+fn walk(folder: &Path, visit: &mut Visit<'_>) -> Result<(), ReadError> {
     for project in project_folders(folder)? {
-        for path in entries(&project)? {
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        // A project folder may have gone while listing.
+        for entry in sorted_entries(&project, false)? {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
                 continue;
             };
-            if let Some((id, compressed)) = transcript_stem(name)
-                && is_session_id(id)
-                && path.is_file()
-            {
-                let id = id.to_owned();
-                if !found(Found {
-                    path,
-                    id,
-                    compressed,
-                }) {
-                    return Ok(());
+            let flow = match transcript_name(name) {
+                Some((id, compressed)) if is_uuid(id) => visit_file(&entry, id, compressed, visit)?,
+                _ if is_uuid(name) && leads_to_folder(&entry) => {
+                    visit_subagents(&entry.path(), visit)?
                 }
-            } else if is_session_id(name) && path.is_dir() {
-                for path in entries(&path.join(SUBAGENTS))? {
-                    let Some((id, compressed)) = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .and_then(transcript_stem)
-                        .and_then(|(stem, compressed)| {
-                            Some((stem.strip_prefix(AGENT)?, compressed))
-                        })
-                        .filter(|(id, _)| !id.is_empty())
-                    else {
-                        continue;
-                    };
-                    let id = id.to_owned();
-                    if path.is_file()
-                        && !found(Found {
-                            path,
-                            id,
-                            compressed,
-                        })
-                    {
-                        return Ok(());
-                    }
-                }
+                _ => ControlFlow::Continue(()),
+            };
+            if flow.is_break() {
+                return Ok(());
             }
         }
     }
     Ok(())
 }
 
+/// Calls `visit` with each subagent transcript in the `subagents/` folder
+/// of the session folder `session`, by its agent id, until it breaks. A
+/// session may have no `subagents/` folder, or it may have gone while
+/// listing.
+fn visit_subagents(session: &Path, visit: &mut Visit<'_>) -> Result<ControlFlow<()>, ReadError> {
+    for entry in sorted_entries(&session.join(SUBAGENTS), false)? {
+        let name = entry.file_name();
+        let Some((id, compressed)) = name
+            .to_str()
+            .and_then(transcript_name)
+            .and_then(|(stem, compressed)| Some((stem.strip_prefix(AGENT)?, compressed)))
+            .filter(|(id, _)| !id.is_empty())
+        else {
+            continue;
+        };
+        if visit_file(&entry, id, compressed, visit)?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+    }
+    Ok(ControlFlow::Continue(()))
+}
+
+/// Calls `visit` with the transcript `entry` as session `id`, unless it is
+/// not a file or has gone.
+fn visit_file(
+    entry: &DirEntry,
+    id: &str,
+    compressed: bool,
+    visit: &mut Visit<'_>,
+) -> Result<ControlFlow<()>, ReadError> {
+    let Some(file) = SessionFile::stat(SOURCE, id, entry.path(), compressed)? else {
+        return Ok(ControlFlow::Continue(()));
+    };
+    Ok(visit(file))
+}
+
 /// Whether `folder` holds a Claude Code transcript; `false` when it does not
 /// exist or is not a folder.
 pub(super) fn recognises(folder: &Path) -> Result<bool, ReadError> {
-    let mut any = false;
-    match walk(folder, &mut |_| {
-        any = true;
-        false
-    }) {
-        Ok(()) => Ok(any),
-        Err(error)
-            if matches!(
-                error.error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) && error.path == folder =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(error),
+    if !is_folder(folder)? {
+        return Ok(false);
     }
+    finds_any(|visit| walk(folder, visit))
 }
 
 /// The transcripts under `folder`, each session once (D-75), in path order
-/// with each session's subagents after it.
+/// with each session's subagents after it: by session folder
+/// (`<project>/<session id>`), each session before its subagents, then by
+/// path.
 pub(super) fn list(folder: &Path) -> Result<Vec<SessionFile>, ReadError> {
-    let mut sessions: HashMap<String, SessionFile> = HashMap::new();
-    let mut failed = None;
-    walk(folder, &mut |found| {
-        let metadata = match fs::metadata(&found.path) {
-            Ok(metadata) => metadata,
-            // Gone while listing: left out.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
-            Err(error) => {
-                failed = Some(ReadError::new(&found.path, error));
-                return false;
-            }
-        };
-        let modified = match metadata.modified() {
-            Ok(modified) => Timestamp::from(modified),
-            Err(error) => {
-                failed = Some(ReadError::new(&found.path, error));
-                return false;
-            }
-        };
-        let file = SessionFile {
-            source: SOURCE,
-            id: found.id,
-            path: found.path,
-            size: metadata.len(),
-            modified,
-            compressed: found.compressed,
-        };
-        match sessions.entry(file.id.clone()) {
-            Entry::Vacant(entry) => {
-                entry.insert(file);
-            }
-            Entry::Occupied(mut entry) => {
-                if file.is_preferred_to(entry.get()) {
-                    entry.insert(file);
-                }
-            }
-        }
-        true
-    })?;
-    if let Some(error) = failed {
-        return Err(error);
-    }
-    let mut files: Vec<SessionFile> = sessions.into_values().collect();
+    let mut files = find_all(|visit| walk(folder, visit))?;
     files.sort_by_cached_key(|file| {
         let layout = Layout::of(&file.path);
-        let folder = file.path.parent().unwrap_or(Path::new(""));
-        // A session's subagents follow it.
-        let session = match &layout.parent {
-            Some(parent) => folder.parent().unwrap_or(folder).with_file_name(parent),
-            None => folder.join(&file.id),
-        };
-        (session, layout.subagent, file.path.clone())
+        (
+            layout.session_folder,
+            layout.subagent.is_some(),
+            file.path.clone(),
+        )
     });
     Ok(files)
 }

@@ -1,6 +1,6 @@
 //! Builders the unit tests share.
 
-use crate::model::{Author, Message, MessageKind, Source, Timestamp, ToolOutput, ToolStatus};
+use crate::model::{Author, Message, MessageKind, Source, Timestamp};
 
 /// The source test sessions come from.
 pub const TEST: Source = Source::new("test");
@@ -30,13 +30,19 @@ pub fn text_at(time: &str, author: Author, body: &str) -> Message {
     }
 }
 
-/// A tool's output, with no images.
-pub fn output(status: ToolStatus, text: &str) -> ToolOutput {
-    ToolOutput {
-        status,
-        text: text.into(),
-        images: Vec::new(),
+/// The name `value`, a fieldless enum, crosses the bridge as.
+pub fn serde_name(value: impl serde::Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        other => panic!("not a fieldless enum: {other:?}"),
     }
+}
+
+/// A new, empty index in a temporary data folder, which it lives as long as.
+pub fn temp_index() -> (tempfile::TempDir, crate::db::Index) {
+    let dir = tempfile::tempdir().unwrap();
+    let index = crate::db::Index::open_in(dir.path()).unwrap();
+    (dir, index)
 }
 
 /// A mock app built from this app's real configuration and identifier.
@@ -46,8 +52,8 @@ pub fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
         .expect("mock app")
 }
 
-pub use folders::{copy_tree, fixtures, snapshot};
-pub use generated::{GENERATED_FOLDER, GeneratedSession, write_claude_session};
+pub use folders::{copy_tree, expected, expected_sessions, fixtures, set_modified, snapshot};
+pub use generated::{GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, write_claude_session};
 pub use memory::{MemoryUse, measure_memory};
 
 /// The fixture corpus, and folder trees to copy and compare.
@@ -62,6 +68,34 @@ mod folders {
     /// it in place and never write there; copy it to change it.
     pub fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
+    }
+
+    /// The figures the corpus must produce (`fixtures/expected.json`).
+    pub fn expected() -> serde_json::Value {
+        serde_json::from_slice(&fs::read(fixtures().join("expected.json")).unwrap()).unwrap()
+    }
+
+    /// The expected figures of each session from `source` (`claudeCode` or
+    /// `codex`), or of every session.
+    pub fn expected_sessions(source: Option<&str>) -> Vec<serde_json::Value> {
+        let all = expected();
+        all["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|session| source.is_none_or(|source| session["source"] == source))
+            .cloned()
+            .collect()
+    }
+
+    /// Sets the modified time of the file at `path`.
+    pub fn set_modified(path: &Path, time: SystemTime) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
     }
 
     /// Copies the folder tree at `from` into `to`.
@@ -244,6 +278,10 @@ mod generated {
 
     /// The folder the session records, one of the fixture folders.
     pub const GENERATED_FOLDER: &str = "/tmp/claudex-fixtures/scratch-notes";
+
+    /// The project folder Claude Code keeps sessions from
+    /// [`GENERATED_FOLDER`] in, under its store's `projects/`.
+    pub const GENERATED_PROJECT: &str = "-tmp-claudex-fixtures-scratch-notes";
 
     /// Writes a synthetic Claude Code transcript of at least `size` bytes to
     /// `path`, whose file name should be `<session id>.jsonl`.

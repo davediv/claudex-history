@@ -10,15 +10,19 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tauri::{Listener, Manager};
 
-use super::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME};
+use super::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, StoreLocation};
 use super::*;
 use crate::db::{StoreOrigin, StoreState};
-use crate::model::{Message, MessageKind, Session, SessionKind, Source, UnrecognisedReason};
+use crate::model::{Message, Session, SessionKind, TitleCandidates};
 use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
-use crate::test_support::{copy_tree, fixtures, mock_app, snapshot, write_claude_session};
+use crate::test_support::{
+    GENERATED_PROJECT, copy_tree, expected, expected_sessions, fixtures, mock_app, set_modified,
+    snapshot, temp_index, write_claude_session,
+};
 
+const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const ROBUST: &str = "c1a0de00-0000-4000-8000-000000000007";
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
@@ -32,7 +36,7 @@ fn stores_at(claude: &Path, codex: &Path) -> Vec<Store> {
     let mut env = Environment::default();
     env.vars.insert(CLAUDE_CONFIG_DIR.into(), claude.into());
     env.vars.insert(CODEX_HOME.into(), codex.into());
-    find_stores(&env)
+    stores::locate(&env)
 }
 
 /// A copy of both fixture stores, to change freely.
@@ -61,35 +65,17 @@ impl Corpus {
     }
 }
 
-/// A new, empty index in a temporary data folder.
-fn temp_index() -> (tempfile::TempDir, Index) {
-    let dir = tempfile::tempdir().unwrap();
-    let index = Index::open_in(dir.path()).unwrap();
-    (dir, index)
-}
-
 fn run(index: &mut Index, stores: &[Store]) -> IndexSummary {
     index_stores(index, stores, |_| {}).unwrap()
 }
 
-/// The sessions of `fixtures/expected.json`.
-fn expected_sessions() -> Vec<Value> {
-    let text = fs::read_to_string(fixtures().join("expected.json")).unwrap();
-    let all: Value = serde_json::from_str(&text).unwrap();
-    all["sessions"].as_array().unwrap().clone()
+/// How far the session `id` from `source` has been read.
+fn read_state(index: &Index, source: &Source, id: &str) -> ReadState {
+    index.read_states(source).unwrap().remove(id).unwrap()
 }
 
 fn source_of(figure: &Value) -> Source {
-    match figure["source"].as_str().unwrap() {
-        "claudeCode" => claude::SOURCE,
-        "codex" => codex::SOURCE,
-        other => panic!("unknown source {other}"),
-    }
-}
-
-fn is_malformed(message: &Message) -> bool {
-    matches!(&message.kind, MessageKind::Unrecognised(record)
-        if record.reason == UnrecognisedReason::Malformed)
+    Source::from(figure["source"].as_str().unwrap().to_owned())
 }
 
 /// A reader that notes every read it is asked for: the session and the
@@ -119,6 +105,10 @@ impl Reader for Counting {
     fn translate(&self, file: &SessionFile, offset: u64) -> Result<Translation, ReadError> {
         self.reads.lock().unwrap().push((file.id.clone(), offset));
         self.inner.translate(file, offset)
+    }
+
+    fn titles(&self, file: &SessionFile) -> Option<TitleCandidates> {
+        self.inner.titles(file)
     }
 }
 
@@ -150,7 +140,7 @@ fn indexing_the_fixture_stores_yields_the_expected_sessions() {
         }
     );
 
-    let figures = expected_sessions();
+    let figures = expected_sessions(None);
     assert_eq!(figures.len(), 21);
     let mut kinds: Vec<(String, SessionKind)> = Vec::new();
     for figure in &figures {
@@ -188,7 +178,7 @@ fn indexing_the_fixture_stores_yields_the_expected_sessions() {
             "{key} parent"
         );
         let messages = index.messages(stored.row_id).unwrap();
-        let counted = messages.iter().filter(|m| !is_malformed(m)).count();
+        let counted = messages.iter().filter(|m| !m.is_malformed()).count();
         assert_eq!(
             counted as u64,
             figure["messageCount"].as_u64().unwrap(),
@@ -203,10 +193,8 @@ fn indexing_the_fixture_stores_yields_the_expected_sessions() {
         kinds.push((source.id().to_owned(), session.kind));
     }
 
-    let expected: Value =
-        serde_json::from_str(&fs::read_to_string(fixtures().join("expected.json")).unwrap())
-            .unwrap();
-    for (source, counts) in [("claudeCode", "claudeCode"), ("codex", "codex")] {
+    let expected = expected();
+    for source in ["claudeCode", "codex"] {
         for (kind, name) in [
             (SessionKind::Mine, "mine"),
             (SessionKind::Headless, "headless"),
@@ -218,7 +206,7 @@ fn indexing_the_fixture_stores_yields_the_expected_sessions() {
                 .count();
             assert_eq!(
                 found as u64,
-                expected["sessionCounts"][counts][name].as_u64().unwrap(),
+                expected["sessionCounts"][source][name].as_u64().unwrap(),
                 "{source} {name}"
             );
         }
@@ -327,13 +315,10 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
     let older = rollout(COMPACT);
     let newer = backup.path().join(older.file_name().unwrap());
     fs::copy(&older, &newer).unwrap();
-    let past = SystemTime::now() - Duration::from_secs(3_600);
-    fs::File::options()
-        .write(true)
-        .open(&older)
-        .unwrap()
-        .set_modified(past)
-        .unwrap();
+    // A copy keeps its source's modified time, so both are set.
+    let now = SystemTime::now();
+    set_modified(&older, now - Duration::from_secs(3_600));
+    set_modified(&newer, now);
 
     let mut stores = corpus.stores();
     stores.push(Store {
@@ -341,18 +326,15 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
             source: codex::SOURCE,
             path: backup.path().to_owned(),
             origin: StoreOrigin::ExtraFolder,
-            state_folder: None,
         },
-        reader: Box::new(CodexReader::new()),
+        reader: Box::new(CodexReader::default()),
     });
     let (_data, mut index) = temp_index();
     let summary = run(&mut index, &stores);
     assert_eq!(summary.sessions, 21, "each found twice is one session");
 
-    let path_of = |id: &str| {
-        let state = index.read_state(&codex::SOURCE, id).unwrap().unwrap();
-        PathBuf::from(state.file.unwrap().path)
-    };
+    let path_of =
+        |id: &str| PathBuf::from(read_state(&index, &codex::SOURCE, id).file.unwrap().path);
     assert_eq!(path_of(CLI_MAIN), plain, "plain over compressed");
     assert_eq!(path_of(COMPACT), newer, "then the newest");
 }
@@ -380,7 +362,7 @@ fn a_second_index_run_reads_nothing_and_a_grown_file_is_read_on_from_its_offset(
     );
     assert!(reads.lock().unwrap().is_empty(), "no session file is read");
 
-    let before = index.read_state(&claude::SOURCE, ROBUST).unwrap().unwrap();
+    let before = read_state(&index, &claude::SOURCE, ROBUST);
     let stored = index.messages(before.row_id).unwrap().len();
     let path = PathBuf::from(&before.file.as_ref().unwrap().path);
     OpenOptions::new()
@@ -405,7 +387,7 @@ fn a_second_index_run_reads_nothing_and_a_grown_file_is_read_on_from_its_offset(
         [(ROBUST.to_owned(), before.position.offset)],
         "only the grown file is read, from where the last read stopped"
     );
-    let after = index.read_state(&claude::SOURCE, ROBUST).unwrap().unwrap();
+    let after = read_state(&index, &claude::SOURCE, ROBUST);
     assert_eq!(after.position.offset, fs::metadata(&path).unwrap().len());
     assert_eq!(after.position.next_order, before.position.next_order + 1);
     assert_eq!(after.report, before.report, "counts carry over");
@@ -428,7 +410,7 @@ fn a_session_file_that_changed_otherwise_is_read_again_from_the_start() {
     run(&mut index, &stores);
     reads.lock().unwrap().clear();
 
-    let state = index.read_state(&claude::SOURCE, ROBUST).unwrap().unwrap();
+    let state = read_state(&index, &claude::SOURCE, ROBUST);
     let path = PathBuf::from(&state.file.as_ref().unwrap().path);
     let contents = fs::read_to_string(&path).unwrap();
     let complete = &contents[..contents.rfind('\n').unwrap() + 1];
@@ -437,7 +419,7 @@ fn a_session_file_that_changed_otherwise_is_read_again_from_the_start() {
     let summary = run(&mut index, &stores);
     assert_eq!((summary.read, summary.unchanged), (1, 20));
     assert_eq!(*reads.lock().unwrap(), [(ROBUST.to_owned(), 0)]);
-    let after = index.read_state(&claude::SOURCE, ROBUST).unwrap().unwrap();
+    let after = read_state(&index, &claude::SOURCE, ROBUST);
     assert_eq!(
         after.position, state.position,
         "the same records, read again"
@@ -451,16 +433,79 @@ fn a_session_file_that_changed_otherwise_is_read_again_from_the_start() {
 }
 
 #[test]
+fn a_resumed_read_that_finds_a_result_for_a_stored_call_reads_the_session_again_whole() {
+    let corpus = Corpus::new();
+    let path = corpus
+        .claude()
+        .join("projects/-tmp-claudex-fixtures-quartz-app")
+        .join(format!("{MAIN}.jsonl"));
+    let whole = fs::read_to_string(&path).unwrap();
+    // Cut before the first tool result, so its call is read first.
+    let cut = whole
+        .match_indices('\n')
+        .map(|(at, _)| at + 1)
+        .find(|&end| whole[end..].lines().next().unwrap().contains("tool_use_id"))
+        .unwrap();
+    fs::write(&path, &whole[..cut]).unwrap();
+    let (_data, mut index) = temp_index();
+    run(&mut index, &corpus.stores());
+
+    fs::write(&path, &whole).unwrap();
+    let summary = run(&mut index, &corpus.stores());
+    assert_eq!((summary.read, summary.resumed), (1, 0));
+    let stored = index.session(&claude::SOURCE, MAIN).unwrap().unwrap();
+    let messages = index.messages(stored.row_id).unwrap();
+    assert_eq!(messages.len(), 15, "the whole session, read once");
+    assert!(
+        messages
+            .iter()
+            .all(|message| !matches!(message.kind, MessageKind::ToolResult(_))),
+        "every result is in its call"
+    );
+}
+
+#[test]
+fn a_codex_rename_reaches_an_unchanged_session_without_reading_it() {
+    let corpus = Corpus::new();
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let stores = counted(corpus.stores(), &reads);
+    let (_data, mut index) = temp_index();
+    run(&mut index, &stores);
+    reads.lock().unwrap().clear();
+
+    let rename = serde_json::json!({
+        "id": CLI_MAIN,
+        "thread_name": "Ranking, renamed",
+        "updated_at": "2026-11-30T12:00:00.000000Z",
+    });
+    OpenOptions::new()
+        .append(true)
+        .open(corpus.codex().join("session_index.jsonl"))
+        .unwrap()
+        .write_all(format!("{rename}\n").as_bytes())
+        .unwrap();
+
+    let summary = run(&mut index, &stores);
+    assert_eq!(summary.unchanged, 21);
+    assert!(reads.lock().unwrap().is_empty(), "no session file is read");
+    let session = index.session(&codex::SOURCE, CLI_MAIN).unwrap().unwrap();
+    assert_eq!(session.session.title().as_deref(), Some("Ranking, renamed"));
+    let claude = index.session(&claude::SOURCE, MAIN).unwrap().unwrap();
+    assert_eq!(
+        claude.session.title().as_deref(),
+        Some("Fix search ranking"),
+        "titles kept in the file stay"
+    );
+}
+
+#[test]
 fn indexing_stores_the_unrecognised_and_malformed_counts_with_each_session() {
     let corpus = Corpus::new();
     let (_data, mut index) = temp_index();
     run(&mut index, &corpus.stores());
-    for figure in expected_sessions() {
+    for figure in expected_sessions(None) {
         let key = figure["key"].as_str().unwrap();
-        let state = index
-            .read_state(&source_of(&figure), figure["id"].as_str().unwrap())
-            .unwrap()
-            .unwrap();
+        let state = read_state(&index, &source_of(&figure), figure["id"].as_str().unwrap());
         assert_eq!(
             state.report,
             ReadReport {
@@ -517,10 +562,11 @@ fn indexing_leaves_every_file_in_the_stores_as_it_was() {
 #[test]
 fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_responsive() {
     let corpus = Corpus::new();
-    let large = corpus.claude().join(format!(
-        "projects/-tmp-claudex-fixtures-scratch-notes/{}.jsonl",
-        "c1a0de00-0000-4000-8000-0000000000ff"
-    ));
+    let large = corpus
+        .claude()
+        .join("projects")
+        .join(GENERATED_PROJECT)
+        .join("c1a0de00-0000-4000-8000-0000000000ff.jsonl");
     write_claude_session(&large, 32 * 1024 * 1024);
     let data = tempfile::tempdir().unwrap();
     let app = mock_app();
@@ -532,7 +578,8 @@ fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_respons
     });
 
     let started = Instant::now();
-    let run = start(app.handle(), data.path().to_owned(), corpus.stores()).unwrap();
+    let stores = corpus.stores();
+    let run = start(app.handle(), data.path().to_owned(), move || stores).unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(500),
         "start returns at once"

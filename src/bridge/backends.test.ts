@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BridgeError } from "./error";
 import type { Progress } from "./generated/Progress";
-import { createMockBackend } from "./mock";
+import { createMockBackend, mockData } from "./mock";
 import { createTauriBackend } from "./tauri";
 
 const progress: Progress = { job: "index", done: 3, total: 10 };
@@ -67,6 +67,18 @@ describe("the mock backend", () => {
     unlisten();
     mock.emit("progress", progress);
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves the fixture corpus as the core indexes it", async () => {
+    const status = await createMockBackend().indexStatus();
+    expect(status.running).toBe(false);
+    expect(status.stores.map((store) => [store.name, store.sessions])).toEqual([
+      ["Claude Code", 11],
+      ["Codex", 10],
+    ]);
+    expect(status.lastRun?.sessions).toBe(21);
+    expect(mockData.sessions).toHaveLength(21);
+    expect(Object.keys(mockData.transcripts)).toHaveLength(21);
   });
 });
 

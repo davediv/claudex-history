@@ -8,22 +8,21 @@
 //!
 //! [`read`]: crate::reader::read
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::model::{
     DiffHunk, DiffLine, FileChange, FileEdit, Image, ToolCall, ToolName, ToolOutput, ToolStatus,
 };
+use crate::reader::str_at;
 
 /// The tool a `web_search_call` stands for, as Codex names it.
 const WEB_SEARCH: &str = "web_search";
 
 /// A `function_call`, its `arguments` kept parsed as the call's input.
-pub(super) fn function_call(call_id: &str, name: &str, arguments: Option<&Value>) -> ToolCall {
+pub(super) fn function_call(call_id: &str, name: &str, arguments: Option<Value>) -> ToolCall {
     let input = match arguments {
-        Some(Value::String(text)) => {
-            serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone()))
-        }
-        Some(value) => value.clone(),
+        Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        Some(value) => value,
         None => Value::Null,
     };
     let text = |key: &str| str_at(&input, key).map(str::to_owned);
@@ -34,10 +33,9 @@ pub(super) fn function_call(call_id: &str, name: &str, arguments: Option<&Value>
             (ToolName::Command, command_line(input.get("command")))
         }
         "apply_patch" => {
-            let patch = str_at(&input, "input")
-                .or(input.as_str())
-                .unwrap_or_default();
-            return patch_call(call_id, name, patch, input.clone());
+            let patch = str_at(&input, "input").or(input.as_str());
+            let edits = patch_edits(patch.unwrap_or_default());
+            return patch_call(call_id, name, edits, input);
         }
         "update_plan" => (ToolName::Plan, text("explanation")),
         "view_image" => (ToolName::Read, text("path")),
@@ -55,23 +53,17 @@ pub(super) fn function_call(call_id: &str, name: &str, arguments: Option<&Value>
 
 /// A `custom_tool_call`, whose `input` is free text kept as recorded. An
 /// `apply_patch` call carries the files it changed (D-13).
-pub(super) fn custom_call(call_id: &str, name: &str, input: &str) -> ToolCall {
+pub(super) fn custom_call(call_id: &str, name: &str, input: String) -> ToolCall {
     if name == "apply_patch" {
-        return patch_call(call_id, name, input, Value::String(input.to_owned()));
+        let edits = patch_edits(&input);
+        return patch_call(call_id, name, edits, Value::String(input));
     }
-    ToolCall::new(
-        call_id,
-        ToolName::Other,
-        name,
-        None,
-        Value::String(input.to_owned()),
-    )
+    ToolCall::new(call_id, ToolName::Other, name, None, Value::String(input))
 }
 
 /// A `local_shell_call`, written by older CLIs: the command is in its
 /// `action`.
-pub(super) fn local_shell_call(call_id: &str, action: Option<&Value>) -> ToolCall {
-    let action = action.cloned().unwrap_or(Value::Null);
+pub(super) fn local_shell_call(call_id: &str, action: Value) -> ToolCall {
     let target = command_line(action.get("command"));
     ToolCall::new(
         call_id,
@@ -82,10 +74,10 @@ pub(super) fn local_shell_call(call_id: &str, action: Option<&Value>) -> ToolCal
     )
 }
 
-/// A `web_search_call`. Its record is the whole call: a search names its
-/// query and an opened page its address, and the status says how it went.
-pub(super) fn web_search_call(call_id: &str, item: &Map<String, Value>) -> ToolCall {
-    let action = item.get("action").cloned().unwrap_or(Value::Null);
+/// A `web_search_call`. Its record is the whole call: in its `action` a
+/// search names its query and an opened page its address, and its `status`
+/// says how it went.
+pub(super) fn web_search_call(call_id: &str, action: Value, status: Option<&str>) -> ToolCall {
     let (tool, target) = match str_at(&action, "type") {
         Some("open_page" | "find_in_page") => (
             ToolName::WebFetch,
@@ -101,9 +93,9 @@ pub(super) fn web_search_call(call_id: &str, item: &Map<String, Value>) -> ToolC
         ),
     };
     let mut call = ToolCall::new(call_id, tool, WEB_SEARCH, target.as_deref(), action);
-    call.output = match item.get("status").and_then(Value::as_str) {
-        Some("completed") => Some(text_output(ToolStatus::Succeeded, String::new())),
-        Some("failed") => Some(text_output(ToolStatus::Failed, String::new())),
+    call.output = match status {
+        Some("completed") => Some(ToolOutput::text(ToolStatus::Succeeded, "")),
+        Some("failed") => Some(ToolOutput::text(ToolStatus::Failed, "")),
         _ => None,
     };
     call
@@ -116,23 +108,23 @@ pub(super) fn web_search_call(call_id: &str, item: &Map<String, Value>) -> ToolC
 /// exit code in `metadata` (custom tools and the older `shell` tool), or a
 /// list of content items, or an object with `content` and `success`. A
 /// command's exit code decides whether it succeeded.
-pub(super) fn output(value: Option<&Value>) -> ToolOutput {
+pub(super) fn output(value: Option<Value>) -> ToolOutput {
     match value {
         Some(Value::String(text)) => text_or_json_output(text),
-        Some(Value::Array(items)) => content_output(items, ToolStatus::Succeeded),
-        Some(Value::Object(object)) => {
+        Some(Value::Array(items)) => content_output(&items, ToolStatus::Succeeded),
+        Some(Value::Object(mut object)) => {
             let status = match object.get("success").and_then(Value::as_bool) {
                 Some(false) => ToolStatus::Failed,
                 _ => ToolStatus::Succeeded,
             };
-            match object.get("content") {
-                Some(Value::String(text)) => text_output(status, text.clone()),
+            match object.get_mut("content") {
+                Some(Value::String(text)) => ToolOutput::text(status, std::mem::take(text)),
                 Some(Value::Array(items)) => content_output(items, status),
-                _ => text_output(status, Value::Object(object.clone()).to_string()),
+                _ => ToolOutput::text(status, Value::Object(object).to_string()),
             }
         }
-        Some(Value::Null) | None => text_output(ToolStatus::Succeeded, String::new()),
-        Some(other) => text_output(ToolStatus::Succeeded, other.to_string()),
+        Some(Value::Null) | None => ToolOutput::text(ToolStatus::Succeeded, ""),
+        Some(other) => ToolOutput::text(ToolStatus::Succeeded, other.to_string()),
     }
 }
 
@@ -209,10 +201,9 @@ fn finish_hunk(edit: &mut Option<FileEdit>, hunk: &mut Vec<DiffLine>) {
     hunk.clear();
 }
 
-/// An `apply_patch` call, with the files the patch changes; its target is
-/// the first of them.
-fn patch_call(call_id: &str, name: &str, patch: &str, input: Value) -> ToolCall {
-    let edits = patch_edits(patch);
+/// An `apply_patch` call, with `edits`, the files its patch changes; its
+/// target is the first of them.
+fn patch_call(call_id: &str, name: &str, edits: Vec<FileEdit>, input: Value) -> ToolCall {
     let target = edits.first().map(|edit| edit.path.clone());
     let mut call = ToolCall::new(call_id, ToolName::Edit, name, target.as_deref(), input);
     call.edits = edits;
@@ -237,19 +228,19 @@ fn command_line(command: Option<&Value>) -> Option<String> {
 
 /// Output given as text: a JSON object with an `output` string and a
 /// `metadata.exit_code`, or plain text whose header may name an exit code.
-fn text_or_json_output(text: &str) -> ToolOutput {
+fn text_or_json_output(text: String) -> ToolOutput {
     if text.trim_start().starts_with('{')
-        && let Ok(Value::Object(object)) = serde_json::from_str::<Value>(text)
-        && let Some(Value::String(inner)) = object.get("output")
+        && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text)
+        && let Some(Value::String(inner)) = object.remove("output")
     {
         let code = object
             .get("metadata")
             .and_then(|metadata| metadata.get("exit_code"))
             .and_then(Value::as_i64);
-        return text_output(code.map_or(ToolStatus::Succeeded, status_of), inner.clone());
+        return ToolOutput::text(code.map_or(ToolStatus::Succeeded, status_of), inner);
     }
-    let status = header_exit_code(text).map_or(ToolStatus::Succeeded, status_of);
-    text_output(status, text.to_owned())
+    let status = header_exit_code(&text).map_or(ToolStatus::Succeeded, status_of);
+    ToolOutput::text(status, text)
 }
 
 /// The exit code a command's output names in its header, before `Output:`:
@@ -296,14 +287,6 @@ fn content_output(items: &[Value], status: ToolStatus) -> ToolOutput {
     }
 }
 
-fn text_output(status: ToolStatus, text: String) -> ToolOutput {
-    ToolOutput {
-        status,
-        text,
-        images: Vec::new(),
-    }
-}
-
 /// An `input_image` content item: a `data:` URL is held inline, any other
 /// address is kept as a reference and never fetched.
 pub(super) fn image(item: &Value) -> Option<Image> {
@@ -322,11 +305,6 @@ pub(super) fn image(item: &Value) -> Option<Image> {
     Some(Image::Remote {
         url: url.to_owned(),
     })
-}
-
-/// The string at `key` of `value`, when it is one.
-pub(super) fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key)?.as_str()
 }
 
 #[cfg(test)]
@@ -390,14 +368,14 @@ mod tests {
     #[test]
     fn a_codex_apply_patch_call_is_an_edit_targeting_its_first_file() {
         let patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-x\n+y\n*** End Patch\n";
-        let custom = custom_call("c1", "apply_patch", patch);
+        let custom = custom_call("c1", "apply_patch", patch.to_owned());
         assert_eq!(custom.name, ToolName::Edit);
         assert_eq!(custom.target.as_deref(), Some("a.ts"));
         assert_eq!(custom.input, Value::String(patch.into()));
         assert_eq!(custom.edits.len(), 1);
 
         let arguments = Value::String(json!({ "input": patch }).to_string());
-        let function = function_call("c2", "apply_patch", Some(&arguments));
+        let function = function_call("c2", "apply_patch", Some(arguments));
         assert_eq!(function.name, ToolName::Edit);
         assert_eq!(function.edits, custom.edits);
     }
@@ -405,21 +383,21 @@ mod tests {
     #[test]
     fn codex_commands_are_named_by_their_command_line() {
         let exec = Value::String(r#"{"cmd":"bun test","workdir":"/w"}"#.into());
-        let call = function_call("c1", "exec_command", Some(&exec));
+        let call = function_call("c1", "exec_command", Some(exec));
         assert_eq!(call.name, ToolName::Command);
         assert_eq!(call.target.as_deref(), Some("bun test"));
         assert_eq!(call.input["workdir"], "/w");
 
         let shell = Value::String(r#"{"command":["bash","-lc","wc -w notes.md"]}"#.into());
-        let call = function_call("c2", "shell", Some(&shell));
+        let call = function_call("c2", "shell", Some(shell));
         assert_eq!(call.target.as_deref(), Some("wc -w notes.md"));
 
-        let local = local_shell_call("c3", Some(&json!({ "command": ["ls", "-la"] })));
+        let local = local_shell_call("c3", json!({ "command": ["ls", "-la"] }));
         assert_eq!(local.name, ToolName::Command);
         assert_eq!(local.target.as_deref(), Some("ls -la"));
 
         let unparsed = Value::String("not json".into());
-        let call = function_call("c4", "mystery", Some(&unparsed));
+        let call = function_call("c4", "mystery", Some(unparsed));
         assert_eq!(call.name, ToolName::Other);
         assert_eq!(call.input, Value::String("not json".into()));
     }
@@ -430,30 +408,30 @@ mod tests {
             "Chunk ID: 1\nWall time: 0.1 seconds\nProcess exited with code 2\nOutput:\nboom\n"
                 .into(),
         );
-        assert_eq!(output(Some(&exec)).status, ToolStatus::Failed);
+        assert_eq!(output(Some(exec)).status, ToolStatus::Failed);
         let shell = Value::String("Exit code: 0\nWall time: 2.1 seconds\nOutput:\nok\n".into());
-        assert_eq!(output(Some(&shell)).status, ToolStatus::Succeeded);
+        assert_eq!(output(Some(shell)).status, ToolStatus::Succeeded);
 
         let json_output = Value::String(
             json!({ "output": "patch failed\n", "metadata": { "exit_code": 1 } }).to_string(),
         );
-        let parsed = output(Some(&json_output));
+        let parsed = output(Some(json_output));
         assert_eq!(parsed.status, ToolStatus::Failed);
         assert_eq!(parsed.text, "patch failed\n");
 
         let other_json = Value::String(r#"{"task_name":"/root/indexer"}"#.into());
-        let kept = output(Some(&other_json));
+        let kept = output(Some(other_json));
         assert_eq!(kept.status, ToolStatus::Succeeded);
         assert_eq!(kept.text, r#"{"task_name":"/root/indexer"}"#);
 
         let object = json!({ "content": "denied", "success": false });
-        assert_eq!(output(Some(&object)).status, ToolStatus::Failed);
+        assert_eq!(output(Some(object)).status, ToolStatus::Failed);
 
         let items = json!([
             { "type": "input_text", "text": "a screenshot" },
             { "type": "input_image", "image_url": "data:image/png;base64,iVBORw0K" }
         ]);
-        let parsed = output(Some(&items));
+        let parsed = output(Some(items));
         assert_eq!(parsed.text, "a screenshot");
         assert_eq!(
             parsed.images,
@@ -466,12 +444,8 @@ mod tests {
 
     #[test]
     fn a_codex_web_search_names_its_query_or_page() {
-        let search = json!({
-            "type": "web_search_call",
-            "status": "completed",
-            "action": { "type": "search", "query": "stable sort" }
-        });
-        let call = web_search_call("", search.as_object().unwrap());
+        let search = json!({ "type": "search", "query": "stable sort" });
+        let call = web_search_call("", search, Some("completed"));
         assert_eq!(call.name, ToolName::WebSearch);
         assert_eq!(call.target.as_deref(), Some("stable sort"));
         assert_eq!(
@@ -479,11 +453,8 @@ mod tests {
             Some(ToolStatus::Succeeded)
         );
 
-        let page = json!({
-            "type": "web_search_call",
-            "action": { "type": "open_page", "url": "https://example.com/a" }
-        });
-        let call = web_search_call("", page.as_object().unwrap());
+        let page = json!({ "type": "open_page", "url": "https://example.com/a" });
+        let call = web_search_call("", page, None);
         assert_eq!(call.name, ToolName::WebFetch);
         assert_eq!(call.target.as_deref(), Some("https://example.com/a"));
         assert_eq!(call.output, None);

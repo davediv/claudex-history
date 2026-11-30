@@ -16,15 +16,19 @@ use super::{ReadError, SessionFile};
 /// How much of a file is read from disk at a time.
 const READ_BUFFER: usize = 64 * 1024;
 
-/// A line buffer that grew past this for one long line is released after it,
-/// so one long line does not keep its memory for the rest of the file.
-const KEEP_CAPACITY: usize = 256 * 1024;
+/// A line buffer that grew past this for an unusually long line is released
+/// after it, so that line does not keep its memory for the rest of the file;
+/// up to this, it is kept, so a run of long lines does not regrow it each
+/// time.
+const KEEP_CAPACITY: usize = 4 * 1024 * 1024;
 
 /// The complete lines of a session file, from a byte offset.
 pub struct Lines {
     path: PathBuf,
     input: BufReader<Box<dyn Read + Send>>,
     line: Vec<u8>,
+    /// Where the line last returned starts.
+    start: u64,
     offset: u64,
     done: bool,
 }
@@ -56,6 +60,7 @@ impl Lines {
             path: path.to_owned(),
             input: BufReader::with_capacity(READ_BUFFER, input),
             line: Vec::new(),
+            start: offset,
             offset,
             done: false,
         })
@@ -68,33 +73,52 @@ impl Lines {
     /// An error means the file could not be read or decoded past this point,
     /// such as a corrupt or truncated compressed file.
     pub fn next_line(&mut self) -> Result<Option<&[u8]>, ReadError> {
+        Ok(self.advance()?.then(|| self.line()))
+    }
+
+    /// Moves to the next complete, non-blank line, as
+    /// [`next_line`](Self::next_line) does; `false` once the complete lines
+    /// are read. [`line`](Self::line) and [`line_start`](Self::line_start)
+    /// then describe it.
+    pub fn advance(&mut self) -> Result<bool, ReadError> {
         loop {
             if self.done {
-                return Ok(None);
+                return Ok(false);
             }
             if self.line.capacity() > KEEP_CAPACITY {
                 self.line = Vec::new();
             }
             self.line.clear();
+            self.start = self.offset;
             let read = self
                 .input
                 .read_until(b'\n', &mut self.line)
                 .map_err(|error| ReadError::new(&self.path, error))?;
             if read == 0 || self.line.last() != Some(&b'\n') {
                 self.done = true;
-                return Ok(None);
+                return Ok(false);
             }
             self.offset += read as u64;
             if !self.line.iter().all(u8::is_ascii_whitespace) {
-                break;
+                return Ok(true);
             }
         }
-        Ok(Some(without_line_ending(&self.line)))
+    }
+
+    /// The line [`advance`](Self::advance) moved to, without its line ending.
+    pub fn line(&self) -> &[u8] {
+        without_line_ending(&self.line)
     }
 
     /// The end of the last complete line read: where the next read starts.
     pub fn offset(&self) -> u64 {
         self.offset
+    }
+
+    /// Where the line [`next_line`](Self::next_line) last returned starts,
+    /// after any blank lines before it.
+    pub fn line_start(&self) -> u64 {
+        self.start
     }
 }
 
@@ -147,6 +171,17 @@ mod tests {
         );
         assert_eq!(lines.offset(), 30);
         assert_eq!(lines.next_line().unwrap(), None, "the end stays the end");
+    }
+
+    #[test]
+    fn a_session_line_after_blank_lines_starts_after_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lines = Lines::open_path(&plain(dir.path(), RECORDS), false, 0).unwrap();
+        lines.next_line().unwrap();
+        assert_eq!(lines.line_start(), 0);
+        lines.next_line().unwrap();
+        assert_eq!(lines.line_start(), 13, "after the blank lines it skipped");
+        assert_eq!(lines.offset(), 22);
     }
 
     #[test]
@@ -215,7 +250,7 @@ mod tests {
     #[test]
     fn a_long_session_line_is_read_whole_and_its_buffer_released() {
         let dir = tempfile::tempdir().unwrap();
-        let long = "x".repeat(2 * 1024 * 1024);
+        let long = "x".repeat(KEEP_CAPACITY + 1);
         let contents = format!("{long}\nshort\n");
         let mut lines =
             Lines::open_path(&plain(dir.path(), contents.as_bytes()), false, 0).unwrap();

@@ -1,9 +1,10 @@
 //! What crosses between the core and the interface: the commands the interface
 //! calls, the events it hears, and the error a failing command returns (D-92).
 //!
-//! Every type here and in the [model](crate::model) is exported to TypeScript
-//! by ts-rs (`bun run bindings`), so the interface's types cannot drift from
-//! the core's without `bun run typecheck` failing.
+//! Every type that crosses — here, in the [model](crate::model) and in the
+//! modules whose status the interface shows, such as the indexer — is
+//! exported to TypeScript by ts-rs (`bun run bindings`), so the interface's
+//! types cannot drift from the core's without `bun run typecheck` failing.
 
 use std::fmt;
 

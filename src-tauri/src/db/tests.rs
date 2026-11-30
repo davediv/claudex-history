@@ -1,17 +1,9 @@
 use std::sync::mpsc;
 use std::thread;
 
-use tempfile::TempDir;
-
 use super::*;
-use crate::model::{Author, ContextKind, ToolCall, ToolName, ToolStatus};
-use crate::test_support::{TEST, at, output, text_at};
-
-fn temp_index() -> (TempDir, Index) {
-    let dir = tempfile::tempdir().unwrap();
-    let index = Index::open_in(dir.path()).unwrap();
-    (dir, index)
-}
+use crate::model::{Author, ContextKind, MessageKind, ToolCall, ToolName, ToolOutput, ToolStatus};
+use crate::test_support::{TEST, at, temp_index, text_at};
 
 fn session(id: &str, last_active: &str) -> Session {
     let mut session = Session::new(TEST, id, SessionKind::Mine);
@@ -270,7 +262,7 @@ fn a_2mb_tool_output_is_stored_compressed_in_the_db_and_read_back_intact() {
         Some("cargo test"),
         serde_json::json!({ "command": "cargo test" }),
     );
-    call.output = Some(output(ToolStatus::Succeeded, &text_output));
+    call.output = Some(ToolOutput::text(ToolStatus::Succeeded, &text_output));
     let mut message = Message::new(
         Some(at("10:00:00")),
         Author::Agent,

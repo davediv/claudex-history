@@ -92,8 +92,7 @@ pub struct Session {
     /// Every folder it recorded, in the order first seen; the starting folder
     /// comes first.
     pub folders: Vec<String>,
-    /// The git branch it started on: the one its first record names. A
-    /// reader reports it whatever position it read from.
+    /// The git branch it started on: the one its first record names.
     pub branch: Option<String>,
     /// Every model it used, in the order first seen.
     pub models: Vec<String>,
@@ -191,8 +190,8 @@ impl Session {
     }
 
     /// Folds in what a later read of the same session found: its kind and
-    /// subagent link and branch as now known, the latest titles, the first
-    /// prompt and starting folder seen earliest, every folder and model, the
+    /// subagent link as now known, the latest titles, the first prompt,
+    /// starting folder and branch seen earliest, every folder and model, the
     /// widest span of time, and the sum of the usage.
     pub fn merge(&mut self, later: Session) {
         debug_assert!(
@@ -205,7 +204,7 @@ impl Session {
         for folder in later.folder.iter().chain(&later.folders) {
             self.see_folder(folder);
         }
-        self.branch = later.branch.or(self.branch.take());
+        self.branch = self.branch.take().or(later.branch);
         for model in &later.models {
             self.see_model(model);
         }
@@ -325,7 +324,11 @@ mod tests {
         );
         assert_eq!(first.folder.as_deref(), Some("/work/app"));
         assert_eq!(first.folders, ["/work/app", "/work/app/web"]);
-        assert_eq!(first.branch.as_deref(), Some("fix/login"));
+        assert_eq!(
+            first.branch.as_deref(),
+            Some("main"),
+            "the branch it started on"
+        );
         assert_eq!(first.models, ["model-a", "model-b"]);
         assert_eq!(first.started, Some(at("10:00:00")));
         assert_eq!(first.last_active, Some(at("10:10:00")));

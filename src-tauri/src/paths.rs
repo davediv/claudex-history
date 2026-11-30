@@ -1,7 +1,7 @@
 //! Where the app keeps its own files.
 
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -45,8 +45,24 @@ fn resolve(
 /// The relocated data folder, made absolute so the index and the
 /// window-state plugin (which joins it onto its own folder) agree on it.
 fn relocated(override_dir: Option<OsString>) -> Option<PathBuf> {
-    let dir = PathBuf::from(override_dir.filter(|dir| !dir.is_empty())?);
-    Some(std::path::absolute(&dir).unwrap_or(dir))
+    folder_from(&override_dir?, std::env::home_dir().as_deref())
+}
+
+/// The folder a setting names, such as an environment variable: a leading
+/// `~` is the `home` folder, and a relative path is made absolute. `None`
+/// when the setting is blank.
+pub fn folder_from(value: &OsStr, home: Option<&Path>) -> Option<PathBuf> {
+    let path = match value.to_str().map(str::trim) {
+        Some("") => return None,
+        Some(text) => match (text.strip_prefix('~'), home) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+                home.join(rest.trim_start_matches('/'))
+            }
+            _ => PathBuf::from(text),
+        },
+        None => PathBuf::from(value),
+    };
+    Some(std::path::absolute(&path).unwrap_or(path))
 }
 
 #[cfg(test)]
@@ -82,6 +98,20 @@ mod tests {
             resolve(Some("".into()), || app.path().app_data_dir()).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn a_folder_setting_reads_a_leading_tilde_as_the_home_folder() {
+        let home = Path::new("/home/someone");
+        let folder = |value: &str| folder_from(OsStr::new(value), Some(home));
+        assert_eq!(
+            folder("~/elsewhere/.claude"),
+            Some(home.join("elsewhere/.claude"))
+        );
+        assert_eq!(folder("~"), Some(home.to_owned()));
+        assert_eq!(folder(" /tmp/x "), Some(PathBuf::from("/tmp/x")));
+        assert_eq!(folder("~other/x"), std::path::absolute("~other/x").ok());
+        assert_eq!(folder("  "), None);
     }
 
     #[test]

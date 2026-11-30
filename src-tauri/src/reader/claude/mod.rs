@@ -120,7 +120,7 @@ impl Reader for ClaudeReader {
         let mut session = translated.session;
         let (entrypoint, branch) =
             first.map_or((None, None), |head| (head.entrypoint, head.git_branch));
-        session.kind = if layout.subagent {
+        session.kind = if layout.subagent.is_some() {
             SessionKind::Subagent
         } else {
             kind(entrypoint.as_deref())
@@ -165,11 +165,10 @@ fn head(file: &SessionFile, before: u64) -> Result<Option<Head>, ReadError> {
 /// missing or unreadable metadata file leaves the call, agent type and
 /// description unknown.
 fn subagent_link(layout: &Layout) -> Option<SubagentLink> {
-    let parent_id = layout.parent.clone()?;
-    let meta = layout
-        .meta
-        .as_deref()
-        .and_then(|path| fs::read(path).ok())
+    let files = layout.subagent.as_ref()?;
+    let parent_id = files.parent.clone()?;
+    let meta = fs::read(&files.meta)
+        .ok()
         .and_then(|bytes| serde_json::from_slice::<SubagentMeta>(&bytes).ok())
         .unwrap_or_default();
     Some(SubagentLink {

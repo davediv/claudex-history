@@ -36,16 +36,15 @@ export function IndexProgress() {
   }
   if (status.running) {
     const progress = status.progress;
-    const total = progress?.total ?? null;
     return (
       <div className="index-progress">
         <ProgressIndicator
           label={
-            progress && total !== null
-              ? `Indexing sessions… ${progress.done} of ${total}`
+            progress
+              ? `Indexing sessions… ${progress.done} of ${progress.total}`
               : "Finding sessions…"
           }
-          value={progress && total ? progress.done / total : undefined}
+          value={progress?.total ? progress.done / progress.total : undefined}
         />
       </div>
     );

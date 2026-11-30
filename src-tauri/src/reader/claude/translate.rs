@@ -20,7 +20,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem;
 
 use serde::de::IgnoredAny;
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 
 use super::records::{
     AiTitle, AssistantRecord, CustomTitle, Envelope, Head, PLUMBING, SYNTHETIC_MODEL, SystemRecord,
@@ -30,9 +30,10 @@ use super::store::Layout;
 use super::tools;
 use crate::model::{
     Author, ContextKind, Image, Marker, MarkerKind, Message, MessageKind, Session, SessionKind,
-    Timestamp, TokenCounts, ToolCall, ToolOutput, ToolResult, ToolStatus, Unrecognised,
-    UnrecognisedReason, Usage,
+    Timestamp, TokenCounts, ToolCall, ToolOutput, ToolResult, ToolStatus, UnrecognisedReason,
+    Usage,
 };
+use crate::reader::str_at;
 
 /// The start of text Claude Code injects into a prompt, and the sort of
 /// context it is (D-77). A system reminder is told apart from hook output by
@@ -226,28 +227,22 @@ impl<'a> Translator<'a> {
         line: &[u8],
         time: Option<Timestamp>,
     ) {
-        self.push(Message::new(
+        self.push(Message::unrecognised(
             time,
-            Author::Context,
-            MessageKind::Unrecognised(Unrecognised {
-                reason,
-                record_type: record_type.map(str::to_owned),
-                raw: String::from_utf8_lossy(line).into_owned(),
-            }),
+            reason,
+            record_type.map(str::to_owned),
+            String::from_utf8_lossy(line).into_owned(),
         ));
     }
 
     /// A content block of a type the reader does not know, kept as recorded.
     fn unrecognised_block(&mut self, block: Value, time: Option<Timestamp>) {
-        let record_type = block_type(&block).map(str::to_owned);
-        self.push(Message::new(
+        let record_type = str_at(&block, "type").map(str::to_owned);
+        self.push(Message::unrecognised(
             time,
-            Author::Context,
-            MessageKind::Unrecognised(Unrecognised {
-                reason: UnrecognisedReason::Unknown,
-                record_type,
-                raw: block.to_string(),
-            }),
+            UnrecognisedReason::Unknown,
+            record_type,
+            block.to_string(),
         ));
     }
 
@@ -275,28 +270,19 @@ impl<'a> Translator<'a> {
             || record
                 .origin
                 .as_ref()
-                .and_then(|origin| origin.get("kind"))
-                .and_then(Value::as_str)
+                .and_then(|origin| str_at(origin, "kind"))
                 == Some("task-notification");
-        let blocks = match content {
-            Value::Null => Vec::new(),
-            Value::String(text) => {
-                let mut prompt = Prompt::default();
-                self.prompt_text(&mut prompt, text, context, time);
-                self.flush(&mut prompt, context, time);
-                Vec::new()
-            }
-            Value::Array(blocks) => blocks,
-            _ => return self.unrecognised(UnrecognisedReason::Unknown, Some("user"), line, time),
+        let Some(blocks) = blocks(content) else {
+            return self.unrecognised(UnrecognisedReason::Unknown, Some("user"), line, time);
         };
         let results = blocks
             .iter()
-            .filter(|block| block_type(block) == Some("tool_result"))
+            .filter(|block| str_at(block, "type") == Some("tool_result"))
             .count();
         let mut structured = record.tool_use_result.filter(|_| results == 1);
         let mut prompt = Prompt::default();
         for block in blocks {
-            match block_type(&block) {
+            match str_at(&block, "type") {
                 Some("text") => {
                     let text = take_string(block, "text");
                     self.prompt_text(&mut prompt, text, context, time);
@@ -369,7 +355,7 @@ impl<'a> Translator<'a> {
         };
         if let Some(label) = label {
             self.context(time, label, kind);
-        } else if self.layout.subagent {
+        } else if self.layout.subagent.is_some() {
             self.push(Message::new(time, Author::Agent, kind));
         } else {
             self.push(Message::new(time, Author::Person, kind));
@@ -397,7 +383,7 @@ impl<'a> Translator<'a> {
             &text,
             &call_id,
             structured.persisted_output_path.as_deref(),
-            &self.layout.tool_results,
+            &self.layout.session_folder,
         ) {
             text = stored;
         }
@@ -475,21 +461,8 @@ impl<'a> Translator<'a> {
         else {
             return self.unrecognised(UnrecognisedReason::Unknown, Some("assistant"), line, time);
         };
-        let blocks = match message.content {
-            Value::Null => Vec::new(),
-            Value::Array(blocks) => blocks,
-            Value::String(text) => vec![Value::Object(Map::from_iter([
-                ("type".to_owned(), Value::from("text")),
-                ("text".to_owned(), Value::String(text)),
-            ]))],
-            _ => {
-                return self.unrecognised(
-                    UnrecognisedReason::Unknown,
-                    Some("assistant"),
-                    line,
-                    time,
-                );
-            }
+        let Some(blocks) = blocks(message.content) else {
+            return self.unrecognised(UnrecognisedReason::Unknown, Some("assistant"), line, time);
         };
         // A reply Claude Code wrote itself, such as an API error, is neither
         // the person's nor the model's: context, with no model or usage.
@@ -512,7 +485,7 @@ impl<'a> Translator<'a> {
         };
         let start = self.messages.len();
         for block in blocks {
-            match block_type(&block) {
+            match str_at(&block, "type") {
                 Some("text") => {
                     let text = MessageKind::Text {
                         text: take_string(block, "text"),
@@ -779,7 +752,7 @@ fn hook_output(record: SystemRecord) -> String {
         lines.extend(
             hooks
                 .iter()
-                .filter_map(|hook| hook.get("command").and_then(Value::as_str))
+                .filter_map(|hook| str_at(hook, "command"))
                 .map(str::to_owned),
         );
     }
@@ -804,9 +777,15 @@ fn token_counts(usage: &Value) -> Option<TokenCounts> {
     })
 }
 
-/// A content block's `type`.
-fn block_type(block: &Value) -> Option<&str> {
-    block.get("type").and_then(Value::as_str)
+/// A message's `content` as content blocks, a string being one text block
+/// and no content none; `None` for content of any other shape.
+fn blocks(content: Value) -> Option<Vec<Value>> {
+    match content {
+        Value::Null => Some(Vec::new()),
+        Value::Array(blocks) => Some(blocks),
+        Value::String(text) => Some(vec![json!({ "type": "text", "text": text })]),
+        _ => None,
+    }
 }
 
 /// Takes the string `field` out of `block`, or an empty string.

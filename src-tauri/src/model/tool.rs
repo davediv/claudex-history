@@ -95,6 +95,17 @@ pub struct ToolOutput {
     pub images: Vec<Image>,
 }
 
+impl ToolOutput {
+    /// An output of text alone.
+    pub fn text(status: ToolStatus, text: impl Into<String>) -> Self {
+        Self {
+            status,
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
 /// Whether a tool call succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -245,10 +256,7 @@ mod tests {
                 ],
             }],
         });
-        call.output = Some(crate::test_support::output(
-            ToolStatus::Failed,
-            "patch did not apply",
-        ));
+        call.output = Some(ToolOutput::text(ToolStatus::Failed, "patch did not apply"));
 
         let json = serde_json::to_value(&call).unwrap();
         assert_eq!(

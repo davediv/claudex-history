@@ -100,17 +100,3 @@ describe("the index progress", () => {
     );
   });
 });
-
-describe("the mock's index status", () => {
-  it("is the fixture corpus as the core indexes it", async () => {
-    const status = await createMockBackend().indexStatus();
-    expect(status.running).toBe(false);
-    expect(status.stores.map((store) => [store.name, store.sessions])).toEqual([
-      ["Claude Code", 11],
-      ["Codex", 10],
-    ]);
-    expect(status.lastRun?.sessions).toBe(21);
-    expect(mockData.sessions).toHaveLength(21);
-    expect(Object.keys(mockData.transcripts)).toHaveLength(21);
-  });
-});

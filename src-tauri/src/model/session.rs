@@ -92,7 +92,8 @@ pub struct Session {
     /// Every folder it recorded, in the order first seen; the starting folder
     /// comes first.
     pub folders: Vec<String>,
-    /// The git branch it most recently recorded.
+    /// The git branch it started on: the one its first record names. A
+    /// reader reports it whatever position it read from.
     pub branch: Option<String>,
     /// Every model it used, in the order first seen.
     pub models: Vec<String>,
@@ -190,7 +191,7 @@ impl Session {
     }
 
     /// Folds in what a later read of the same session found: its kind and
-    /// subagent link as now known, the latest titles and branch, the first
+    /// subagent link and branch as now known, the latest titles, the first
     /// prompt and starting folder seen earliest, every folder and model, the
     /// widest span of time, and the sum of the usage.
     pub fn merge(&mut self, later: Session) {

@@ -6,6 +6,8 @@
 //! [`Reader`]; adding a source means adding a reader, as the sample reader in
 //! `sample.rs` shows. [`read`] applies the rules every source shares.
 
+pub mod claude;
+mod lines;
 #[cfg(test)]
 mod sample;
 

@@ -45,3 +45,316 @@ pub fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
         .build(tauri::generate_context!(test = true))
         .expect("mock app")
 }
+
+pub use generated::{GENERATED_FOLDER, GeneratedSession, write_claude_session};
+pub use memory::{MemoryUse, measure_memory};
+
+/// Heap use per thread, for tests that assert how much memory a read holds
+/// (NFR-11).
+mod memory {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    /// Counts what each thread has allocated, in every test build of the
+    /// crate. The counts are per thread, so tests running in parallel do not
+    /// see each other's allocations. The crate has no other allocator.
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    thread_local! {
+        /// Bytes allocated on this thread and not yet freed. Memory freed by
+        /// another thread than the one that allocated it skews both threads'
+        /// counts, which a single-threaded read never does.
+        static LIVE: Cell<isize> = const { Cell::new(0) };
+        /// The most `LIVE` has been since [`measure_memory`] reset it.
+        static PEAK: Cell<isize> = const { Cell::new(0) };
+    }
+
+    struct CountingAllocator;
+
+    fn count(change: isize) {
+        // `try_with`: a thread being torn down may still free memory.
+        let _ = LIVE.try_with(|live| {
+            let now = live.get() + change;
+            live.set(now);
+            let _ = PEAK.try_with(|peak| peak.set(peak.get().max(now)));
+        });
+    }
+
+    fn size(bytes: usize) -> isize {
+        isize::try_from(bytes).unwrap_or(isize::MAX)
+    }
+
+    // SAFETY: every call is passed straight to the system allocator; the
+    // counting around it neither allocates nor touches the memory.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller upholds `alloc`'s contract.
+            let pointer = unsafe { System.alloc(layout) };
+            if !pointer.is_null() {
+                count(size(layout.size()));
+            }
+            pointer
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller upholds `alloc_zeroed`'s contract.
+            let pointer = unsafe { System.alloc_zeroed(layout) };
+            if !pointer.is_null() {
+                count(size(layout.size()));
+            }
+            pointer
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            // SAFETY: the caller upholds `dealloc`'s contract.
+            unsafe { System.dealloc(pointer, layout) };
+            count(-size(layout.size()));
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: the caller upholds `realloc`'s contract.
+            let moved = unsafe { System.realloc(pointer, layout, new_size) };
+            if !moved.is_null() {
+                count(size(new_size) - size(layout.size()));
+            }
+            moved
+        }
+    }
+
+    /// The heap use of a call, on the calling thread.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct MemoryUse {
+        /// The most it held at once beyond what was live when it began.
+        pub peak: usize,
+        /// What it still held when it returned, such as the value returned.
+        pub retained: usize,
+    }
+
+    impl MemoryUse {
+        /// What it held at its peak beyond what it returned: its working
+        /// memory.
+        pub fn working(&self) -> usize {
+            self.peak.saturating_sub(self.retained)
+        }
+    }
+
+    /// Calls `f` and measures its heap use on this thread.
+    pub fn measure_memory<T>(f: impl FnOnce() -> T) -> (T, MemoryUse) {
+        let start = LIVE.with(Cell::get);
+        PEAK.with(|peak| peak.set(start));
+        let value = f();
+        let end = LIVE.with(Cell::get);
+        let peak = PEAK.with(Cell::get);
+        let above = |bytes: isize| usize::try_from(bytes - start).unwrap_or(0);
+        let used = MemoryUse {
+            peak: above(peak),
+            retained: above(end),
+        };
+        (value, used)
+    }
+}
+
+/// Long synthetic sessions, for tests of large input (NFR-11) and indexing.
+mod generated {
+    use std::fs::File;
+    use std::io::{BufWriter, Write};
+    use std::path::Path;
+
+    use chrono::{SecondsFormat, TimeDelta};
+    use serde_json::{Value, json};
+
+    use crate::model::Timestamp;
+
+    /// What [`write_claude_session`] wrote.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct GeneratedSession {
+        /// The file's size, in bytes.
+        pub bytes: u64,
+        /// The prompts written, one per turn.
+        pub turns: u64,
+        /// The messages a read of the whole file returns, each tool result
+        /// in its call: four per turn.
+        pub messages: u64,
+        /// The replies, each recording its usage once (D-106): two per turn.
+        pub replies: u64,
+        /// The longest line, in bytes, line ending included.
+        pub longest_line: u64,
+    }
+
+    /// The folder the session records, one of the fixture folders.
+    pub const GENERATED_FOLDER: &str = "/tmp/claudex-fixtures/scratch-notes";
+
+    /// Writes a synthetic Claude Code transcript of at least `size` bytes to
+    /// `path`, whose file name should be `<session id>.jsonl`.
+    ///
+    /// It is shaped like a long real session (D-07, D-08): each turn is a
+    /// typed prompt; a reply in two records, thinking then a command, that
+    /// repeat one usage; the command's output, recorded twice as Claude Code
+    /// does (in the result and in its structured copy); a closing reply; and
+    /// plumbing that holds no message (a file-history snapshot, an
+    /// attachment in the uuid chain, and a request blob). Its records chain
+    /// by uuid with no branch, start at 2026-11-20T09:00:00Z in
+    /// [`GENERATED_FOLDER`] on branch `main`, from entrypoint `cli`.
+    /// Everything is synthetic (D-98).
+    pub fn write_claude_session(path: &Path, size: u64) -> GeneratedSession {
+        let session_id = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".jsonl"))
+            .unwrap_or("c1a0de00-0000-4000-8000-0000000000ff")
+            .to_owned();
+        let start: Timestamp = "2026-11-20T09:00:00Z".parse().expect("a valid time");
+        let mut out = BufWriter::new(File::create(path).expect("create the session file"));
+        let mut written = GeneratedSession {
+            bytes: 0,
+            turns: 0,
+            messages: 0,
+            replies: 0,
+            longest_line: 0,
+        };
+        let mut record = 0_u64;
+        let mut parent: Option<String> = None;
+        let mut write = |line: Value, written: &mut GeneratedSession| {
+            let line = format!("{line}\n");
+            out.write_all(line.as_bytes())
+                .expect("write the session file");
+            written.bytes += line.len() as u64;
+            written.longest_line = written.longest_line.max(line.len() as u64);
+        };
+        while written.bytes < size {
+            let turn = written.turns;
+            let mut next = || {
+                record += 1;
+                let uuid = format!("c1a0de99-0000-4000-9000-{record:012x}");
+                let time = (start + TimeDelta::seconds(record as i64 * 2))
+                    .to_rfc3339_opts(SecondsFormat::Millis, true);
+                let previous = parent.replace(uuid.clone());
+                (uuid, previous, time)
+            };
+            let common = |kind: &str, (uuid, parent, time): (String, Option<String>, String)| {
+                json!({
+                    "parentUuid": parent,
+                    "isSidechain": false,
+                    "userType": "external",
+                    "cwd": GENERATED_FOLDER,
+                    "sessionId": session_id,
+                    "version": "2.1.332",
+                    "gitBranch": "main",
+                    "entrypoint": "cli",
+                    "type": kind,
+                    "uuid": uuid,
+                    "timestamp": time,
+                })
+            };
+            let with = |mut base: Value, fields: Value| {
+                if let (Some(base), Value::Object(fields)) = (base.as_object_mut(), fields) {
+                    base.extend(fields);
+                }
+                base
+            };
+            let usage = json!({
+                "input_tokens": 4,
+                "cache_creation_input_tokens": 200,
+                "cache_read_input_tokens": 9_000,
+                "output_tokens": 300,
+                "output_tokens_details": { "thinking_tokens": 40 },
+            });
+            let call_id = format!("toolu_01GEN{turn:019}");
+            let output = filler(turn, 6_000, "\n");
+
+            let prompt = format!("Turn {turn}: {}", filler(turn + 1, 400, " "));
+            write(
+                with(
+                    common("user", next()),
+                    json!({ "message": { "role": "user", "content": prompt } }),
+                ),
+                &mut written,
+            );
+            let reply = format!("msg_01GEN{turn:015}A");
+            for (index, block) in [
+                json!({ "type": "thinking", "thinking": filler(turn + 2, 1_000, " "), "signature": "R0VORVJBVEVE" }),
+                json!({ "type": "tool_use", "id": call_id, "name": "Bash", "input": { "command": format!("bun run build --step {turn}"), "description": "Run one build step" } }),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                write(
+                    with(
+                        common("assistant", next()),
+                        json!({
+                            "message": { "id": reply, "type": "message", "role": "assistant", "model": "claude-opus-4-5-20251101", "content": [block], "stop_reason": "tool_use", "usage": usage },
+                            "requestId": format!("req_01GEN{turn:015}A"),
+                            "apiBlockIndex": index,
+                        }),
+                    ),
+                    &mut written,
+                );
+            }
+            write(
+                with(
+                    common("user", next()),
+                    json!({
+                        "message": { "role": "user", "content": [{ "tool_use_id": call_id, "type": "tool_result", "content": output, "is_error": false }] },
+                        "toolUseResult": { "stdout": output, "stderr": "", "interrupted": false, "isImage": false },
+                    }),
+                ),
+                &mut written,
+            );
+            write(
+                with(
+                    common("attachment", next()),
+                    json!({ "attachment": { "type": "edited_text_file", "filename": format!("{GENERATED_FOLDER}/build-{turn}.log"), "snippet": filler(turn + 3, 1_500, "\n") } }),
+                ),
+                &mut written,
+            );
+            write(
+                with(
+                    common("assistant", next()),
+                    json!({
+                        "message": { "id": format!("msg_01GEN{turn:015}B"), "type": "message", "role": "assistant", "model": "claude-opus-4-5-20251101", "content": [{ "type": "text", "text": filler(turn + 4, 800, " ") }], "stop_reason": "end_turn", "usage": usage },
+                        "requestId": format!("req_01GEN{turn:015}B"),
+                        "apiBlockIndex": 0,
+                    }),
+                ),
+                &mut written,
+            );
+            write(
+                json!({ "type": "file-history-snapshot", "messageId": format!("c1a0de99-0000-4000-9000-{record:012x}"), "snapshot": { "trackedFileBackups": { format!("build-{turn}.log"): { "backupFileName": filler(turn + 5, 1_200, "-"), "version": turn } } }, "isSnapshotUpdate": false }),
+                &mut written,
+            );
+            write(
+                json!({ "type": "api-request-blob", "hash": format!("blob_GEN{turn:012}"), "message": { "role": "user", "content": filler(turn + 6, 4_000, " ") } }),
+                &mut written,
+            );
+            written.turns += 1;
+            written.messages += 4;
+            written.replies += 2;
+        }
+        out.flush().expect("write the session file");
+        written
+    }
+
+    /// About `bytes` bytes of words, chosen from `seed`, joined by
+    /// `separator` every eight words and by spaces otherwise.
+    fn filler(seed: u64, bytes: usize, separator: &str) -> String {
+        const WORDS: [&str; 16] = [
+            "build", "step", "linker", "crate", "checksum", "passed", "cached", "nightly",
+            "ranking", "index", "harbor", "quartz", "notes", "fixture", "warm", "cold",
+        ];
+        let mut text = String::with_capacity(bytes + 16);
+        let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let mut word = 0;
+        while text.len() < bytes {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            if word > 0 {
+                text.push_str(if word % 8 == 0 { separator } else { " " });
+            }
+            text.push_str(WORDS[(state >> 60) as usize]);
+            word += 1;
+        }
+        text
+    }
+}

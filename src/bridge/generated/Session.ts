@@ -44,7 +44,8 @@ folder: string | null,
  */
 folders: Array<string>, 
 /**
- * The git branch it most recently recorded.
+ * The git branch it started on: the one its first record names. A
+ * reader reports it whatever position it read from.
  */
 branch: string | null, 
 /**

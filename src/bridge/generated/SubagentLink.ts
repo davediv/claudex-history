@@ -20,4 +20,11 @@ agentType: string | null,
 /**
  * What the agent was asked to do, in a line.
  */
-description: string | null, };
+description: string | null, 
+/**
+ * The name its parent's spawning call gave it, when the source links
+ * the two by that name rather than by the call's id: Codex's
+ * `agent_path`, which the parent's `spawn_agent` call returns as its
+ * `task_name` (D-80).
+ */
+task: string | null, };

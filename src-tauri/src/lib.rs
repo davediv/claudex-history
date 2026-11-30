@@ -63,7 +63,8 @@ pub fn run() {
             bridge::session_detail,
             bridge::transcript_page,
             bridge::transcript_message,
-            bridge::unrecognised_records
+            bridge::unrecognised_records,
+            bridge::subagents
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

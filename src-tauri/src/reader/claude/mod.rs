@@ -176,5 +176,6 @@ fn subagent_link(layout: &Layout) -> Option<SubagentLink> {
         spawned_by: meta.tool_use_id,
         agent_type: meta.agent_type,
         description: meta.description,
+        task: None,
     })
 }

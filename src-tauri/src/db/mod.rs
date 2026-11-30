@@ -10,6 +10,7 @@ mod content;
 mod library;
 pub mod migrations;
 mod projects;
+mod subagents;
 mod transcript;
 
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ use crate::reader::{Position, ReadReport, SessionFile};
 
 pub use library::{SessionFilter, SessionPage, SessionRow};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
+pub use subagents::SubagentSummary;
 pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
 
 /// A query over messages, with the columns [`read_messages`] reads.
@@ -568,9 +570,9 @@ fn upsert_session(
             "INSERT INTO sessions (
             source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
             agent_description, custom_title, generated_title, first_prompt, folder, folders,
-            branch, models, started, last_active, usage, remote
+            branch, models, started, last_active, usage, remote, agent_task
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-            ?19)
+            ?19, ?20)
         ON CONFLICT (source, session_id) DO UPDATE SET
             kind = excluded.kind, state = excluded.state,
             parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
@@ -579,7 +581,8 @@ fn upsert_session(
             first_prompt = excluded.first_prompt, folder = excluded.folder,
             folders = excluded.folders, branch = excluded.branch, models = excluded.models,
             started = excluded.started, last_active = excluded.last_active,
-            usage = excluded.usage, remote = excluded.remote
+            usage = excluded.usage, remote = excluded.remote,
+            agent_task = excluded.agent_task
         RETURNING id",
         )?
         .query_row(
@@ -603,6 +606,7 @@ fn upsert_session(
                 session.last_active.map(|time| time.timestamp_millis()),
                 serde_json::to_string(&session.usage)?,
                 session.remote,
+                link.and_then(|link| link.task.as_ref()),
             ],
             |row| row.get(0),
         )?;
@@ -708,7 +712,7 @@ macro_rules! select_session {
             "SELECT id, source, session_id, kind, state, project_id, parent_session_id,
             spawned_by, agent_type, agent_description, custom_title, generated_title,
             first_prompt, folder, folders, branch, models, started, last_active, usage,
-            remote
+            remote, agent_task
             FROM sessions ",
             $tail
         )
@@ -729,6 +733,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
                 spawned_by: row.get(7)?,
                 agent_type: row.get(8)?,
                 description: row.get(9)?,
+                task: row.get(21)?,
             })
         })
         .transpose()?;

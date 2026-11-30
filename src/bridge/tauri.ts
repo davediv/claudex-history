@@ -30,6 +30,7 @@ export function createTauriBackend(): Backend {
       call("transcriptPage", { source, id, context, offset, limit }),
     unrecognisedRecords: (source, id) =>
       call("unrecognisedRecords", { source, id }),
+    subagents: (source, id) => call("subagents", { source, id }),
     transcriptMessage: (source, id, order) =>
       call("transcriptMessage", { source, id, order }),
     async openUrl(url) {

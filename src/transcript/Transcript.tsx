@@ -1,25 +1,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { BridgeError, useBackend } from "../bridge";
 import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
-import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
-import { type FetchPage, usePager } from "../bridge/pager";
+import { usePager } from "../bridge/pager";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
-import { MessageView } from "./MessageView";
-import type { Whole } from "./ToolDetail";
+import { Entry } from "./Entry";
+import { fetchTranscript, useChips, useSubagents } from "./hooks";
 import { recordLabel } from "./tools";
 import "./transcript.css";
 
@@ -27,18 +19,6 @@ import "./transcript.css";
 const PAGE_SIZE = 50;
 /** A message's height, in pixels, until it is measured. */
 const ESTIMATE = 96;
-
-type TranscriptQuery = { source: Source; id: string; context: boolean };
-
-const fetchTranscript: FetchPage<TranscriptQuery, TranscriptEntry> = (
-  backend,
-  { source, id, context },
-  offset,
-  limit,
-) =>
-  backend
-    .transcriptPage(source, id, context, offset, limit)
-    .then(({ offset, entries, total }) => ({ offset, rows: entries, total }));
 
 type TranscriptProps = {
   source: Source;
@@ -61,6 +41,7 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
   const detail = useSessionDetail(source, id, revision);
   const chips = useChips(source, id);
+  const subagents = useSubagents(source, id);
   const scroller = useRef<HTMLDivElement>(null);
   const total = pager.total ?? 0;
 
@@ -123,74 +104,35 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
           className="transcript__rows"
           style={{ height: virtualizer.getTotalSize() }}
         >
-          {items.map((item) => {
-            const entry = pager.rowAt(item.index);
-            const before = pager.rowAt(item.index - 1);
-            const attempt = entry?.message.abandoned
-              ? attemptStart(pager, item.index)
-              : null;
-            return (
-              <div
-                key={item.key}
-                ref={virtualizer.measureElement}
-                data-index={item.index}
-                className="transcript__row"
-                style={{ transform: `translateY(${item.start}px)` }}
-              >
-                {entry ? (
-                  <MessageView
-                    entry={entry}
-                    source={source}
-                    leads={before?.message.author !== entry.message.author}
-                    open={chips.isOpen(entry.message.order)}
-                    onToggle={chips.toggle}
-                    whole={chips.whole.get(entry.message.order)}
-                    onShowAll={chips.showAll}
-                    rewound={
-                      attempt === null
-                        ? null
-                        : {
-                            starts: attempt === entry.message.order,
-                            open: chips.isOpen(attemptKey(attempt)),
-                            onToggle: () => chips.toggle(attemptKey(attempt)),
-                          }
-                    }
-                  />
-                ) : (
-                  <div
-                    className="transcript__pending"
-                    style={{ height: ESTIMATE }}
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-            );
-          })}
+          {items.map((item) => (
+            <div
+              key={item.key}
+              ref={virtualizer.measureElement}
+              data-index={item.index}
+              className="transcript__row"
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              {pager.rowAt(item.index) ? (
+                <Entry
+                  rows={pager}
+                  index={item.index}
+                  source={source}
+                  chips={chips}
+                  subagents={subagents}
+                />
+              ) : (
+                <div
+                  className="transcript__pending"
+                  style={{ height: ESTIMATE }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </div>
   );
-}
-
-/**
- * The order of the first message of the rewound attempt the message at
- * `index` belongs to, as far back as its messages have arrived (D-55).
- */
-function attemptStart(
-  pager: { rowAt(index: number): TranscriptEntry | undefined },
-  index: number,
-): number {
-  let start = index;
-  while (pager.rowAt(start - 1)?.message.abandoned) start -= 1;
-  return pager.rowAt(start)!.message.order;
-}
-
-/**
- * The key a rewound attempt's open state goes by: apart from its first
- * message's own chip, which goes by that message's order.
- */
-function attemptKey(order: number): number {
-  return -1 - order;
 }
 
 type TranscriptHeaderProps = {
@@ -310,57 +252,6 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
       )}
     </div>
   );
-}
-
-/**
- * Which chips are open, and the messages fetched whole for "Show all". It
- * lives with the transcript, not its messages, so a chip scrolled off screen
- * and back is as it was.
- */
-function useChips(source: Source, id: string) {
-  const backend = useBackend();
-  // Every chip is open when `all` is, except the toggled ones; and the other
-  // way round.
-  const [open, setOpen] = useState<{
-    all: boolean;
-    toggled: ReadonlySet<number>;
-  }>({ all: false, toggled: new Set() });
-  const [whole, setWhole] = useState<ReadonlyMap<number, Whole>>(new Map());
-
-  const toggle = useCallback((order: number) => {
-    setOpen(({ all, toggled }) => {
-      const next = new Set(toggled);
-      if (!next.delete(order)) next.add(order);
-      return { all, toggled: next };
-    });
-  }, []);
-
-  const showAll = useCallback(
-    (order: number) => {
-      const settle = (state: Whole) =>
-        setWhole((current) => new Map(current).set(order, state));
-      settle({ status: "loading" });
-      backend.transcriptMessage(source, id, order).then(
-        (message) => settle({ status: "ready", message }),
-        (reason: unknown) =>
-          settle({
-            status: "failed",
-            error: BridgeError.from("transcriptMessage", reason).message,
-          }),
-      );
-    },
-    [backend, source, id],
-  );
-
-  return {
-    isOpen: (order: number) => open.all !== open.toggled.has(order),
-    allOpen: open.all && open.toggled.size === 0,
-    expandAll: () => setOpen({ all: true, toggled: new Set() }),
-    collapseAll: () => setOpen({ all: false, toggled: new Set() }),
-    toggle,
-    whole,
-    showAll,
-  };
 }
 
 /** The header's facts about the session `id` from `source`, once fetched. */

@@ -116,6 +116,7 @@ fn a_db_session_round_trips_with_every_field_and_state() {
         spawned_by: Some("call-1".into()),
         agent_type: Some("Explore".into()),
         description: Some("Find the config".into()),
+        task: Some("/root/explore".into()),
     });
     child.titles = TitleCandidates {
         custom: Some("Custom".into()),

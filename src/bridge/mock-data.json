@@ -79,7 +79,8 @@
         "parentId": "c0de0000-0000-7000-8000-000000000002",
         "spawnedBy": null,
         "agentType": "explorer",
-        "description": "Probe"
+        "description": "Probe",
+        "task": "/root/indexer/probe"
       },
       "titles": {
         "custom": null,
@@ -118,7 +119,8 @@
         "parentId": "c0de0000-0000-7000-8000-000000000001",
         "spawnedBy": null,
         "agentType": "worker",
-        "description": "Indexer"
+        "description": "Indexer",
+        "task": "/root/indexer"
       },
       "titles": {
         "custom": null,
@@ -236,7 +238,8 @@
         "parentId": "c1a0de00-0000-4000-8000-000000000001",
         "spawnedBy": "toolu_01FX01000000000000000019",
         "agentType": "Explore",
-        "description": "Check the ranking docs"
+        "description": "Check the ranking docs",
+        "task": null
       },
       "titles": {
         "custom": null,
@@ -275,7 +278,8 @@
         "parentId": "c1a0de00-0000-4000-8000-000000000001",
         "spawnedBy": "toolu_01FX01000000000000000016",
         "agentType": "general-purpose",
-        "description": "Survey ranking call sites"
+        "description": "Survey ranking call sites",
+        "task": null
       },
       "titles": {
         "custom": null,

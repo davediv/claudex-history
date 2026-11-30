@@ -4,11 +4,15 @@ import type { ContextKind } from "../bridge/generated/ContextKind";
 import type { Marker } from "../bridge/generated/Marker";
 import type { Message } from "../bridge/generated/Message";
 import type { Source } from "../bridge/generated/Source";
+import type { SubagentSummary } from "../bridge/generated/SubagentSummary";
+import type { ToolCall } from "../bridge/generated/ToolCall";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { formatClock, formatFull } from "../library/time";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
 import { Markdown, SessionImage } from "./Markdown";
+import type { ChipBase } from "./hooks";
+import { SubagentTranscript } from "./SubagentTranscript";
 import { ResultDetail, ToolDetail, type Whole } from "./ToolDetail";
 import { type ChipNote, chipNote, noteText, recordLabel } from "./tools";
 
@@ -62,6 +66,14 @@ type MessageViewProps = {
   onShowAll: (order: number) => void;
   /** For a message of a rewound attempt, where it stands in it. */
   rewound: Rewound | null;
+  /**
+   * For a call that spawned a subagent, the subagent, or null when its
+   * transcript is not in the library; undefined for any other message, or
+   * until the session's subagents have arrived.
+   */
+  subagent: SubagentSummary | null | undefined;
+  /** Where a nested transcript's chips start from. */
+  chipBase: ChipBase;
 };
 
 /**
@@ -71,11 +83,11 @@ type MessageViewProps = {
  */
 export const MessageView = memo(function MessageView({
   entry,
-  source,
   leads,
   rewound,
   ...chip
 }: MessageViewProps) {
+  const { source } = chip;
   const { message } = entry;
   const kind = message.kind;
   // Turn boundaries are plumbing: nothing to read.
@@ -133,14 +145,17 @@ export const MessageView = memo(function MessageView({
   );
 });
 
-type MessageBodyProps = Omit<MessageViewProps, "source" | "leads" | "rewound">;
+type MessageBodyProps = Omit<MessageViewProps, "leads" | "rewound">;
 
 function MessageBody({
   entry,
+  source,
   open,
   onToggle,
   whole,
   onShowAll,
+  subagent,
+  chipBase,
 }: MessageBodyProps) {
   const { message, outputChars } = entry;
   const kind = message.kind;
@@ -178,6 +193,19 @@ function MessageBody({
         </>
       );
     case "toolCall": {
+      if (kind.name === "agent" && subagent !== undefined) {
+        return (
+          <AgentCall
+            call={kind}
+            subagent={subagent}
+            source={source}
+            base={chipBase}
+            open={open}
+            onToggle={toggle}
+            output={output}
+          />
+        );
+      }
       const note = chipNote(kind);
       return (
         <>
@@ -222,6 +250,63 @@ function MessageBody({
         </>
       );
   }
+}
+
+type AgentCallProps = {
+  call: ToolCall;
+  subagent: SubagentSummary | null;
+  source: Source;
+  base: ChipBase;
+  open: boolean;
+  onToggle: () => void;
+  output: Omit<Parameters<typeof ToolDetail>[0], "call" | "output">;
+};
+
+/**
+ * A call that spawned a subagent: its chip names the subagent and its
+ * message count, and opens its transcript in place (US-11). A subagent whose
+ * transcript is missing says so, and the call opens as any other.
+ */
+function AgentCall({
+  call,
+  subagent,
+  source,
+  base,
+  open,
+  onToggle,
+  output,
+}: AgentCallProps) {
+  const name = subagent
+    ? [subagent.agentType, subagent.description].filter(Boolean).join(": ") ||
+      "Subagent"
+    : call.target;
+  const count = subagent
+    ? `${subagent.messages} ${subagent.messages === 1 ? "message" : "messages"}`
+    : "transcript missing";
+  return (
+    <>
+      <Chip
+        expanded={open}
+        onClick={onToggle}
+        label={[call.sourceName, name, count].filter(Boolean).join(" · ")}
+      >
+        <span className="chip__tool">{call.sourceName}</span>
+        {name && <span className="chip__target">{name}</span>}
+        <span className="chip__note">{count}</span>
+      </Chip>
+      {open &&
+        (subagent ? (
+          <SubagentTranscript source={source} id={subagent.id} base={base} />
+        ) : (
+          <>
+            <p className="tool-detail__note">
+              This subagent’s transcript is not in the library.
+            </p>
+            <ToolDetail call={call} output={call.output} {...output} />
+          </>
+        ))}
+    </>
+  );
 }
 
 /**

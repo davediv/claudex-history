@@ -171,6 +171,7 @@ mod tests {
             spawned_by: None,
             agent_type: None,
             description: None,
+            task: None,
         });
         session
     }

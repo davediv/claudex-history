@@ -568,3 +568,26 @@ button.chip[aria-expanded="true"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A subagent's transcript, nested in place in its parent's (D-80). */
+
+.subagent {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  margin-top: var(--space-2);
+  padding: var(--space-1) 0 var(--space-2);
+  border-left: 2px solid var(--color-accent);
+  background: var(--color-surface);
+}
+
+.subagent > .message {
+  width: 100%;
+  max-width: none;
+  padding-right: var(--space-3);
+  padding-left: var(--space-3);
+}
+
+.subagent > .button {
+  margin-left: var(--space-3);
+}

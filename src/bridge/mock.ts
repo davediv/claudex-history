@@ -60,6 +60,8 @@ type MockOptions = {
   projects?: ProjectSummary[];
   /** Serve these transcripts, by `<source>:<id>`, instead of the corpus's. */
   transcripts?: Record<string, Message[]>;
+  /** Serve these sessions, which name the subagents, instead of the corpus's. */
+  sessions?: Session[];
 };
 
 /** Whether `filter` lists `row`, as the core decides it. */
@@ -205,6 +207,47 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return respond(
         "unrecognisedRecords",
         transcript.filter((message) => message.kind.type === "unrecognised"),
+      );
+    },
+
+    async subagents(source, id) {
+      const transcripts = options.transcripts ?? mockData.transcripts;
+      const parent = transcripts[`${source}:${id}`];
+      if (!parent) throw notIndexed("subagents");
+      // Codex ties a subagent to its call by the task name the call returned.
+      const tasks = new Map<string, string>();
+      for (const message of parent) {
+        const kind = message.kind;
+        if (kind.type !== "toolCall" || kind.name !== "agent") continue;
+        try {
+          const task: unknown = JSON.parse(kind.output?.text ?? "").task_name;
+          if (typeof task === "string") tasks.set(task, kind.callId);
+        } catch {
+          // Not a Codex spawn: Claude Code links by the call's id.
+        }
+      }
+      return respond(
+        "subagents",
+        (options.sessions ?? mockData.sessions)
+          .filter(
+            (session) =>
+              session.source === source &&
+              session.kind === "subagent" &&
+              session.subagent?.parentId === id,
+          )
+          .sort((a, b) => (a.started ?? "").localeCompare(b.started ?? ""))
+          .map((session) => ({
+            id: session.id,
+            callId:
+              session.subagent?.spawnedBy ??
+              tasks.get(session.subagent?.task ?? "") ??
+              null,
+            agentType: session.subagent?.agentType ?? null,
+            description: session.subagent?.description ?? null,
+            messages: (transcripts[`${source}:${session.id}`] ?? []).filter(
+              (message) => message.author !== "context",
+            ).length,
+          })),
       );
     },
 

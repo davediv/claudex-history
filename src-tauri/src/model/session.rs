@@ -65,6 +65,11 @@ pub struct SubagentLink {
     pub agent_type: Option<String>,
     /// What the agent was asked to do, in a line.
     pub description: Option<String>,
+    /// The name its parent's spawning call gave it, when the source links
+    /// the two by that name rather than by the call's id: Codex's
+    /// `agent_path`, which the parent's `spawn_agent` call returns as its
+    /// `task_name` (D-80).
+    pub task: Option<String>,
 }
 
 /// One conversation with an agent (§5.1): what its records show about it.
@@ -351,6 +356,7 @@ mod tests {
             spawned_by: Some("call-1".into()),
             agent_type: None,
             description: None,
+            task: None,
         };
         let mut first = Session::new(TEST, "child", SessionKind::Subagent);
         first.subagent = Some(link.clone());
@@ -368,6 +374,7 @@ mod tests {
             spawned_by: Some("call-1".into()),
             agent_type: Some("Explore".into()),
             description: Some("Find the config".into()),
+            task: None,
         });
         session.see_folder("/work/app");
         session.branch = Some("main".into());
@@ -386,7 +393,8 @@ mod tests {
                     "parentId": "parent",
                     "spawnedBy": "call-1",
                     "agentType": "Explore",
-                    "description": "Find the config"
+                    "description": "Find the config",
+                    "task": null
                 },
                 "titles": { "custom": null, "generated": null, "firstPrompt": null },
                 "folder": "/work/app",

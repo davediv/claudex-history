@@ -12,7 +12,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::{
-    DbError, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage, TranscriptPage,
+    DbError, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
+    SubagentSummary, TranscriptPage,
 };
 use crate::indexer::{IndexStatus, Indexing};
 use crate::model::{Message, Source};
@@ -201,6 +202,18 @@ pub fn transcript_message(
         index.transcript_message(&source, &id, order)
     })?
     .ok_or_else(|| CommandError::new("This message is not in the library."))
+}
+
+/// The subagents the session `id` from `source` started, each tied to the
+/// call that spawned it and with its message count, so that call's chip can
+/// open its transcript in place (US-11, D-80).
+#[tauri::command(async)]
+pub fn subagents(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<Vec<SubagentSummary>> {
+    read_index(&library, |index| index.subagents(&source, &id))?.ok_or_else(not_indexed)
 }
 
 /// The events the core sends the interface, each named by its tag and

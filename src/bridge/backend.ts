@@ -7,6 +7,7 @@ import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
 import type { Source } from "./generated/Source";
+import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { TranscriptPage } from "./generated/TranscriptPage";
 
 /** The name of each event the core sends. */
@@ -82,6 +83,12 @@ export interface Backend {
   unrecognisedRecords(source: Source, id: string): Promise<Message[]>;
 
   /**
+   * The subagents the session `id` from `source` started, each tied to the
+   * call that spawned it when found, with its message count.
+   */
+  subagents(source: Source, id: string): Promise<SubagentSummary[]>;
+
+  /**
    * The message at `order` in the session `id` from `source`, whole: its
    * tool output uncut, for "Show all".
    */
@@ -118,6 +125,7 @@ export const COMMANDS: Record<Command, string> = {
   transcriptPage: "transcript_page",
   transcriptMessage: "transcript_message",
   unrecognisedRecords: "unrecognised_records",
+  subagents: "subagents",
   openUrl: "plugin:opener|open_url",
 };
 

@@ -441,7 +441,8 @@ pub(super) fn kind_of(meta: &Value) -> (SessionKind, Option<SubagentLink>) {
 /// `thread_spawn` and the metadata beside it. Codex records the agent's role
 /// (its sort) and nickname (its name), but not the call that spawned it: the
 /// child's `agent_path` matches the `task_name` the parent's `spawn_agent`
-/// call returned, not the call's id, so `spawned_by` stays empty (D-80).
+/// call returned, not the call's id, so `spawned_by` stays empty and the
+/// path is kept as its `task` (D-80).
 fn link(spawn: &Value, meta: &Value) -> Option<SubagentLink> {
     let field = |key: &str| {
         str_at(spawn, key)
@@ -454,6 +455,7 @@ fn link(spawn: &Value, meta: &Value) -> Option<SubagentLink> {
         spawned_by: None,
         agent_type: field("agent_role"),
         description: field("agent_nickname"),
+        task: field("agent_path"),
     })
 }
 
@@ -726,6 +728,7 @@ mod tests {
                 spawned_by: None,
                 agent_type: Some("worker".into()),
                 description: Some("Indexer".into()),
+                task: Some("/root/indexer".into()),
             })
         );
     }

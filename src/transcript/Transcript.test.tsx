@@ -617,3 +617,111 @@ describe("a transcript's context", () => {
     expect(screen.queryByText(/could not be read/)).toBeNull();
   });
 });
+
+describe("a transcript's subagents", () => {
+  /** The subagent transcript a spawning chip opened. */
+  function nestedOf(button: HTMLElement): HTMLElement {
+    return within(button.closest("article")!).getByRole("region", {
+      name: "Subagent transcript",
+    });
+  }
+
+  it("name each subagent and its message count on its spawning chip", async () => {
+    renderTranscript(MAIN);
+    expect(
+      await screen.findByRole("button", {
+        name: "Agent · general-purpose: Survey ranking call sites · 4 messages",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Agent · Explore: Check the ranking docs · 3 messages",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("open a subagent's transcript in place, with its own chips working", async () => {
+    const user = userEvent.setup();
+    renderTranscript(MAIN);
+    const spawn = await screen.findByRole("button", {
+      name: /^Agent · general-purpose/,
+    });
+    await user.click(spawn);
+    const nested = nestedOf(spawn);
+    await waitFor(() =>
+      expect(within(nested).getAllByRole("article")).toHaveLength(4),
+    );
+    expect(nested.textContent).toContain("tamarindbeacon");
+    const inner = within(nested)
+      .getAllByRole("button")
+      .find((button) => button.hasAttribute("aria-expanded"))!;
+    await user.click(inner);
+    expect(inner.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      inner.closest("article")!.querySelector(".tool-detail, .thinking"),
+    ).toBeTruthy();
+  });
+
+  it("open a Codex subagent thread from its parent, and its own subagent two levels deep", async () => {
+    const user = userEvent.setup();
+    renderTranscript(CODEX_MAIN, createMockBackend(), "codex");
+    const spawn = await screen.findByRole("button", {
+      name: "spawn_agent · worker: Indexer · 6 messages",
+    });
+    await user.click(spawn);
+    const child = nestedOf(spawn);
+    expect(
+      await within(child).findAllByText(/heliotropecanyon/),
+    ).not.toHaveLength(0);
+    const deeper = await within(child).findByRole("button", {
+      name: "spawn_agent · explorer: Probe · 3 messages",
+    });
+    await user.click(deeper);
+    const grandchild = nestedOf(deeper);
+    await waitFor(() =>
+      expect(within(grandchild).getAllByRole("article")).toHaveLength(3),
+    );
+  });
+
+  it("say so when a spawning call's subagent transcript is missing", async () => {
+    const user = userEvent.setup();
+    const sessions = mockData.sessions.filter(
+      (session) => session.id !== "ac0ffee0000000002",
+    );
+    renderTranscript(MAIN, createMockBackend({ sessions }));
+    const missing = await screen.findByRole("button", {
+      name: /^Agent · Check the ranking docs · transcript missing$/,
+    });
+    await user.click(missing);
+    expect(missing.closest("article")!.textContent).toContain(
+      "This subagent’s transcript is not in the library.",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Agent · general-purpose/ }),
+    ).toBeTruthy();
+  });
+
+  it("follow Expand all and Collapse all inside a nested transcript", async () => {
+    const user = userEvent.setup();
+    renderTranscript(MAIN);
+    const spawn = await screen.findByRole("button", {
+      name: /^Agent · general-purpose/,
+    });
+    await user.click(screen.getByRole("button", { name: "Expand all" }));
+    const nested = nestedOf(spawn);
+    await waitFor(() =>
+      expect(within(nested).getAllByRole("article")).toHaveLength(4),
+    );
+    const inner = () =>
+      within(nested)
+        .getAllByRole("button")
+        .filter((button) => button.hasAttribute("aria-expanded"));
+    for (const button of inner()) {
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+    }
+    await user.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(
+      screen.queryByRole("region", { name: "Subagent transcript" }),
+    ).toBeNull();
+  });
+});

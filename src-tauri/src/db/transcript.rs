@@ -139,13 +139,7 @@ impl Index {
             shown(context)
         ))?;
         let messages = read_messages(statement.query(params![stored.row_id, limit, offset])?)?;
-        let total = self
-            .conn
-            .prepare_cached(&format!(
-                "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
-                shown(context)
-            ))?
-            .query_row([stored.row_id], |row| row.get(0))?;
+        let total = self.shown_count(stored.row_id, context)?;
         Ok(Some(TranscriptPage {
             offset,
             entries: messages.into_iter().map(cap_output).collect(),
@@ -155,6 +149,19 @@ impl Index {
 }
 
 impl Index {
+    /// How many messages the transcript of the session at `session_row`
+    /// shows, with `context` or without.
+    fn shown_count(&self, session_row: i64, context: bool) -> Result<u32, DbError> {
+        let count = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
+                shown(context)
+            ))?
+            .query_row([session_row], |row| row.get(0))?;
+        Ok(count)
+    }
+
     /// The records of the session `id` from `source` that its reader could
     /// not read, in recorded order, exactly as recorded, for "View raw"
     /// (D-78). `None` when the session is not indexed.

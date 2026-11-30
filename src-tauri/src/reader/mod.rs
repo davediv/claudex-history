@@ -7,6 +7,7 @@
 //! `sample.rs` shows. [`read`] applies the rules every source shares.
 
 pub mod claude;
+pub mod codex;
 mod lines;
 #[cfg(test)]
 mod sample;

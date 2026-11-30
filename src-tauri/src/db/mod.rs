@@ -41,6 +41,7 @@ pub use privacy::{ExcludedProject, RemovedSession};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
 pub use search::{
     SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, SnippetPiece,
+    fts_query,
 };
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;

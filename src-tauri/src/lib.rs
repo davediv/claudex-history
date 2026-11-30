@@ -4,6 +4,8 @@ pub mod db;
 pub mod indexer;
 pub mod model;
 pub mod paths;
+#[cfg(all(test, target_os = "macos"))]
+mod perf;
 pub mod projects;
 pub mod reader;
 #[cfg(test)]

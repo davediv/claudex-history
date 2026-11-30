@@ -44,6 +44,15 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# The benchmark's build (`bun run bench`, TEST-P3-001): optimised as a
+# release is, without the link-time optimisation that makes one slow to build.
+[profile.perf]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+panic = "unwind"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 rfd = { version = "0.17", default-features = false }

@@ -2,8 +2,11 @@ import type { AppInfo } from "./generated/AppInfo";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { ProjectList } from "./generated/ProjectList";
+import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
+import type { Source } from "./generated/Source";
+import type { TranscriptPage } from "./generated/TranscriptPage";
 
 /** The name of each event the core sends. */
 export type EventName = CoreEvent["event"];
@@ -53,6 +56,27 @@ export interface Backend {
    */
   projects(filter: SessionFilter): Promise<ProjectList>;
 
+  /** The session `id` from `source` as its transcript's header names it. */
+  sessionDetail(source: Source, id: string): Promise<SessionDetail>;
+
+  /**
+   * Up to `limit` of the messages the transcript of the session `id` from
+   * `source` shows, in recorded order, from `offset` on, and how many it
+   * shows in all. Tool output arrives cut to the core's size cap.
+   */
+  transcriptPage(
+    source: Source,
+    id: string,
+    offset: number,
+    limit: number,
+  ): Promise<TranscriptPage>;
+
+  /**
+   * Opens `url` in the default browser. Only ever called when the person
+   * clicks a link: nothing in a transcript is fetched on its own (NFR-07).
+   */
+  openUrl(url: string): Promise<void>;
+
   /** Calls `handler` with each `event` the core sends, until unlistened. */
   listen<E extends EventName>(
     event: E,
@@ -70,6 +94,9 @@ export const COMMANDS: Record<Command, string> = {
   indexStatus: "index_status",
   sessionPage: "session_page",
   projects: "projects",
+  sessionDetail: "session_detail",
+  transcriptPage: "transcript_page",
+  openUrl: "plugin:opener|open_url",
 };
 
 /** The most rows one page of a list holds, as the core caps it. */

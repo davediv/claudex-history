@@ -1,0 +1,294 @@
+//! A session's transcript as the transcript view reads it: a page of
+//! messages at a time, so a 30 MB session shows its first content at once
+//! (D-79, NFR-03), and what its header names.
+
+use rusqlite::params;
+use serde::Serialize;
+
+use super::{DbError, Index, read_messages, select_messages};
+use crate::model::{Message, MessageKind, SessionKind, Source, Timestamp, ToolOutput};
+
+/// The most characters of a tool's output a page carries; the rest is
+/// loaded on request (D-79).
+pub const OUTPUT_CAP: usize = 16 * 1024;
+
+/// A session as the transcript's header names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetail {
+    /// The source it was read from. With `id`, its identity (D-75).
+    pub source: Source,
+    /// The source's id for it.
+    pub id: String,
+    /// Who started it.
+    pub kind: SessionKind,
+    /// Its title (D-76); `None` when it has none.
+    pub title: Option<String>,
+    /// The folder it started in.
+    pub folder: Option<String>,
+    /// Its project's name, once placed in one.
+    pub project: Option<String>,
+    /// The git branch it started on.
+    pub branch: Option<String>,
+    /// Every model it used, in the order first seen.
+    pub models: Vec<String>,
+    /// When its first record was written.
+    pub started: Option<Timestamp>,
+    /// When its last record was written.
+    pub last_active: Option<Timestamp>,
+}
+
+/// One message of a transcript page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptEntry {
+    /// The message, its tool output cut to [`OUTPUT_CAP`] characters.
+    pub message: Message,
+    /// How many characters the tool output holds in full, when it was cut.
+    pub output_chars: Option<u64>,
+}
+
+/// A run of a session's transcript.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptPage {
+    /// Where `entries` start among the messages shown.
+    pub offset: u32,
+    /// The messages from `offset` on, in recorded order, at most as many as
+    /// asked for.
+    pub entries: Vec<TranscriptEntry>,
+    /// How many messages the transcript shows in all.
+    pub total: u32,
+}
+
+/// The messages a transcript shows: only the person's and the agent's.
+/// Context is never shown as theirs (D-77).
+const SHOWN: &str = "author <> 'context'";
+
+impl Index {
+    /// The session `id` from `source` as its transcript's header names it,
+    /// if indexed.
+    pub fn session_detail(
+        &self,
+        source: &Source,
+        id: &str,
+    ) -> Result<Option<SessionDetail>, DbError> {
+        let Some(stored) = self.session(source, id)? else {
+            return Ok(None);
+        };
+        let project = match stored.project_id {
+            Some(project) => self
+                .conn
+                .prepare_cached("SELECT name FROM projects WHERE id = ?1")?
+                .query_row([project], |row| row.get(0))?,
+            None => None,
+        };
+        let session = stored.session;
+        Ok(Some(SessionDetail {
+            title: session.title(),
+            source: session.source,
+            id: session.id,
+            kind: session.kind,
+            folder: session.folder,
+            project,
+            branch: session.branch,
+            models: session.models,
+            started: session.started,
+            last_active: session.last_active,
+        }))
+    }
+
+    /// Up to `limit` of the messages the transcript of the session `id`
+    /// from `source` shows, from `offset` on, and how many it shows in all.
+    /// `None` when the session is not indexed.
+    pub fn transcript_page(
+        &self,
+        source: &Source,
+        id: &str,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Option<TranscriptPage>, DbError> {
+        let Some(stored) = self.session(source, id)? else {
+            return Ok(None);
+        };
+        let mut statement = self.conn.prepare_cached(&format!(
+            "{} AND {SHOWN} ORDER BY ord LIMIT ?2 OFFSET ?3",
+            select_messages!("WHERE session_id = ?1")
+        ))?;
+        let messages = read_messages(statement.query(params![stored.row_id, limit, offset])?)?;
+        let total = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM messages WHERE session_id = ?1 AND {SHOWN}"
+            ))?
+            .query_row([stored.row_id], |row| row.get(0))?;
+        Ok(Some(TranscriptPage {
+            offset,
+            entries: messages.into_iter().map(cap_output).collect(),
+            total,
+        }))
+    }
+}
+
+/// `message` with its tool output cut to [`OUTPUT_CAP`] characters.
+fn cap_output(mut message: Message) -> TranscriptEntry {
+    let output: Option<&mut ToolOutput> = match &mut message.kind {
+        MessageKind::ToolCall(call) => call.output.as_mut(),
+        MessageKind::ToolResult(result) => Some(&mut result.output),
+        _ => None,
+    };
+    let output_chars = output.and_then(|output| {
+        // Fewer bytes than the cap means fewer characters too.
+        if output.text.len() <= OUTPUT_CAP {
+            return None;
+        }
+        let (end, _) = output.text.char_indices().nth(OUTPUT_CAP)?;
+        let chars = OUTPUT_CAP + output.text[end..].chars().count();
+        output.text.truncate(end);
+        Some(chars as u64)
+    });
+    TranscriptEntry {
+        message,
+        output_chars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::indexer::index_stores;
+    use crate::indexer::stores::{CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, locate};
+    use crate::model::Author;
+    use crate::test_support::{
+        GENERATED_PROJECT, expected_sessions, indexed_corpus, temp_index, write_claude_session,
+    };
+
+    const CLAUDE: Source = Source::new("claudeCode");
+    const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
+    const LARGE: &str = "c1a0de00-0000-4000-8000-000000000008";
+
+    fn page(index: &Index, id: &str, offset: u32, limit: u32) -> TranscriptPage {
+        index
+            .transcript_page(&CLAUDE, id, offset, limit)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_transcript_shows_the_person_and_the_agent_in_recorded_order() {
+        let (_corpus, _data, index) = indexed_corpus();
+        for figure in expected_sessions(None) {
+            let source = Source::from(figure["source"].as_str().unwrap().to_owned());
+            let id = figure["id"].as_str().unwrap();
+            let shown = figure["messages"]["person"].as_u64().unwrap()
+                + figure["messages"]["agent"].as_u64().unwrap();
+            let page = index
+                .transcript_page(&source, id, 0, 1_000)
+                .unwrap()
+                .unwrap();
+            assert_eq!(page.total as u64, shown, "{}", figure["key"]);
+            assert_eq!(page.entries.len() as u64, shown, "{}", figure["key"]);
+            assert!(
+                page.entries
+                    .iter()
+                    .all(|entry| entry.message.author != Author::Context)
+            );
+            assert!(
+                page.entries
+                    .windows(2)
+                    .all(|pair| pair[0].message.order < pair[1].message.order)
+            );
+        }
+    }
+
+    #[test]
+    fn transcript_pages_follow_one_another() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let whole = page(&index, MAIN, 0, 1_000);
+        let mut paged = Vec::new();
+        for offset in (0..whole.total).step_by(4) {
+            let part = page(&index, MAIN, offset, 4);
+            assert_eq!((part.offset, part.total), (offset, whole.total));
+            paged.extend(part.entries);
+        }
+        assert_eq!(paged, whole.entries);
+    }
+
+    #[test]
+    fn a_transcript_cuts_a_long_tool_output_and_says_how_long_it_is() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let page = page(&index, LARGE, 0, 100);
+        let cut: Vec<_> = page
+            .entries
+            .iter()
+            .filter(|entry| entry.output_chars.is_some())
+            .collect();
+        assert_eq!(cut.len(), 1);
+        let MessageKind::ToolCall(call) = &cut[0].message.kind else {
+            panic!("the long output is a tool call's");
+        };
+        let text = &call.output.as_ref().unwrap().text;
+        assert_eq!(text.chars().count(), OUTPUT_CAP);
+        assert!(cut[0].output_chars.unwrap() > 1_000_000);
+        assert!(!text.contains("ultramarinefinch"), "the end is cut off");
+    }
+
+    #[test]
+    fn a_transcript_header_names_the_session() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let detail = index.session_detail(&CLAUDE, MAIN).unwrap().unwrap();
+        assert_eq!(detail.title.as_deref(), Some("Fix search ranking"));
+        assert_eq!(detail.project.as_deref(), Some("quartz-app"));
+        assert_eq!(detail.branch.as_deref(), Some("main"));
+        assert_eq!(detail.models, ["claude-opus-4-5-20251101"]);
+        assert_eq!(
+            index.session_detail(&CLAUDE, "no-such-session").unwrap(),
+            None
+        );
+        assert_eq!(
+            index
+                .transcript_page(&CLAUDE, "no-such-session", 0, 10)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_30_mb_transcript_serves_its_first_page_within_budget() {
+        let stores = tempfile::tempdir().unwrap();
+        let project = stores
+            .path()
+            .join("claude/projects")
+            .join(GENERATED_PROJECT);
+        std::fs::create_dir_all(&project).unwrap();
+        let id = "c1a0de00-0000-4000-8000-0000000000c1";
+        let generated = write_claude_session(&project.join(format!("{id}.jsonl")), 30 << 20);
+        let mut env = Environment::default();
+        env.vars.insert(
+            CLAUDE_CONFIG_DIR.into(),
+            stores.path().join("claude").into(),
+        );
+        env.vars
+            .insert(CODEX_HOME.into(), stores.path().join("codex").into());
+        let (_data, mut index) = temp_index();
+        index_stores(&mut index, &locate(&env), |_| {}).unwrap();
+
+        let started = Instant::now();
+        let detail = index.session_detail(&CLAUDE, id).unwrap().unwrap();
+        let first = page(&index, id, 0, 50);
+        let elapsed = started.elapsed();
+        eprintln!(
+            "A {} MB transcript served its header and first page in {elapsed:?}",
+            generated.bytes >> 20
+        );
+        assert!(detail.title.is_some());
+        assert_eq!(first.entries.len(), 50);
+        assert!(u64::from(first.total) >= generated.messages / 2);
+        assert!(elapsed.as_millis() < 500, "{elapsed:?}");
+    }
+}

@@ -9,7 +9,7 @@ import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SidebarIcon } from "../ui/icons";
-import { SourceBadge } from "../ui/SourceBadge";
+import { Transcript } from "../transcript/Transcript";
 import {
   LIST,
   type Layout,
@@ -47,7 +47,11 @@ export function AppShell() {
   // The filter governs every list of sessions (D-57); it starts at Mine.
   const [filter, setFilter] = useState<SessionFilter>("mine");
   const [project, setProject] = useState<number | null>(null);
-  const [selected, setSelected] = useState<SessionRow | null>(null);
+  const [selected, setSelected] = useState<{
+    row: SessionRow;
+    /** When it was chosen, for the transcript's timing log (NFR-03). */
+    at: number;
+  } | null>(null);
 
   useEffect(() => saveLayout(layout), [layout]);
 
@@ -135,8 +139,8 @@ export function AppShell() {
             filter={filter}
             onFilterChange={setFilter}
             project={project}
-            selected={selected && sessionKey(selected)}
-            onSelect={setSelected}
+            selected={selected && sessionKey(selected.row)}
+            onSelect={(row) => setSelected({ row, at: performance.now() })}
           />
         </section>
         <PaneDivider
@@ -150,10 +154,16 @@ export function AppShell() {
         <section
           className="pane pane--detail"
           aria-label="Transcript"
-          tabIndex={0}
+          // An open transcript's messages take focus instead.
+          tabIndex={selected ? undefined : 0}
         >
           {selected ? (
-            <SelectedSession row={selected} />
+            <Transcript
+              key={sessionKey(selected.row)}
+              source={selected.row.source}
+              id={selected.row.id}
+              openedAt={selected.at}
+            />
           ) : (
             <EmptyState
               title="No session open"
@@ -163,20 +173,5 @@ export function AppShell() {
         </section>
       </div>
     </div>
-  );
-}
-
-/** The session chosen in the list, as the detail pane names it. */
-function SelectedSession({ row }: { row: SessionRow }) {
-  return (
-    <header className="selected-session">
-      <h2 className="selected-session__title">
-        {row.title ?? "Untitled session"}
-      </h2>
-      <p className="selected-session__meta">
-        <SourceBadge source={row.source} />
-        {[row.folder, row.branch].filter(Boolean).join(" · ")}
-      </p>
-    </header>
   );
 }

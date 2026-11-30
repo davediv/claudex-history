@@ -33,3 +33,11 @@ export function formatFull(time: string): string {
     timeStyle: "short",
   });
 }
+
+/** The time of day `time` (RFC 3339) fell at, such as "14:05". */
+export function formatClock(time: string): string {
+  return new Date(time).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

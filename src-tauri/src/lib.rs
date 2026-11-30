@@ -59,7 +59,9 @@ pub fn run() {
             bridge::library_problem,
             bridge::index_status,
             bridge::session_page,
-            bridge::projects
+            bridge::projects,
+            bridge::session_detail,
+            bridge::transcript_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

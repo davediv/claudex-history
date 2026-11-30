@@ -1,0 +1,300 @@
+.transcript {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.transcript__header {
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.transcript__title {
+  min-height: 1lh;
+  margin: 0 0 var(--space-1);
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.transcript__status {
+  padding: var(--space-4) var(--space-5);
+}
+
+.transcript__scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.transcript__scroller:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.transcript__rows {
+  position: relative;
+  width: 100%;
+}
+
+.transcript__row {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+.transcript__pending {
+  margin: var(--space-2) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  opacity: 0.5;
+}
+
+.message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  max-width: 920px;
+  padding: var(--space-1) var(--space-5);
+}
+
+.message--leads {
+  padding-top: var(--space-4);
+}
+
+.message__author {
+  grid-column: 1 / -1;
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.message--person .message__author {
+  color: var(--color-accent);
+}
+
+.message__body {
+  min-width: 0;
+}
+
+.message__time {
+  padding-top: 2px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.message__images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.chip__tool {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+.chip__target {
+  margin-left: var(--space-2);
+}
+
+.session-image {
+  max-width: min(100%, 480px);
+  max-height: 360px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.remote-image {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.remote-image__label {
+  font-weight: var(--weight-medium);
+}
+
+.remote-image__url {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* Markdown from a session. */
+
+.markdown {
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table,
+.markdown blockquote {
+  margin: 0 0 var(--space-2);
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.markdown h1 {
+  font-size: var(--text-xl);
+}
+
+.markdown h2 {
+  font-size: var(--text-lg);
+}
+
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  font-size: var(--text-md);
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: var(--space-5);
+}
+
+.markdown a {
+  color: var(--color-accent);
+}
+
+.markdown blockquote {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+
+.markdown code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.markdown pre {
+  padding: var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.markdown th {
+  background: var(--color-surface-raised);
+  font-weight: var(--weight-semibold);
+}
+
+/* Highlighted code (highlight.js classes), in the theme's colours. */
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type {
+  color: var(--color-accent);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-attr,
+.hljs-symbol {
+  color: var(--color-success-text);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable {
+  color: var(--color-warning-text);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-function {
+  color: var(--color-claude-text);
+}
+
+.hljs-meta,
+.hljs-tag,
+.hljs-property {
+  color: var(--color-codex-text);
+}
+
+.hljs-deletion {
+  color: var(--color-danger-text);
+}
+
+.hljs-addition {
+  color: var(--color-success-text);
+}

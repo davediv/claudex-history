@@ -2,6 +2,7 @@
 // other module on the bridge client.
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { type Backend, type Command, COMMANDS } from "./backend";
 import { BridgeError } from "./error";
@@ -24,6 +25,16 @@ export function createTauriBackend(): Backend {
     sessionPage: (filter, project, offset, limit) =>
       call("sessionPage", { filter, project, offset, limit }),
     projects: (filter) => call("projects", { filter }),
+    sessionDetail: (source, id) => call("sessionDetail", { source, id }),
+    transcriptPage: (source, id, offset, limit) =>
+      call("transcriptPage", { source, id, offset, limit }),
+    async openUrl(url) {
+      try {
+        await openUrl(url);
+      } catch (reason) {
+        throw BridgeError.from(COMMANDS.openUrl, reason);
+      }
+    },
     listen: (event, handler) =>
       listen<Parameters<typeof handler>[0]>(event, ({ payload }) =>
         handler(payload),

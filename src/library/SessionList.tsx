@@ -102,7 +102,9 @@ export function SessionList({
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (total === 0) return;
-    const at = selected ? pager.indexOf(selected) : -1;
+    const at = selected
+      ? pager.findIndex((row) => sessionKey(row) === selected)
+      : -1;
     const step = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     // With nothing selected, the first move lands on the top row in view.
     const from = at < 0 ? Math.floor(scrollTop / ROW_HEIGHT) : at;

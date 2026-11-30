@@ -11,8 +11,11 @@ use std::fmt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::db::{DbError, Index, Library, ProjectList, SessionFilter, SessionPage};
+use crate::db::{
+    DbError, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage, TranscriptPage,
+};
 use crate::indexer::{IndexStatus, Indexing};
+use crate::model::Source;
 use crate::paths::DataDir;
 
 /// The error a failing command returns to the interface.
@@ -136,6 +139,41 @@ pub fn session_page(
 #[tauri::command(async)]
 pub fn projects(library: State<'_, Library>, filter: SessionFilter) -> CommandResult<ProjectList> {
     read_index(&library, |index| index.project_list(filter))
+}
+
+/// The error for a session the library does not hold.
+fn not_indexed() -> CommandError {
+    CommandError::new("This session is not in the library.")
+}
+
+/// The session `id` from `source` as its transcript's header names it
+/// (US-09).
+#[tauri::command(async)]
+pub fn session_detail(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<SessionDetail> {
+    read_index(&library, |index| index.session_detail(&source, &id))?.ok_or_else(not_indexed)
+}
+
+/// A page of the transcript of the session `id` from `source`: up to
+/// `limit` (at most [`MAX_PAGE`]) of the messages it shows, in recorded
+/// order, from `offset` on, and how many it shows in all. Tool output is cut
+/// to a size cap (D-79), so a page of a 30 MB session arrives at once
+/// (NFR-03).
+#[tauri::command(async)]
+pub fn transcript_page(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    offset: u32,
+    limit: u32,
+) -> CommandResult<TranscriptPage> {
+    read_index(&library, |index| {
+        index.transcript_page(&source, &id, offset, limit.min(MAX_PAGE))
+    })?
+    .ok_or_else(not_indexed)
 }
 
 /// The events the core sends the interface, each named by its tag and
@@ -287,6 +325,24 @@ mod tests {
                 .rows
                 .iter()
                 .all(|row| row.project.as_deref() == Some("quartz-app"))
+        );
+    }
+
+    #[test]
+    fn the_transcript_commands_serve_a_session_header_and_pages() {
+        let (_corpus, _data, index) = crate::test_support::indexed_corpus();
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let source = || Source::from("claudeCode".to_owned());
+        let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
+        let detail = session_detail(app.state::<Library>(), source(), id()).unwrap();
+        assert_eq!(detail.title.as_deref(), Some("Fix search ranking"));
+        let page = transcript_page(app.state::<Library>(), source(), id(), 0, 5).unwrap();
+        assert_eq!((page.entries.len(), page.total), (5, 14));
+        let missing = transcript_page(app.state::<Library>(), source(), "nope".into(), 0, 5);
+        assert_eq!(
+            missing.unwrap_err().message,
+            "This session is not in the library."
         );
     }
 

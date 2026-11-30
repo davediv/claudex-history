@@ -14,6 +14,7 @@ import type { ProjectSummary } from "./generated/ProjectSummary";
 import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
+import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import data from "./mock-data.json";
 
 /**
@@ -57,12 +58,45 @@ type MockOptions = {
   library?: SessionRow[];
   /** Serve these projects, most recently active first, with `library`. */
   projects?: ProjectSummary[];
+  /** Serve these transcripts, by `<source>:<id>`, instead of the corpus's. */
+  transcripts?: Record<string, Message[]>;
 };
 
 /** Whether `filter` lists `row`, as the core decides it. */
 function lists(filter: SessionFilter, row: SessionRow): boolean {
   if (row.kind === "subagent") return false;
   return filter === "everything" || row.kind === filter;
+}
+
+/** The most characters of a tool's output a transcript page carries. */
+export const OUTPUT_CAP = 16 * 1024;
+
+/** `message` as a transcript page carries it: its tool output capped. */
+function entry(message: Message): TranscriptEntry {
+  const kind = message.kind;
+  if (kind.type !== "toolCall" && kind.type !== "toolResult") {
+    return { message, outputChars: null };
+  }
+  const output = kind.output;
+  // Fewer UTF-16 units than the cap means fewer characters too.
+  if (!output || output.text.length <= OUTPUT_CAP) {
+    return { message, outputChars: null };
+  }
+  const chars = Array.from(output.text);
+  if (chars.length <= OUTPUT_CAP) return { message, outputChars: null };
+  const capped = { ...output, text: chars.slice(0, OUTPUT_CAP).join("") };
+  return {
+    message: { ...message, kind: { ...kind, output: capped } },
+    outputChars: chars.length,
+  };
+}
+
+/** The core's error for a session the library does not hold. */
+function notIndexed(command: Command): BridgeError {
+  return new BridgeError(
+    COMMANDS[command],
+    "This session is not in the library.",
+  );
 }
 
 export function createMockBackend(options: MockOptions = {}): MockBackend {
@@ -108,6 +142,52 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       );
       return respond("projects", { all: listed.length, projects });
     },
+
+    async sessionDetail(source, id) {
+      const row = (options.library ?? mockData.library).find(
+        (row) => row.source === source && row.id === id,
+      );
+      const session = mockData.sessions.find(
+        (session) => session.source === source && session.id === id,
+      );
+      if (!row && !session) throw notIndexed("sessionDetail");
+      return respond("sessionDetail", {
+        source,
+        id,
+        kind: row?.kind ?? session?.kind ?? "mine",
+        title: row?.title ?? null,
+        folder: row?.folder ?? session?.folder ?? null,
+        project: row?.project ?? null,
+        branch: row?.branch ?? session?.branch ?? null,
+        models: session?.models ?? [],
+        started: session?.started ?? null,
+        lastActive: row?.lastActive ?? session?.lastActive ?? null,
+      });
+    },
+
+    async transcriptPage(source, id, offset, limit) {
+      const transcript = (options.transcripts ?? mockData.transcripts)[
+        `${source}:${id}`
+      ];
+      if (!transcript) throw notIndexed("transcriptPage");
+      const shown = transcript.filter(
+        (message) => message.author !== "context",
+      );
+      const entries = shown
+        .slice(offset, offset + Math.min(limit, MAX_PAGE))
+        .map(entry);
+      return respond("transcriptPage", {
+        offset,
+        entries,
+        total: shown.length,
+      });
+    },
+
+    openUrl: (url) =>
+      respond(
+        "openUrl",
+        void window.open(url, "_blank", "noopener,noreferrer"),
+      ),
 
     async listen(event, handler): Promise<Unlisten> {
       const handlers = listeners.get(event) ?? new Set();

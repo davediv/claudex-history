@@ -10,6 +10,7 @@ mod content;
 mod library;
 pub mod migrations;
 mod projects;
+mod transcript;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -31,6 +32,21 @@ use crate::reader::{Position, ReadReport, SessionFile};
 
 pub use library::{SessionFilter, SessionPage, SessionRow};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
+pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
+
+/// A query over messages, with the columns [`read_messages`] reads.
+macro_rules! select_messages {
+    ($tail:literal) => {
+        concat!(
+            "SELECT ord, time, author, context, abandoned, content, compressed, usage_model,
+                input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                reasoning_tokens
+            FROM messages ",
+            $tail
+        )
+    };
+}
+pub(crate) use select_messages;
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
@@ -511,46 +527,10 @@ impl Index {
 
     /// A session's messages, in order.
     pub fn messages(&self, session_row: i64) -> Result<Vec<Message>, DbError> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT ord, time, author, context, abandoned, content, compressed, usage_model,
-                input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-                reasoning_tokens
-            FROM messages WHERE session_id = ?1 ORDER BY ord",
-        )?;
-        let mut decoder = content::Decoder::new()?;
-        let mut rows = statement.query([session_row])?;
-        let mut messages = Vec::new();
-        while let Some(row) = rows.next()? {
-            let content = row.get_ref(5)?.as_blob().map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(5, Type::Blob, Box::new(error))
-            })?;
-            let usage = match row.get::<_, Option<u64>>(8)? {
-                None => None,
-                Some(input) => Some(Usage {
-                    model: row.get(7)?,
-                    tokens: TokenCounts {
-                        input,
-                        cache_read: row.get(9)?,
-                        cache_write: row.get(10)?,
-                        output: row.get(11)?,
-                        reasoning: row.get(12)?,
-                    },
-                }),
-            };
-            messages.push(Message {
-                order: row.get(0)?,
-                time: to_time(row.get(1)?),
-                author: from_text(row.get(2)?)?,
-                context: row
-                    .get::<_, Option<String>>(3)?
-                    .map(from_text)
-                    .transpose()?,
-                kind: decoder.decode(content, row.get(6)?)?,
-                usage,
-                abandoned: row.get(4)?,
-            });
-        }
-        Ok(messages)
+        let mut statement = self
+            .conn
+            .prepare_cached(select_messages!("WHERE session_id = ?1 ORDER BY ord"))?;
+        read_messages(statement.query([session_row])?)
     }
 
     /// Empties every derived table, keeping own-data tables and the schema's
@@ -682,6 +662,43 @@ fn derived_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         ORDER BY name",
     )?;
     statement.query_map([], |row| row.get(0))?.collect()
+}
+
+/// The messages a query over messages selected, decoding each one's content.
+fn read_messages(mut rows: rusqlite::Rows<'_>) -> Result<Vec<Message>, DbError> {
+    let mut decoder = content::Decoder::new()?;
+    let mut messages = Vec::new();
+    while let Some(row) = rows.next()? {
+        let content = row.get_ref(5)?.as_blob().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(5, Type::Blob, Box::new(error))
+        })?;
+        let usage = match row.get::<_, Option<u64>>(8)? {
+            None => None,
+            Some(input) => Some(Usage {
+                model: row.get(7)?,
+                tokens: TokenCounts {
+                    input,
+                    cache_read: row.get(9)?,
+                    cache_write: row.get(10)?,
+                    output: row.get(11)?,
+                    reasoning: row.get(12)?,
+                },
+            }),
+        };
+        messages.push(Message {
+            order: row.get(0)?,
+            time: to_time(row.get(1)?),
+            author: from_text(row.get(2)?)?,
+            context: row
+                .get::<_, Option<String>>(3)?
+                .map(from_text)
+                .transpose()?,
+            kind: decoder.decode(content, row.get(6)?)?,
+            usage,
+            abandoned: row.get(4)?,
+        });
+    }
+    Ok(messages)
 }
 
 /// A query over sessions, with the columns [`read_session`] reads.

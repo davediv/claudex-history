@@ -1,0 +1,82 @@
+// Untrusted text from a session, rendered as Markdown without letting it act:
+// raw HTML stays text, no image is fetched from the network, and a link opens
+// in the default browser only when clicked (NFR-07).
+
+import { type MouseEvent, memo, type ReactNode } from "react";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+
+import { useBackend } from "../bridge";
+import type { Image } from "../bridge/generated/Image";
+
+/** A link that opens in the default browser, and only when clicked. */
+function Link({ href, children }: { href?: string; children?: ReactNode }) {
+  const backend = useBackend();
+  function open(event: MouseEvent<HTMLAnchorElement>) {
+    event.preventDefault();
+    if (href) backend.openUrl(href).catch(() => undefined);
+  }
+  return (
+    <a href={href} title={href} onClick={open}>
+      {children}
+    </a>
+  );
+}
+
+/** An image in Markdown: shown when the session holds it, never fetched. */
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  if (src?.startsWith("data:image/")) return <img src={src} alt={alt ?? ""} />;
+  return <RemoteImage url={src || alt || "an image"} />;
+}
+
+/** Where an image the session only refers to lives; it is not fetched. */
+export function RemoteImage({ url }: { url: string }) {
+  return (
+    <span className="remote-image" title="Images from the web are not loaded">
+      <span className="remote-image__label">Image not loaded</span>
+      <span className="remote-image__url">{url}</span>
+    </span>
+  );
+}
+
+/** An image a message carries: inline data is shown, an address is not fetched. */
+export function SessionImage({ image }: { image: Image }) {
+  if (image.type === "remote") return <RemoteImage url={image.url} />;
+  return (
+    <img
+      className="session-image"
+      src={`data:${image.mediaType};base64,${image.data}`}
+      alt="Image from the session"
+    />
+  );
+}
+
+const components: Components = { a: Link, img: MarkdownImage };
+// Fenced code is highlighted by its language, never guessed.
+const rehypePlugins: Options["rehypePlugins"] = [rehypeHighlight];
+const AGENT: Options["remarkPlugins"] = [remarkGfm];
+// What the person typed keeps its line breaks.
+const PERSON: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
+
+type MarkdownProps = {
+  text: string;
+  /** Keep single line breaks, as typed. */
+  typed?: boolean;
+};
+
+/** `text` from a session, as safe Markdown with highlighted code. */
+export const Markdown = memo(function Markdown({ text, typed }: MarkdownProps) {
+  return (
+    <div className="markdown">
+      <ReactMarkdown
+        remarkPlugins={typed ? PERSON : AGENT}
+        rehypePlugins={rehypePlugins}
+        components={components}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+});

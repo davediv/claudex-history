@@ -3,7 +3,8 @@ import { createContext, useContext, useEffect, useState } from "react";
 
 import type { Backend } from "./backend";
 import { BridgeError } from "./error";
-import { createMockBackend } from "./mock";
+import { createMockBackend, mockData } from "./mock";
+import { withGenerated } from "./mock-generate";
 import { createTauriBackend } from "./tauri";
 
 export type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
@@ -15,7 +16,9 @@ export { BridgeError } from "./error";
  * time, so a release build carries no mock.
  */
 export const backend: Backend =
-  import.meta.env.MODE === "mock" ? createMockBackend() : createTauriBackend();
+  import.meta.env.MODE === "mock"
+    ? createMockBackend(withGenerated(mockData, window.location.search))
+    : createTauriBackend();
 
 /** Provides the backend to components; tests provide a mock. */
 export const BackendContext = createContext<Backend>(backend);

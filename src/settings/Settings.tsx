@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useBackend } from "../bridge";
 import type { Theme } from "../bridge/generated/Theme";
@@ -6,11 +6,13 @@ import { useIndexStatus } from "../shell/useIndexStatus";
 import { Button, IconButton } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
+import { useModal } from "../ui/modal";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
+import { PrivacySection } from "./PrivacySection";
 import { useSettings } from "./useSettings";
 import "./settings.css";
 
@@ -118,18 +120,6 @@ function RebuildRow() {
   );
 }
 
-/** Every element in `root` that Tab can reach, in order. */
-function tabbable(root: HTMLElement): HTMLElement[] {
-  return [
-    ...root.querySelectorAll<HTMLElement>(
-      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
-    ),
-  ].filter(
-    (element) =>
-      element.tabIndex >= 0 && !element.matches(":disabled, [hidden] *"),
-  );
-}
-
 /**
  * The settings screen (US-43), over the main window: each feature adds its
  * section here. Esc closes it and focus goes back to where it was.
@@ -137,41 +127,7 @@ function tabbable(root: HTMLElement): HTMLElement[] {
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
-
-  useEffect(() => {
-    const returnTo = document.activeElement;
-    const root = dialog.current;
-    if (root) (tabbable(root)[0] ?? root).focus();
-    return () => {
-      if (returnTo instanceof HTMLElement && returnTo.isConnected) {
-        returnTo.focus();
-      }
-    };
-  }, []);
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    // Nothing behind a modal screen hears its keys.
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-    const root = dialog.current;
-    if (event.key !== "Tab" || !root) return;
-    // Tab and Shift+Tab stay within the screen.
-    const stops = tabbable(root);
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
+  const onKeyDown = useModal(dialog, onClose);
 
   return (
     <div
@@ -205,6 +161,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <FoldersSection />
           <IndexingSection />
           <ArchiveSection />
+          <PrivacySection />
         </div>
       </div>
     </div>

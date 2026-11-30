@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,6 +15,7 @@ import type { SessionRow } from "../bridge/generated/SessionRow";
 import { useAddFolder } from "../settings/useAddFolder";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
+import { ContextMenu } from "../ui/ContextMenu";
 import { EmptyState } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
@@ -39,7 +41,15 @@ type SessionListProps = {
   /** The selected session's key, if any. */
   selected: string | null;
   onSelect: (row: SessionRow) => void;
+  /**
+   * Asks to take a session out of the app, from its row's context menu or
+   * Delete on the selected row (US-38).
+   */
+  onRemove?: (row: SessionRow) => void;
 };
+
+/** A row's context menu, open where the pointer was. */
+type RowMenu = { row: SessionRow; x: number; y: number };
 
 /**
  * The middle pane's list of sessions from both sources, most recently active
@@ -53,8 +63,15 @@ export function SessionList({
   project,
   selected,
   onSelect,
+  onRemove,
 }: SessionListProps) {
   const status = useIndexStatus();
+  const [menu, setMenu] = useState<RowMenu | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = useCallback(
+    (row: SessionRow, x: number, y: number) => setMenu({ row, x, y }),
+    [],
+  );
   const pager = useSessionPager(filter, project, indexRevision(status));
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -109,6 +126,12 @@ export function SessionList({
     const at = selected
       ? pager.findIndex((row) => sessionKey(row) === selected)
       : -1;
+    if ((event.key === "Delete" || event.key === "Backspace") && onRemove) {
+      if (at < 0) return;
+      event.preventDefault();
+      void pager.row(at).then((row) => row && onRemove(row));
+      return;
+    }
     const step = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     // With nothing selected, the first move lands on the top row in view.
     const from = at < 0 ? Math.floor(scrollTop / ROW_HEIGHT) : at;
@@ -154,6 +177,7 @@ export function SessionList({
           total={total}
           selected={sessionKey(row) === selected}
           onSelect={onSelect}
+          onMenu={onRemove && openMenu}
         />
       ) : (
         <div
@@ -195,6 +219,9 @@ export function SessionList({
           pager.total === 0 || (pager.error !== null && pager.total === null)
         }
         aria-activedescendant={activeId}
+        // WebKit leaves focus where it was on a click; the list takes it, so
+        // the keys work from the row just chosen.
+        onClick={() => viewport.current?.focus({ preventScroll: true })}
         onKeyDown={onKeyDown}
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       >
@@ -207,6 +234,19 @@ export function SessionList({
         </div>
       </div>
       {pager.total === 0 && <Empty filter={filter} status={status} />}
+      {menu && onRemove && (
+        <ContextMenu
+          at={menu}
+          label={menu.row.title ?? "Untitled session"}
+          items={[
+            {
+              label: "Remove from Claudex History…",
+              onSelect: () => onRemove(menu.row),
+            },
+          ]}
+          onClose={closeMenu}
+        />
+      )}
       {pager.error && pager.total === null && (
         <EmptyState
           title="The sessions could not be loaded"
@@ -228,6 +268,8 @@ type SessionOptionProps = {
   total: number;
   selected: boolean;
   onSelect: (row: SessionRow) => void;
+  /** Opens the row's context menu at the pointer. */
+  onMenu?: (row: SessionRow, x: number, y: number) => void;
 };
 
 /** One session in the list, rendered again only when it changes. */
@@ -237,6 +279,7 @@ const SessionOption = memo(function SessionOption({
   total,
   selected,
   onSelect,
+  onMenu,
 }: SessionOptionProps) {
   const detail = [
     row.project ?? (row.folder && folderName(row.folder)),
@@ -253,6 +296,14 @@ const SessionOption = memo(function SessionOption({
       aria-setsize={total}
       style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}
       onClick={() => onSelect(row)}
+      onContextMenu={
+        onMenu &&
+        ((event) => {
+          event.preventDefault();
+          onSelect(row);
+          onMenu(row, event.clientX, event.clientY);
+        })
+      }
     >
       <span className="list-row__title">{row.title ?? "Untitled session"}</span>
       <span className="session-list__trailing">

@@ -5,6 +5,7 @@ import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
 import type { ProjectList } from "./generated/ProjectList";
+import type { RemovedSession } from "./generated/RemovedSession";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
@@ -159,6 +160,19 @@ export interface Backend {
    */
   removeFolder(path: string): Promise<FolderReport[]>;
 
+  /**
+   * Takes the session `id` from `source` out of the app with its subagents:
+   * index entries and archive copies go, the vendor's file stays, and it is
+   * not indexed again until restored.
+   */
+  removeSession(source: Source, id: string): Promise<void>;
+
+  /** The sessions removed, most recently first, and whether each can be restored. */
+  removedSessions(): Promise<RemovedSession[]>;
+
+  /** Indexes a removed session again from its source file. */
+  restoreSession(source: Source, id: string): Promise<void>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -205,6 +219,9 @@ export const COMMANDS: Record<Command, string> = {
   extraFolders: "extra_folders",
   addFolder: "add_folder",
   removeFolder: "remove_folder",
+  removeSession: "remove_session",
+  removedSessions: "removed_sessions",
+  restoreSession: "restore_session",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

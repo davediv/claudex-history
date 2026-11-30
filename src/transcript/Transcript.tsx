@@ -44,6 +44,8 @@ type TranscriptProps = {
   id: string;
   /** When the session was chosen (`performance.now()`), for NFR-03's log. */
   openedAt?: number;
+  /** Asks to take the session out of the app (US-38). */
+  onRemove?: () => void;
 };
 
 /**
@@ -52,7 +54,12 @@ type TranscriptProps = {
  * messages on screen are rendered, and their pages are fetched as they
  * scroll into view (D-79), so a 30 MB session opens at once (NFR-03).
  */
-export function Transcript({ source, id, openedAt }: TranscriptProps) {
+export function Transcript({
+  source,
+  id,
+  openedAt,
+  onRemove,
+}: TranscriptProps) {
   // The open transcript reads again once each indexing run ends.
   const revision = runRevision(useIndexStatus());
   // Injected text stays hidden until asked for (D-77).
@@ -139,6 +146,7 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
         onContextChange={setContext}
         allOpen={chips.allOpen}
         onSetAll={chips.setAll}
+        onRemove={onRemove}
       />
       {find.open && (
         <FindBar
@@ -239,6 +247,8 @@ type TranscriptHeaderProps = {
   allOpen: boolean;
   /** Opens every chip, or closes every one. */
   onSetAll: (open: boolean) => void;
+  /** Asks to take the session out of the app (US-38). */
+  onRemove?: () => void;
 };
 
 /**
@@ -251,6 +261,7 @@ function TranscriptHeader({
   onContextChange,
   allOpen,
   onSetAll,
+  onRemove,
 }: TranscriptHeaderProps) {
   return (
     <header className="transcript__header">
@@ -281,6 +292,16 @@ function TranscriptHeader({
         <Button onClick={() => onSetAll(!allOpen)}>
           {allOpen ? "Collapse all" : "Expand all"}
         </Button>
+        {onRemove && (
+          <Button
+            variant="ghost"
+            aria-label="Remove from Claudex History"
+            title="Remove from Claudex History"
+            onClick={onRemove}
+          >
+            Remove…
+          </Button>
+        )}
       </div>
     </header>
   );

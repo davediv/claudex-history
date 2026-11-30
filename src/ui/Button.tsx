@@ -1,10 +1,11 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "./cx";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "secondary" | "primary" | "ghost" | "danger";
   children: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
 };
 
 /** A text button. Secondary unless a variant says otherwise. */

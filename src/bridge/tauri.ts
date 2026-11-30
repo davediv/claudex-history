@@ -43,6 +43,9 @@ export function createTauriBackend(): Backend {
     extraFolders: () => call("extraFolders"),
     addFolder: (path) => call("addFolder", { path }),
     removeFolder: (path) => call("removeFolder", { path }),
+    removeSession: (source, id) => call("removeSession", { source, id }),
+    removedSessions: () => call("removedSessions"),
+    restoreSession: (source, id) => call("restoreSession", { source, id }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     async openUrl(url) {

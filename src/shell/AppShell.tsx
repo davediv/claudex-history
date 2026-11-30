@@ -9,6 +9,7 @@ import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SearchIcon, SettingsIcon, SidebarIcon } from "../ui/icons";
 import { SettingsDialog } from "../settings/Settings";
+import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
 import {
@@ -60,6 +61,8 @@ export function AppShell() {
   const [filter, setFilter] = useState<SessionFilter>("mine");
   const [project, setProject] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The session the person asked to remove, while they confirm (US-38).
+  const [removing, setRemoving] = useState<SessionRow | null>(null);
   const [selected, setSelected] = useState<{
     row: SessionRow;
     /** When it was chosen, for the transcript's timing log (NFR-03). */
@@ -170,6 +173,7 @@ export function AppShell() {
               project={project}
               selected={selected && sessionKey(selected.row)}
               onSelect={select}
+              onRemove={setRemoving}
             />
           </section>
           <PaneDivider
@@ -192,6 +196,7 @@ export function AppShell() {
                 source={selected.row.source}
                 id={selected.row.id}
                 openedAt={selected.at}
+                onRemove={() => setRemoving(selected.row)}
               />
             ) : (
               <EmptyState
@@ -201,6 +206,20 @@ export function AppShell() {
             )}
           </section>
         </div>
+        {removing && (
+          <RemoveSessionDialog
+            session={removing}
+            onCancel={() => setRemoving(null)}
+            onRemoved={(gone) => {
+              setRemoving(null);
+              setSelected((current) =>
+                current && sessionKey(current.row) === sessionKey(gone)
+                  ? null
+                  : current,
+              );
+            }}
+          />
+        )}
         {settingsOpen && (
           <SettingsDialog onClose={() => setSettingsOpen(false)} />
         )}

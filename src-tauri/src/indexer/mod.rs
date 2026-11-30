@@ -35,6 +35,8 @@ mod archive_tests;
 mod folders_tests;
 #[cfg(test)]
 mod rebuild_tests;
+#[cfg(test)]
+mod remove_tests;
 pub mod stores;
 #[cfg(test)]
 mod tests;
@@ -236,6 +238,9 @@ pub fn index_run(
     }
     update(Update::Stores(reports));
 
+    // A session the person removed is not read again (D-51).
+    let removed = index.removed_keys()?;
+    found.retain(|(_, file)| !removed.contains(&(file.source.clone(), file.id.clone())));
     // One copy of each session, whichever store it was found in (D-75), the
     // most recently active first, so the library fills from the top.
     let mut files = reader::keep_preferred(found, |(_, file)| file);

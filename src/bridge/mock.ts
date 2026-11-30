@@ -11,6 +11,7 @@ import type { FolderReport } from "./generated/FolderReport";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
 import type { ProjectSummary } from "./generated/ProjectSummary";
+import type { RemovedSession } from "./generated/RemovedSession";
 import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
@@ -164,10 +165,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   // Sessions only the archive kept leave the library when it is purged.
   let purged = false;
   let archive = options.archive ?? MOCK_ARCHIVE;
+  // Sessions the person removed, most recently first.
+  let removed: RemovedSession[] = [];
   const library = () =>
     (options.library ?? mockData.library).filter(
-      (row) => !purged || row.state !== "sourceDeleted",
+      (row) =>
+        (!purged || row.state !== "sourceDeleted") &&
+        !removed.some((entry) => sessionKey(entry) === sessionKey(row)),
     );
+
+  /** Tells the lists the library changed, as a finished run does. */
+  function changed() {
+    status = { ...status, written: status.written + 1 };
+    emit("indexStatus", status);
+  }
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
   let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
@@ -459,6 +470,45 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       };
       emit("indexStatus", status);
       return respond("removeFolder", settings.extraFolders.map(mockFolder));
+    },
+
+    async removeSession(source, id) {
+      const key = sessionKey({ source, id });
+      const row = library().find((row) => sessionKey(row) === key);
+      if (!row) {
+        throw new BridgeError(
+          COMMANDS.removeSession,
+          "This session is not in the library.",
+        );
+      }
+      await respond("removeSession", undefined);
+      removed = [
+        {
+          source,
+          id,
+          title: row.title,
+          lastActive: row.lastActive,
+          removedAt: new Date().toISOString(),
+          restorable: row.state !== "sourceDeleted",
+        },
+        ...removed,
+      ];
+      changed();
+    },
+
+    removedSessions: () => respond("removedSessions", removed),
+
+    async restoreSession(source, id) {
+      const key = sessionKey({ source, id });
+      if (!removed.some((entry) => sessionKey(entry) === key)) {
+        throw new BridgeError(
+          COMMANDS.restoreSession,
+          "This session is not among those removed.",
+        );
+      }
+      await respond("restoreSession", undefined);
+      removed = removed.filter((entry) => sessionKey(entry) !== key);
+      changed();
     },
 
     settings: () => respond("settings", settings),

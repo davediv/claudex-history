@@ -15,8 +15,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
-    DbError, FindHit, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
-    Settings, SubagentSummary, Theme, TranscriptPage,
+    DbError, FindHit, Index, Library, ProjectList, RemovedSession, SessionDetail, SessionFilter,
+    SessionPage, Settings, SubagentSummary, Theme, TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -497,6 +497,59 @@ pub fn remove_folder<R: Runtime>(
     Ok(folder_reports(&settings))
 }
 
+/// Takes the session `id` from `source` out of the app (US-38, D-51): its
+/// index entries and archive copy are deleted, with its subagents', and it
+/// is not indexed again while it is listed as removed. The vendor's file is
+/// not touched (D-20).
+#[tauri::command(async)]
+pub fn remove_session(
+    library: State<'_, Library>,
+    data_dir: State<'_, DataDir>,
+    indexing: State<'_, Indexing>,
+    source: Source,
+    id: String,
+) -> CommandResult<()> {
+    let removed = write_index(&library, |index| index.remove_session(&source, &id))?
+        .ok_or_else(not_indexed)?;
+    let archive = Archive::in_data_dir(&data_dir.0);
+    for id in removed {
+        archive.remove(&source, &id).map_err(|error| {
+            CommandError::new(format!(
+                "The session was removed, but its archive copy could not be deleted: {error}"
+            ))
+        })?;
+    }
+    // The lists follow the run that sees it gone.
+    indexing.rescan();
+    Ok(())
+}
+
+/// The sessions the person removed, most recently first, each saying
+/// whether its source file is still there to restore it from (US-40, D-108).
+#[tauri::command(async)]
+pub fn removed_sessions(library: State<'_, Library>) -> CommandResult<Vec<RemovedSession>> {
+    read_index(&library, Index::removed_sessions)
+}
+
+/// Restores the session `id` from `source` the person removed: it is
+/// indexed and archived again from its source file, if that is still there
+/// (US-40).
+#[tauri::command(async)]
+pub fn restore_session(
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+    source: Source,
+    id: String,
+) -> CommandResult<()> {
+    if !read_index(&library, |index| index.restore_session(&source, &id))? {
+        return Err(CommandError::new(
+            "This session is not among those removed.",
+        ));
+    }
+    indexing.rescan();
+    Ok(())
+}
+
 /// How long Claude Code keeps sessions, read from its settings file and
 /// never written (US-24, D-42, D-56): the file in the Claude Code store
 /// indexing found, or in `~/.claude` before it has.
@@ -850,6 +903,64 @@ mod tests {
         .unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(extra_folders(app.state::<Library>()).unwrap(), left);
+    }
+
+    #[test]
+    fn the_remove_commands_delete_a_sessions_copies_and_restore_lists_it_no_more() {
+        let corpus = crate::test_support::Corpus::new();
+        let (data, index) = corpus.indexed();
+        let app = app(data.path().to_str().unwrap());
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        app.manage(Indexing::default());
+        let source = || Source::from("claudeCode".to_owned());
+        let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
+        let archive = Archive::in_data_dir(data.path());
+        assert!(archive.has(&source(), &id()));
+
+        remove_session(
+            app.state::<Library>(),
+            app.state::<DataDir>(),
+            app.state::<Indexing>(),
+            source(),
+            id(),
+        )
+        .unwrap();
+        assert!(!archive.has(&source(), &id()));
+        assert!(
+            !archive.has(&source(), "ac0ffee0000000001"),
+            "its subagents' too"
+        );
+        let removed = removed_sessions(app.state::<Library>()).unwrap();
+        assert_eq!(removed[0].id, id());
+        let again = remove_session(
+            app.state::<Library>(),
+            app.state::<DataDir>(),
+            app.state::<Indexing>(),
+            source(),
+            id(),
+        );
+        assert_eq!(
+            again.unwrap_err().message,
+            "This session is not in the library."
+        );
+
+        restore_session(
+            app.state::<Library>(),
+            app.state::<Indexing>(),
+            source(),
+            id(),
+        )
+        .unwrap();
+        assert!(removed_sessions(app.state::<Library>()).unwrap().is_empty());
+        assert!(
+            restore_session(
+                app.state::<Library>(),
+                app.state::<Indexing>(),
+                source(),
+                id()
+            )
+            .is_err()
+        );
     }
 
     #[test]

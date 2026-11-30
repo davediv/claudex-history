@@ -32,17 +32,18 @@ export function useSearch(
   filter: SessionFilter,
   order: SearchOrder,
   chips: ChipFilters,
+  includeTools = false,
 ): SearchState {
   const backend = useBackend();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const latest = useRef("");
-  const asked = JSON.stringify([text, filter, order, chips]);
+  const asked = JSON.stringify([text, filter, order, chips, includeTools]);
   const empty = text.trim() === "";
 
   useEffect(() => {
     if (empty) return;
     latest.current = asked;
-    backend.search({ text, filter, order, chips }).then(
+    backend.search({ text, filter, order, chips, includeTools }).then(
       (results) => {
         // A newer question was asked, or this one was replaced in the core.
         if (latest.current !== asked || results === null) return;
@@ -53,7 +54,7 @@ export function useSearch(
         setAnswer({ asked, error: BridgeError.from("search", reason) });
       },
     );
-  }, [backend, asked, empty, text, filter, order, chips]);
+  }, [backend, asked, empty, text, filter, order, chips, includeTools]);
 
   if (empty) return { status: "idle" };
   if (answer?.asked === asked) {

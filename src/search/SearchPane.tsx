@@ -7,6 +7,7 @@ import { FILTERS } from "../library/filters";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
+import { Switch } from "../ui/Switch";
 import { SourceBadge } from "../ui/SourceBadge";
 import { knownSource } from "../ui/sources";
 import { formatAgo, formatFull } from "../ui/time";
@@ -43,6 +44,9 @@ type SearchPaneProps = {
   filter: SessionFilter;
   order: SearchOrder;
   onOrderChange: (order: SearchOrder) => void;
+  /** Whether commands, tool output and thinking are searched too (US-16). */
+  includeTools: boolean;
+  onIncludeToolsChange: (include: boolean) => void;
   state: SearchState;
   /** The chips narrowing it, which the no-hits state names. */
   chips: readonly FilterChip[];
@@ -62,6 +66,8 @@ export function SearchPane({
   filter,
   order,
   onOrderChange,
+  includeTools,
+  onIncludeToolsChange,
   state,
   chips,
   partial,
@@ -99,6 +105,13 @@ export function SearchPane({
             {results.more ? "+" : ""}
           </span>
         )}
+        <div className="search__tools">
+          <Switch
+            label="Tools & thinking"
+            checked={includeTools}
+            onChange={onIncludeToolsChange}
+          />
+        </div>
       </div>
       {partial && (
         <div className="search__notice">

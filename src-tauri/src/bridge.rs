@@ -1182,6 +1182,7 @@ mod tests {
                     filter: SessionFilter::Everything,
                     order: crate::db::SearchOrder::Relevance,
                     chips: ChipFilters::default(),
+                    include_tools: false,
                 },
             )
         };

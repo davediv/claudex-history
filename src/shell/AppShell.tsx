@@ -105,11 +105,13 @@ export function AppShell() {
   const [chips, setChips] = useState<FilterChip[]>([]);
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
   const [order, setOrder] = useState<SearchOrder>("relevance");
+  // Off by default; it holds as set while the app runs (US-16).
+  const [includeTools, setIncludeTools] = useState(false);
   const [activeHit, setActiveHit] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
   // An operator still being typed is a chip in the making, not text.
   const text = searchText(query);
-  const search = useSearch(text, filter, order, chipFilters);
+  const search = useSearch(text, filter, order, chipFilters, includeTools);
   const hits = listedHits(search);
   const searching = text.trim() !== "";
   const indexing = useIndexStatus()?.running ?? false;
@@ -313,6 +315,8 @@ export function AppShell() {
                 filter={filter}
                 order={order}
                 onOrderChange={setOrder}
+                includeTools={includeTools}
+                onIncludeToolsChange={setIncludeTools}
                 state={search}
                 chips={chips}
                 partial={indexing}

@@ -42,6 +42,16 @@ pub enum SearchKind {
 impl SearchKind {
     /// The kinds a default search finds: what the person and the agent said.
     pub const SAID: [Self; 2] = [Self::Person, Self::Agent];
+
+    /// The kinds a search finds with tools and thinking switched on (US-16):
+    /// commands, tool output and reasoning besides what was said.
+    pub const WITH_TOOLS: [Self; 5] = [
+        Self::Person,
+        Self::Agent,
+        Self::Thinking,
+        Self::ToolInput,
+        Self::ToolOutput,
+    ];
 }
 
 /// How a search orders the sessions it found.
@@ -70,6 +80,9 @@ pub struct SearchQuery {
     /// The chips that narrow it (US-17).
     #[serde(default)]
     pub chips: ChipFilters,
+    /// Whether commands, tool output and thinking are searched too (US-16).
+    #[serde(default)]
+    pub include_tools: bool,
 }
 
 /// A run of a snippet: matched words, or the text around them.
@@ -323,9 +336,16 @@ struct Gathering {
 
 impl Index {
     /// The messages `query` matches, among what the person and the agent
-    /// said, grouped by the session the library lists (US-14).
+    /// said — and commands, tool output and thinking when the query
+    /// includes tools — grouped by the session the library lists (US-14,
+    /// US-16).
     pub fn search(&self, query: &SearchQuery) -> Result<SearchResults, DbError> {
-        self.search_kinds(query, &SearchKind::SAID)
+        let kinds: &[SearchKind] = if query.include_tools {
+            &SearchKind::WITH_TOOLS
+        } else {
+            &SearchKind::SAID
+        };
+        self.search_kinds(query, kinds)
     }
 
     /// The parts of messages of the `kinds` given that `query` matches,

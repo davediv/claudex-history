@@ -22,4 +22,8 @@ order: SearchOrder,
 /**
  * The chips that narrow it (US-17).
  */
-chips: ChipFilters, };
+chips: ChipFilters, 
+/**
+ * Whether commands, tool output and thinking are searched too (US-16).
+ */
+includeTools: boolean, };

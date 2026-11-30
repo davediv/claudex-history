@@ -598,14 +598,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     search: (query) =>
       respond(
         "search",
-        mockSearch(query, {
-          sessions: sessions(),
-          library: library(),
-          transcripts: transcripts(),
-          lists: (row) =>
-            lists(query.filter, row) &&
-            holdsChips(row, query.chips, modelsOf(row)),
-        }),
+        mockSearch(
+          query,
+          {
+            sessions: sessions(),
+            library: library(),
+            transcripts: transcripts(),
+            lists: (row) =>
+              lists(query.filter, row) &&
+              holdsChips(row, query.chips, modelsOf(row)),
+          },
+          query.includeTools
+            ? ["person", "agent", "thinking", "toolInput", "toolOutput"]
+            : ["person", "agent"],
+        ),
       ),
 
     async chipValues(kind, prefix) {

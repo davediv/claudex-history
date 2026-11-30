@@ -177,6 +177,7 @@ describe("searching", () => {
       filter: "mine",
       order: "relevance",
       chips: NO_CHIPS,
+      includeTools: false,
     });
     act(() => answers.forEach((answer) => answer(stale)));
     expect(screen.getByText(/No matches for/)).toBeTruthy();

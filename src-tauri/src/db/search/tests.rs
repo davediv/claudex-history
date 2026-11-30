@@ -20,6 +20,7 @@ fn query(text: &str, filter: SessionFilter) -> SearchQuery {
         filter,
         order: SearchOrder::Relevance,
         chips: ChipFilters::default(),
+        include_tools: false,
     }
 }
 
@@ -274,6 +275,7 @@ fn a_search_orders_sessions_by_relevance_or_newest_first() {
                 filter: SessionFilter::Everything,
                 order,
                 chips: ChipFilters::default(),
+                include_tools: false,
             })
             .unwrap()
     };
@@ -502,4 +504,36 @@ fn search_chip_values_are_suggested_from_the_index() {
     assert!(!models.is_empty() && models.iter().all(|model| model.starts_with("claude")));
     assert!(index.chip_values("tag", "x").unwrap().is_empty());
     assert!(index.chip_values("project", "%").unwrap().len() <= 8);
+}
+
+#[test]
+fn a_search_finds_tool_output_commands_and_thinking_only_with_tools_switched_on() {
+    let (_corpus, _data, index) = indexed_corpus();
+    for (key, kind) in [
+        ("toolOutputOnly", SearchKind::ToolOutput),
+        ("commandOnly", SearchKind::ToolInput),
+        ("thinkingOnly", SearchKind::Thinking),
+    ] {
+        let off = query(&marker(key), SessionFilter::Everything);
+        assert!(index.search(&off).unwrap().groups.is_empty(), "{key} off");
+        let on = SearchQuery {
+            include_tools: true,
+            ..off
+        };
+        let found = index.search(&on).unwrap();
+        assert_eq!(found.groups.len(), 1, "{key} on");
+        assert_eq!(found.groups[0].hits[0].kind, kind, "{key} labelled");
+    }
+    // The switch leaves the filter in force: the marker is in a session
+    // Mine lists, and Headless runs lists none of it.
+    let headless = SearchQuery {
+        include_tools: true,
+        ..query(&marker("toolOutputOnly"), SessionFilter::Headless)
+    };
+    assert!(index.search(&headless).unwrap().groups.is_empty());
+    let mine = SearchQuery {
+        include_tools: true,
+        ..query(&marker("toolOutputOnly"), SessionFilter::Mine)
+    };
+    assert_eq!(index.search(&mine).unwrap().groups.len(), 1);
 }

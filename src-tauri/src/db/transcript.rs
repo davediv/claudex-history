@@ -133,6 +133,27 @@ impl Index {
     }
 }
 
+impl Index {
+    /// The message at `order` in the session `id` from `source`, whole: its
+    /// tool output uncut, for "Show all" (D-79). `None` when either is not
+    /// indexed.
+    pub fn transcript_message(
+        &self,
+        source: &Source,
+        id: &str,
+        order: u64,
+    ) -> Result<Option<Message>, DbError> {
+        let Some(stored) = self.session(source, id)? else {
+            return Ok(None);
+        };
+        let mut statement = self
+            .conn
+            .prepare_cached(select_messages!("WHERE session_id = ?1 AND ord = ?2"))?;
+        let message = read_messages(statement.query(params![stored.row_id, order])?)?;
+        Ok(message.into_iter().next())
+    }
+}
+
 /// `message` with its tool output cut to [`OUTPUT_CAP`] characters.
 fn cap_output(mut message: Message) -> TranscriptEntry {
     let output: Option<&mut ToolOutput> = match &mut message.kind {
@@ -236,6 +257,30 @@ mod tests {
         assert_eq!(text.chars().count(), OUTPUT_CAP);
         assert!(cut[0].output_chars.unwrap() > 1_000_000);
         assert!(!text.contains("ultramarinefinch"), "the end is cut off");
+    }
+
+    #[test]
+    fn a_transcript_message_arrives_whole_for_show_all() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let cut = page(&index, LARGE, 0, 100)
+            .entries
+            .into_iter()
+            .find(|entry| entry.output_chars.is_some())
+            .unwrap();
+        let whole = index
+            .transcript_message(&CLAUDE, LARGE, cut.message.order)
+            .unwrap()
+            .unwrap();
+        let MessageKind::ToolCall(call) = whole.kind else {
+            panic!("the long output is a tool call's");
+        };
+        let text = call.output.unwrap().text;
+        assert_eq!(text.chars().count() as u64, cut.output_chars.unwrap());
+        assert!(text.contains("ultramarinefinch"));
+        assert_eq!(
+            index.transcript_message(&CLAUDE, LARGE, 9_999).unwrap(),
+            None
+        );
     }
 
     #[test]

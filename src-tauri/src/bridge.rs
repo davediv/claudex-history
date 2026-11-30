@@ -15,7 +15,7 @@ use crate::db::{
     DbError, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage, TranscriptPage,
 };
 use crate::indexer::{IndexStatus, Indexing};
-use crate::model::Source;
+use crate::model::{Message, Source};
 use crate::paths::DataDir;
 
 /// The error a failing command returns to the interface.
@@ -174,6 +174,21 @@ pub fn transcript_page(
         index.transcript_page(&source, &id, offset, limit.min(MAX_PAGE))
     })?
     .ok_or_else(not_indexed)
+}
+
+/// The message at `order` in the session `id` from `source`, whole: its tool
+/// output uncut, for "Show all" (D-79).
+#[tauri::command(async)]
+pub fn transcript_message(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    order: u64,
+) -> CommandResult<Message> {
+    read_index(&library, |index| {
+        index.transcript_message(&source, &id, order)
+    })?
+    .ok_or_else(|| CommandError::new("This message is not in the library."))
 }
 
 /// The events the core sends the interface, each named by its tag and

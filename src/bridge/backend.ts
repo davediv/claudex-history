@@ -1,6 +1,7 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
+import type { Message } from "./generated/Message";
 import type { ProjectList } from "./generated/ProjectList";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
@@ -72,6 +73,16 @@ export interface Backend {
   ): Promise<TranscriptPage>;
 
   /**
+   * The message at `order` in the session `id` from `source`, whole: its
+   * tool output uncut, for "Show all".
+   */
+  transcriptMessage(
+    source: Source,
+    id: string,
+    order: number,
+  ): Promise<Message>;
+
+  /**
    * Opens `url` in the default browser. Only ever called when the person
    * clicks a link: nothing in a transcript is fetched on its own (NFR-07).
    */
@@ -96,6 +107,7 @@ export const COMMANDS: Record<Command, string> = {
   projects: "projects",
   sessionDetail: "session_detail",
   transcriptPage: "transcript_page",
+  transcriptMessage: "transcript_message",
   openUrl: "plugin:opener|open_url",
 };
 

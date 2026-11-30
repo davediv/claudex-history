@@ -28,6 +28,8 @@ export function createTauriBackend(): Backend {
     sessionDetail: (source, id) => call("sessionDetail", { source, id }),
     transcriptPage: (source, id, offset, limit) =>
       call("transcriptPage", { source, id, offset, limit }),
+    transcriptMessage: (source, id, order) =>
+      call("transcriptMessage", { source, id, order }),
     async openUrl(url) {
       try {
         await openUrl(url);

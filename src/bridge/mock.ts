@@ -183,6 +183,19 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
     },
 
+    async transcriptMessage(source, id, order) {
+      const message = (options.transcripts ?? mockData.transcripts)[
+        `${source}:${id}`
+      ]?.find((message) => message.order === order);
+      if (!message) {
+        throw new BridgeError(
+          COMMANDS.transcriptMessage,
+          "This message is not in the library.",
+        );
+      }
+      return respond("transcriptMessage", message);
+    },
+
     openUrl: (url) =>
       respond(
         "openUrl",

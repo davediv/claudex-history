@@ -1,7 +1,14 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
-import { useBackend } from "../bridge";
+import { BridgeError, useBackend } from "../bridge";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
@@ -11,6 +18,7 @@ import { Button } from "../ui/Button";
 import { EmptyState, ProgressIndicator } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { MessageView } from "./MessageView";
+import type { Whole } from "./ToolDetail";
 import "./transcript.css";
 
 /** The messages fetched in one call. */
@@ -48,6 +56,7 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
   const query = useMemo(() => ({ source, id }), [source, id]);
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
   const detail = useSessionDetail(source, id, revision);
+  const chips = useChips(source, id);
   const scroller = useRef<HTMLDivElement>(null);
   const total = pager.total ?? 0;
 
@@ -70,7 +79,12 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
 
   return (
     <div className="transcript">
-      <TranscriptHeader detail={detail} />
+      <TranscriptHeader
+        detail={detail}
+        allOpen={chips.allOpen}
+        onExpandAll={chips.expandAll}
+        onCollapseAll={chips.collapseAll}
+      />
       {pager.total === null && !pager.error && (
         <div className="transcript__status">
           <ProgressIndicator label="Loading transcript…" />
@@ -116,6 +130,10 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
                     entry={entry}
                     source={source}
                     leads={before?.message.author !== entry.message.author}
+                    open={chips.isOpen(entry.message.order)}
+                    onToggle={chips.toggle}
+                    whole={chips.whole.get(entry.message.order)}
+                    onShowAll={chips.showAll}
                   />
                 ) : (
                   <div
@@ -133,8 +151,24 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
   );
 }
 
-/** The session's title, source, project, branch and models. */
-function TranscriptHeader({ detail }: { detail: SessionDetail | null }) {
+type TranscriptHeaderProps = {
+  detail: SessionDetail | null;
+  /** Whether every chip is open. */
+  allOpen: boolean;
+  onExpandAll: () => void;
+  onCollapseAll: () => void;
+};
+
+/**
+ * The session's title, source, project, branch and models, and the one
+ * switch that opens or closes every chip (D-39).
+ */
+function TranscriptHeader({
+  detail,
+  allOpen,
+  onExpandAll,
+  onCollapseAll,
+}: TranscriptHeaderProps) {
   return (
     <header className="transcript__header">
       <h2 className="transcript__title">
@@ -150,8 +184,65 @@ function TranscriptHeader({ detail }: { detail: SessionDetail | null }) {
             ))}
         </p>
       )}
+      <Button
+        className="transcript__expand"
+        onClick={allOpen ? onCollapseAll : onExpandAll}
+      >
+        {allOpen ? "Collapse all" : "Expand all"}
+      </Button>
     </header>
   );
+}
+
+/**
+ * Which chips are open, and the messages fetched whole for "Show all". It
+ * lives with the transcript, not its messages, so a chip scrolled off screen
+ * and back is as it was.
+ */
+function useChips(source: Source, id: string) {
+  const backend = useBackend();
+  // Every chip is open when `all` is, except the toggled ones; and the other
+  // way round.
+  const [open, setOpen] = useState<{
+    all: boolean;
+    toggled: ReadonlySet<number>;
+  }>({ all: false, toggled: new Set() });
+  const [whole, setWhole] = useState<ReadonlyMap<number, Whole>>(new Map());
+
+  const toggle = useCallback((order: number) => {
+    setOpen(({ all, toggled }) => {
+      const next = new Set(toggled);
+      if (!next.delete(order)) next.add(order);
+      return { all, toggled: next };
+    });
+  }, []);
+
+  const showAll = useCallback(
+    (order: number) => {
+      const settle = (state: Whole) =>
+        setWhole((current) => new Map(current).set(order, state));
+      settle({ status: "loading" });
+      backend.transcriptMessage(source, id, order).then(
+        (message) => settle({ status: "ready", message }),
+        (reason: unknown) =>
+          settle({
+            status: "failed",
+            error: BridgeError.from("transcriptMessage", reason).message,
+          }),
+      );
+    },
+    [backend, source, id],
+  );
+
+  return {
+    isOpen: (order: number) => open.all !== open.toggled.has(order),
+    allOpen: open.all && open.toggled.size === 0,
+    expandAll: () => setOpen({ all: true, toggled: new Set() }),
+    collapseAll: () => setOpen({ all: false, toggled: new Set() }),
+    toggle,
+    whole,
+    showAll,
+  };
 }
 
 /** The header's facts about the session `id` from `source`, once fetched. */

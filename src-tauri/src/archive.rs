@@ -159,6 +159,14 @@ impl Archive {
         Ok(sizes)
     }
 
+    /// Deletes every copy (D-86).
+    pub fn purge(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.root) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     /// Deletes what an interrupted write left behind: copies never finished.
     pub fn clean_partials(&self) -> io::Result<()> {
         for folder in entries(&self.root)? {

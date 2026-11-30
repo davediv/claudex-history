@@ -80,7 +80,10 @@ pub fn run() {
             bridge::transcript_find,
             bridge::settings,
             bridge::update_settings,
-            bridge::rebuild_index
+            bridge::rebuild_index,
+            bridge::storage,
+            bridge::purge_archive,
+            bridge::vendor_retention
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

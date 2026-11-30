@@ -7,7 +7,9 @@ import type { ProjectList } from "./generated/ProjectList";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
+import type { Retention } from "./generated/Retention";
 import type { Settings } from "./generated/Settings";
+import type { Storage } from "./generated/Storage";
 import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { TranscriptPage } from "./generated/TranscriptPage";
@@ -119,6 +121,24 @@ export interface Backend {
    */
   rebuildIndex(): Promise<void>;
 
+  /**
+   * The space the archive, by source, and the index take, and how many
+   * sessions only the archive keeps: those whose source was deleted.
+   */
+  storage(): Promise<Storage>;
+
+  /**
+   * Purges the archive: turns it off, takes the sessions only it kept out of
+   * the library, deletes every copy, and returns the space taken after.
+   */
+  purgeArchive(): Promise<Storage>;
+
+  /**
+   * How long Claude Code keeps sessions, read from its settings file, which
+   * the app never writes.
+   */
+  vendorRetention(): Promise<Retention>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -158,6 +178,9 @@ export const COMMANDS: Record<Command, string> = {
   subagents: "subagents",
   transcriptFind: "transcript_find",
   rebuildIndex: "rebuild_index",
+  storage: "storage",
+  purgeArchive: "purge_archive",
+  vendorRetention: "vendor_retention",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

@@ -14,6 +14,7 @@ import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
 import type { Settings } from "./generated/Settings";
+import type { Storage } from "./generated/Storage";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { occurrences, outputOf, searchable } from "./messages";
 import { sessionKey } from "./keys";
@@ -75,6 +76,14 @@ type MockOptions = {
   sessions?: Session[];
   /** Start from these stored settings instead of the defaults. */
   settings?: Partial<Settings>;
+  /** Serve this archive size by source id, in bytes, until it is purged. */
+  archive?: Record<string, number>;
+};
+
+/** The archive the mock serves: a plausible size for the corpus's sources. */
+const MOCK_ARCHIVE: Record<string, number> = {
+  claudeCode: 2_412_000,
+  codex: 386_000,
 };
 
 /** Whether `filter` lists `row`, as the core decides it. */
@@ -128,7 +137,13 @@ function page<T>(rows: readonly T[], offset: number, limit: number): T[] {
 export function createMockBackend(options: MockOptions = {}): MockBackend {
   const failures = new Map<Command, string>();
   const listeners = new Map<EventName, Set<(payload: unknown) => void>>();
-  const library = () => options.library ?? mockData.library;
+  // Sessions only the archive kept leave the library when it is purged.
+  let purged = false;
+  let archive = options.archive ?? MOCK_ARCHIVE;
+  const library = () =>
+    (options.library ?? mockData.library).filter(
+      (row) => !purged || row.state !== "sourceDeleted",
+    );
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
   let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
@@ -136,6 +151,19 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...(options.indexStatus ?? mockData.indexStatus),
     paused: settings.indexingPaused,
   };
+
+  /** The space the archive and the index take, as the core reports it. */
+  function storage(): Storage {
+    return {
+      archive: Object.entries(archive).map(([source, bytes]) => ({
+        source,
+        bytes,
+      })),
+      index: 1_250_000,
+      sourceDeleted: library().filter((row) => row.state === "sourceDeleted")
+        .length,
+    };
+  }
 
   function emit<E extends EventName>(event: E, payload: EventPayloads[E]) {
     for (const handler of listeners.get(event) ?? []) handler(payload);
@@ -329,6 +357,25 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         emit("indexStatus", status);
       }, 600);
     },
+
+    storage: () => respond("storage", storage()),
+
+    async purgeArchive() {
+      await respond("purgeArchive", undefined);
+      purged = true;
+      archive = {};
+      settings = { ...settings, archiveEnabled: false };
+      emit("settings", settings);
+      return storage();
+    },
+
+    vendorRetention: () =>
+      respond("vendorRetention", {
+        days: 30,
+        set: false,
+        settingsFile: "/Users/you/.claude/settings.json",
+        setting: "cleanupPeriodDays",
+      }),
 
     settings: () => respond("settings", settings),
 

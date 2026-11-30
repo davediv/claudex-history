@@ -1,11 +1,4 @@
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import { useBackend } from "../bridge";
 import type { Theme } from "../bridge/generated/Theme";
@@ -15,44 +8,10 @@ import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
+import { ArchiveSection } from "./ArchiveSection";
+import { SettingRow, SettingsSection } from "./parts";
 import { useSettings } from "./useSettings";
 import "./settings.css";
-
-type SectionProps = { title: string; children: ReactNode };
-
-/** One section of the settings screen, under its heading. */
-export function SettingsSection({ title, children }: SectionProps) {
-  const id = useId();
-  return (
-    <section className="settings__section" aria-labelledby={id}>
-      <h3 id={id} className="settings__section-title">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-type RowProps = {
-  label: string;
-  description?: ReactNode;
-  children: ReactNode;
-};
-
-/** One setting: what it is, what it does, and its control. */
-export function SettingRow({ label, description, children }: RowProps) {
-  return (
-    <div className="settings__row">
-      <div className="settings__row-text">
-        <div className="settings__row-label">{label}</div>
-        {description && (
-          <div className="settings__row-description">{description}</div>
-        )}
-      </div>
-      <div className="settings__row-control">{children}</div>
-    </div>
-  );
-}
 
 const THEMES: readonly { value: Theme; label: string }[] = [
   { value: "dark", label: "Dark" },
@@ -243,6 +202,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="settings__body">
           <AppearanceSection />
           <IndexingSection />
+          <ArchiveSection />
         </div>
       </div>
     </div>

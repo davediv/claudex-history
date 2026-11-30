@@ -667,6 +667,35 @@ impl Index {
         Ok(())
     }
 
+    /// How many sessions the library lists whose source was deleted: those
+    /// a purge of the archive takes out of it.
+    pub fn source_deleted_count(&self) -> Result<u32, DbError> {
+        let count = self
+            .conn
+            .prepare_cached(
+                "SELECT count(*) FROM sessions
+                WHERE state = 'sourceDeleted' AND kind <> 'subagent'",
+            )?
+            .query_row([], |row| row.get(0))?;
+        Ok(count)
+    }
+
+    /// Forgets every archive copy (D-86): the sessions only a copy kept,
+    /// those whose source was deleted, leave the index with their messages,
+    /// and no session is recorded as copied. Returns how many left.
+    pub fn purge_archived(&mut self) -> Result<usize, DbError> {
+        let tx = self.conn.transaction()?;
+        let gone = tx.execute("DELETE FROM sessions WHERE state = 'sourceDeleted'", [])?;
+        tx.execute(
+            "UPDATE sessions SET archived_path = NULL, archived_size = NULL,
+                archived_modified = NULL
+            WHERE archived_path IS NOT NULL",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(gone)
+    }
+
     /// Asks for every session to be read again from the start, from its
     /// source or its archive copy: what a rebuild does (NFR-10). The request
     /// is kept in the index, so a rebuild cut short by quitting goes on at

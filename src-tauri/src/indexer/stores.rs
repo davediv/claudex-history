@@ -210,6 +210,49 @@ fn settings_env(settings: &Path, name: &str) -> Option<String> {
     Some(settings.get("env")?.get(name)?.as_str()?.to_owned())
 }
 
+/// How many days Claude Code keeps a session when its settings say nothing
+/// (D-42).
+pub const DEFAULT_RETENTION_DAYS: u32 = 30;
+
+/// The setting in Claude Code's settings file that says how many days it
+/// keeps a session before deleting it (D-42).
+pub const RETENTION_SETTING: &str = "cleanupPeriodDays";
+
+/// How long Claude Code keeps sessions, as its settings say (US-24, D-42).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Retention {
+    /// How many days a session is kept.
+    pub days: u32,
+    /// Whether the settings file sets it, rather than the default holding.
+    pub set: bool,
+    /// The settings file that sets it.
+    pub settings_file: String,
+    /// The setting's name, for the vendor's advice to raise it.
+    pub setting: String,
+}
+
+/// How long Claude Code keeps the sessions in its store at `store`, read
+/// from the store's settings file, which is only ever read (D-56): the
+/// default when the file or the setting is missing or not a whole number of
+/// days from 1 up.
+pub fn retention(store: &Path) -> Retention {
+    let file = store.join("settings.json");
+    let days = fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|settings| settings.get(RETENTION_SETTING)?.as_u64())
+        .filter(|days| *days >= 1)
+        .and_then(|days| u32::try_from(days).ok());
+    Retention {
+        days: days.unwrap_or(DEFAULT_RETENTION_DAYS),
+        set: days.is_some(),
+        settings_file: file.to_string_lossy().into_owned(),
+        setting: RETENTION_SETTING.to_owned(),
+    }
+}
+
 /// A store as the first run and settings report it: where it is, how it was
 /// found, and how many sessions it holds (US-01).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -435,6 +478,35 @@ mod tests {
         assert_eq!(stores[0].origin, StoreOrigin::Default);
         assert_eq!(stores[1].path, home.path().join(".codex"));
         assert_eq!(stores[1].origin, StoreOrigin::Default);
+    }
+
+    #[test]
+    fn the_archive_section_reads_claude_codes_retention_and_never_writes_it() {
+        let settings = fixtures().join("claude/settings.json");
+        let before = fs::read(&settings).unwrap();
+        let read = retention(&fixtures().join("claude"));
+        assert_eq!(
+            read,
+            Retention {
+                days: 45,
+                set: true,
+                settings_file: settings.to_string_lossy().into_owned(),
+                setting: "cleanupPeriodDays".into(),
+            }
+        );
+        assert_eq!(fs::read(&settings).unwrap(), before, "D-56");
+
+        let home = tempfile::tempdir().unwrap();
+        let unset = retention(home.path());
+        assert_eq!((unset.days, unset.set), (30, false), "D-42");
+        for bad in [
+            "{ not json",
+            "{\"cleanupPeriodDays\": 0}",
+            "{\"cleanupPeriodDays\": \"9\"}",
+        ] {
+            fs::write(home.path().join("settings.json"), bad).unwrap();
+            assert_eq!(retention(home.path()).days, 30, "{bad}");
+        }
     }
 
     #[test]

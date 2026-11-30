@@ -12,10 +12,12 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+use crate::archive::Archive;
 use crate::db::{
     DbError, FindHit, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, Theme, TranscriptPage,
 };
+use crate::indexer::stores::{self, Retention};
 use crate::indexer::{IndexStatus, Indexing};
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
@@ -273,9 +275,127 @@ pub fn update_settings<R: Runtime>(
     changes: Map<String, Value>,
 ) -> CommandResult<Settings> {
     let settings = write_index(&library, |index| index.update_settings(&changes))?;
-    apply_settings(&app, &settings);
-    let _ = emit(&app, &CoreEvent::Settings(settings.clone()));
+    announce_settings(&app, &settings);
+    // Turned on, the archive copies every session soon, not on its next
+    // change.
+    if changes.get("archiveEnabled") == Some(&Value::Bool(true))
+        && let Some(indexing) = app.try_state::<Indexing>()
+    {
+        indexing.rescan();
+    }
     Ok(settings)
+}
+
+/// Makes the app follow `settings`, and tells every window.
+fn announce_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    apply_settings(app, settings);
+    let _ = emit(app, &CoreEvent::Settings(settings.clone()));
+}
+
+/// How much space one source's archive copies take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SourceBytes {
+    /// The source.
+    pub source: Source,
+    /// The bytes its copies take.
+    pub bytes: u64,
+}
+
+/// The space the app's own copies take, and what a purge would take out of
+/// the library (US-23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct Storage {
+    /// The archive's size, by source, every source that has copies.
+    pub archive: Vec<SourceBytes>,
+    /// The index's size, in bytes.
+    pub index: u64,
+    /// How many sessions the library lists only because the archive kept
+    /// them: those whose source was deleted.
+    pub source_deleted: u32,
+}
+
+/// The index's files in `data_dir`: the database and its write-ahead log.
+fn index_bytes(data_dir: &std::path::Path) -> u64 {
+    ["", "-wal", "-shm"]
+        .iter()
+        .filter_map(|suffix| {
+            std::fs::metadata(data_dir.join(format!("{}{suffix}", crate::db::FILE_NAME))).ok()
+        })
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
+fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<Storage> {
+    let archive = Archive::in_data_dir(data_dir)
+        .sizes()
+        .map_err(|error| CommandError::new(format!("The archive could not be measured: {error}")))?
+        .into_iter()
+        .map(|(source, bytes)| SourceBytes {
+            source: Source::from(source),
+            bytes,
+        })
+        .collect();
+    Ok(Storage {
+        archive,
+        index: index_bytes(data_dir),
+        source_deleted: read_index(library, Index::source_deleted_count)?,
+    })
+}
+
+/// The space the archive, by source, and the index take, and how many
+/// sessions only the archive keeps (US-23, D-86).
+#[tauri::command(async)]
+pub fn storage(
+    library: State<'_, Library>,
+    data_dir: State<'_, DataDir>,
+) -> CommandResult<Storage> {
+    storage_in(&library, &data_dir.0)
+}
+
+/// Purges the archive (D-86): turns it off, so no new copy is made, takes
+/// the sessions only it kept out of the library, and deletes every copy.
+/// Returns the space taken afterwards.
+#[tauri::command(async)]
+pub fn purge_archive<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    data_dir: State<'_, DataDir>,
+) -> CommandResult<Storage> {
+    let off = serde_json::json!({ "archiveEnabled": false });
+    let settings = write_index(&library, |index| {
+        let settings = index.update_settings(off.as_object().expect("an object"))?;
+        index.purge_archived()?;
+        Ok(settings)
+    })?;
+    announce_settings(&app, &settings);
+    Archive::in_data_dir(&data_dir.0)
+        .purge()
+        .map_err(|error| CommandError::new(format!("The archive could not be purged: {error}")))?;
+    // The lists follow the run that sees the sessions gone.
+    if let Some(indexing) = app.try_state::<Indexing>() {
+        indexing.rescan();
+    }
+    storage_in(&library, &data_dir.0)
+}
+
+/// How long Claude Code keeps sessions, read from its settings file and
+/// never written (US-24, D-42, D-56): the file in the Claude Code store
+/// indexing found, or in `~/.claude` before it has.
+#[tauri::command(async)]
+pub fn vendor_retention(indexing: State<'_, Indexing>) -> Retention {
+    let store = indexing
+        .status()
+        .stores
+        .into_iter()
+        .find(|store| store.source == crate::reader::claude::SOURCE)
+        .map(|store| std::path::PathBuf::from(store.path))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
+        .unwrap_or_default();
+    stores::retention(&store)
 }
 
 /// Makes the app follow the settings the core acts on: the windows' own
@@ -508,6 +628,51 @@ mod tests {
                 .clone(),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn purging_the_archive_turns_it_off_and_takes_out_the_sessions_only_it_kept() {
+        let corpus = crate::test_support::Corpus::new();
+        let (data, mut index) = corpus.indexed();
+        let gone = corpus
+            .codex()
+            .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+        std::fs::remove_file(gone).unwrap();
+        crate::indexer::index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+        let app = app(data.path().to_str().unwrap());
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+
+        let before = storage(app.state::<Library>(), app.state::<DataDir>()).unwrap();
+        assert_eq!(before.source_deleted, 1);
+        let sources: Vec<&str> = before.archive.iter().map(|size| size.source.id()).collect();
+        assert_eq!(sources, ["claudeCode", "codex"]);
+        assert!(before.archive.iter().all(|size| size.bytes > 0));
+        assert!(before.index > 0);
+
+        let after = purge_archive(
+            app.handle().clone(),
+            app.state::<Library>(),
+            app.state::<DataDir>(),
+        )
+        .unwrap();
+        assert_eq!((after.archive.len(), after.source_deleted), (0, 0));
+        assert!(
+            !data.path().join(crate::archive::FOLDER).exists(),
+            "every copy deleted"
+        );
+        assert!(!settings(app.state::<Library>()).unwrap().archive_enabled);
+        let listed = session_page(
+            app.state::<Library>(),
+            SessionFilter::Everything,
+            None,
+            0,
+            100,
+        )
+        .unwrap();
+        assert_eq!(
+            listed.total, 16,
+            "the session only the archive kept is gone"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { type Backend, sessionKey, useBackend, useCommand } from "../bridge";
+import { type Backend, sessionKey, useCommand, useCoreEvent } from "../bridge";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
@@ -26,7 +26,7 @@ import { SearchBar } from "../search/SearchBar";
 import { SearchPane } from "../search/SearchPane";
 import { useSearch } from "../search/useSearch";
 import type { SearchTarget } from "../transcript/target";
-import { useIndexStatus } from "./useIndexStatus";
+import { useIndexRunning } from "./useIndexStatus";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
@@ -43,38 +43,25 @@ import { IndexProgress } from "./IndexProgress";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
-/** Ctrl+Cmd+S shows or hides the sidebar, as in macOS's own apps. */
-function isToggleSidebar(event: KeyboardEvent): boolean {
+/** Whether `event` is Cmd with `key` and no other modifier but `ctrl`. */
+function isCommand(event: KeyboardEvent, key: string, ctrl = false): boolean {
   return (
     event.metaKey &&
-    event.ctrlKey &&
+    event.ctrlKey === ctrl &&
     !event.altKey &&
     !event.shiftKey &&
-    event.key.toLowerCase() === "s"
+    event.key.toLowerCase() === key
   );
 }
+
+/** Ctrl+Cmd+S shows or hides the sidebar, as in macOS's own apps. */
+const isToggleSidebar = (event: KeyboardEvent) => isCommand(event, "s", true);
 
 /** Cmd+K focuses the search field (D-88). */
-function isFocusSearch(event: KeyboardEvent): boolean {
-  return (
-    event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === "k"
-  );
-}
+const isFocusSearch = (event: KeyboardEvent) => isCommand(event, "k");
 
 /** Cmd+, opens settings, as in every Mac app (D-109). */
-function isOpenSettings(event: KeyboardEvent): boolean {
-  return (
-    event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key === ","
-  );
-}
+const isOpenSettings = (event: KeyboardEvent) => isCommand(event, ",");
 
 const libraryProblem = (backend: Backend) => backend.libraryProblem();
 
@@ -114,7 +101,7 @@ export function AppShell() {
   const search = useSearch(text, filter, order, chipFilters, includeTools);
   const hits = listedHits(search);
   const searching = text.trim() !== "";
-  const indexing = useIndexStatus()?.running ?? false;
+  const indexing = useIndexRunning();
   // Each new answer starts at its best hit.
   const answer = search.status === "done" ? search.results : null;
   const [answered, setAnswered] = useState(answer);
@@ -124,7 +111,6 @@ export function AppShell() {
   }
   // The message a search hit opened the transcript on (US-15).
   const [target, setTarget] = useState<SearchTarget | null>(null);
-  const requests = useRef(0);
   // Kept the same between renders, so the list's rows need not render again.
   const select = useCallback((row: SessionRow) => {
     setTarget(null);
@@ -134,21 +120,9 @@ export function AppShell() {
   useEffect(() => saveLayout(layout), [layout]);
 
   // The menu bar menu's Settings item opens settings here (D-109).
-  const backend = useBackend();
-  useEffect(() => {
-    let live = true;
-    let unlisten: (() => void) | undefined;
-    backend
-      .listen("show", (view) => {
-        if (view === "settings") setSettingsOpen(true);
-      })
-      .then((stop) => (live ? (unlisten = stop) : stop()))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      unlisten?.();
-    };
-  }, [backend]);
+  useCoreEvent("show", (view) => {
+    if (view === "settings") setSettingsOpen(true);
+  });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -177,14 +151,12 @@ export function AppShell() {
     if (!selected || sessionKey(selected.row) !== sessionKey(row)) {
       setSelected({ row, at: performance.now() });
     }
-    requests.current += 1;
     setTarget({
       sessionId: hit.sessionId,
       order: hit.order,
       part: hit.part,
       needle:
         hit.snippet.find((piece) => piece.matched)?.text.toLowerCase() ?? "",
-      request: requests.current,
     });
   }
 
@@ -318,6 +290,7 @@ export function AppShell() {
                 includeTools={includeTools}
                 onIncludeToolsChange={setIncludeTools}
                 state={search}
+                hits={hits}
                 chips={chips}
                 partial={indexing}
                 active={activeHit}

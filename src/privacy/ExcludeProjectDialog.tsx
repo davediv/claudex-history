@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
-import { useBackend } from "../bridge";
+import { type Backend, useBackend, useCommand } from "../bridge";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { plural } from "../ui/plural";
@@ -22,40 +22,25 @@ export function ExcludeProjectDialog({
   onCancel,
 }: ExcludeProjectDialogProps) {
   const backend = useBackend();
-  const [count, setCount] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    backend.projectSessionCount(project.id).then(
-      (count) => live && setCount(count),
-      (error: Error) => live && setProblem(error.message),
-    );
-    return () => {
-      live = false;
-    };
-  }, [backend, project.id]);
+  // How many sessions excluding it deletes, shown before it is confirmed.
+  const countSessions = useCallback(
+    (current: Backend) => current.projectSessionCount(project.id),
+    [project.id],
+  );
+  const counted = useCommand(countSessions);
+  const count = counted.status === "ready" ? counted.data : null;
+  const problem = counted.status === "failed" ? counted.error.message : null;
 
   return (
     <ConfirmDialog
       title={`Exclude “${project.name}” from Claudex History?`}
       confirmLabel="Exclude"
-      busy={busy}
       confirmDisabled={count === null}
       problem={problem}
       onCancel={onCancel}
-      onConfirm={() => {
-        setBusy(true);
-        setProblem(null);
-        backend.excludeProject(project.id).then(
-          () => onExcluded(project),
-          (error: Error) => {
-            setBusy(false);
-            setProblem(error.message);
-          },
-        );
-      }}
+      onConfirm={() =>
+        backend.excludeProject(project.id).then(() => onExcluded(project))
+      }
     >
       <p>
         {count === null

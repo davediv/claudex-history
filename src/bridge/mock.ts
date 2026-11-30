@@ -189,9 +189,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     );
   }
 
-  /** Tells the lists the library changed, as a finished run does. */
+  /** Tells the lists the library changed, as the core's commands do. */
   function changed() {
-    status = { ...status, written: status.written + 1 };
+    status = { ...status, revision: status.revision + 1 };
     emit("indexStatus", status);
   }
   const transcripts = () => options.transcripts ?? mockData.transcripts;
@@ -598,20 +598,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     search: (query) =>
       respond(
         "search",
-        mockSearch(
-          query,
-          {
-            sessions: sessions(),
-            library: library(),
-            transcripts: transcripts(),
-            lists: (row) =>
-              lists(query.filter, row) &&
-              holdsChips(row, query.chips, modelsOf(row)),
-          },
-          query.includeTools
-            ? ["person", "agent", "thinking", "toolInput", "toolOutput"]
-            : ["person", "agent"],
-        ),
+        mockSearch(query, {
+          sessions: sessions(),
+          library: library(),
+          transcripts: transcripts(),
+          lists: (row) =>
+            lists(query.filter, row) &&
+            holdsChips(row, query.chips, modelsOf(row)),
+        }),
       ),
 
     async chipValues(kind, prefix) {
@@ -620,9 +614,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
           ? allProjects().map((project) => project.name)
           : kind === "branch"
             ? library().flatMap((row) => (row.branch ? [row.branch] : []))
-            : kind === "model"
-              ? sessions().flatMap((session) => session.models)
-              : [];
+            : sessions().flatMap((session) => session.models);
       const wanted = prefix.toLowerCase();
       return respond(
         "chipValues",

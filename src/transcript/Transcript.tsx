@@ -21,13 +21,7 @@ import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
-import {
-  BEHIND_CHIP,
-  FindContext,
-  type FindState,
-  NO_FIND,
-  type Occurrence,
-} from "./find";
+import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
 import { FindBar } from "./FindBar";
 import {
   attemptKey,
@@ -36,10 +30,19 @@ import {
   useChips,
   useSubagents,
 } from "./hooks";
-import { type SearchTarget, TargetContext } from "./target";
+import {
+  type Landed,
+  landingAt,
+  markOf,
+  type SearchTarget,
+  TargetContext,
+  useScrollToMatch,
+} from "./target";
 import { useFind } from "./useFind";
 import { recordLabel } from "./tools";
 import "./transcript.css";
+import { useLatest } from "../ui/useLatest";
+import { sessionTitle } from "../ui/titles";
 
 /** The messages fetched in one call. */
 const PAGE_SIZE = 50;
@@ -127,14 +130,8 @@ export function Transcript({
 
   // A search hit opens the transcript on its message, highlighted (US-15):
   // in this session, or in a subagent whose chip it opens (D-80).
-  const [landed, setLanded] = useState<{
-    target: SearchTarget;
-    mark: FindState;
-  } | null>(null);
-  const land = useRef({ bringIntoView, chips, virtualizer });
-  useEffect(() => {
-    land.current = { bringIntoView, chips, virtualizer };
-  });
+  const [landed, setLanded] = useState<Landed | null>(null);
+  const land = useLatest({ bringIntoView, chips, virtualizer });
   // The virtualizer can scroll once it knows how many messages there are.
   const counted = pager.total !== null;
   useEffect(() => {
@@ -146,14 +143,9 @@ export function Transcript({
         .transcriptPosition(source, id, context, target.order)
         .then((index) => {
           if (!live) return;
-          const active = {
-            index,
-            order: target.order,
-            part: target.part,
-            nth: 0,
-          };
-          setLanded({ target, mark: { needle: target.needle, active } });
-          land.current.bringIntoView(active, target.needle);
+          const landing = landingAt(target, index);
+          setLanded(landing);
+          land.current.bringIntoView(landing.mark.active!, target.needle);
         }, failed);
     } else if (subagents) {
       const subagent = [...subagents.values()].find(
@@ -165,18 +157,16 @@ export function Transcript({
         .transcriptPosition(source, id, context, callOrder)
         .then((index) => {
           if (!live) return;
+          // The subagent's own transcript lands on the message.
           land.current.chips.reveal(callOrder);
           land.current.virtualizer.scrollToIndex(index, { align: "start" });
-          setLanded({ target, mark: NO_FIND });
         }, failed);
     }
     return () => {
       live = false;
     };
-  }, [backend, source, id, context, target, subagents, counted]);
-  const searchMark =
-    target && landed?.target === target ? landed.mark : NO_FIND;
-  const marked = find.open ? find.state : searchMark;
+  }, [backend, source, id, context, target, subagents, counted, land]);
+  const marked = find.open ? find.state : markOf(target, landed);
 
   // Cmd+F finds in the open transcript.
   useEffect(() => {
@@ -191,16 +181,7 @@ export function Transcript({
   }, [showFind]);
 
   // Once the current match is on the page, it is scrolled to its middle.
-  const scrolledTo = useRef<Occurrence | null>(null);
-  useLayoutEffect(() => {
-    const active = marked.active;
-    if (!active || scrolledTo.current === active) return;
-    const mark = scroller.current?.querySelector("[data-find-active]");
-    if (mark) {
-      mark.scrollIntoView?.({ block: "center" });
-      scrolledTo.current = active;
-    }
-  });
+  useScrollToMatch(scroller, marked.active);
 
   return (
     <div className="transcript">
@@ -334,7 +315,7 @@ function TranscriptHeader({
   return (
     <header className="transcript__header">
       <h2 className="transcript__title">
-        {detail ? (detail.title ?? "Untitled session") : " "}
+        {detail ? sessionTitle(detail) : " "}
       </h2>
       {detail && (
         <p className="transcript__meta">

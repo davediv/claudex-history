@@ -1,54 +1,40 @@
-import { useEffect, useState } from "react";
-
-import { useBackend } from "../bridge";
+import { type Backend, useFollowed } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 
+const askStatus = (backend: Backend) => backend.indexStatus();
+
 /**
- * Where indexing stands, followed as it moves. It subscribes before asking,
- * so no change is missed, and an event that arrives first wins over the
- * answer to the question.
+ * Where indexing stands, followed as it moves. Without a status the
+ * indicator stays hidden; the lists still work.
  */
 export function useIndexStatus(): IndexStatus | null {
-  const backend = useBackend();
-  const [status, setStatus] = useState<IndexStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    let heard = false;
-    let unlisten: (() => void) | undefined;
-    backend
-      .listen("indexStatus", (next) => {
-        heard = true;
-        if (live) setStatus(next);
-      })
-      .then((stop) => {
-        if (!live) return stop();
-        unlisten = stop;
-        return backend.indexStatus().then((current) => {
-          if (live && !heard) setStatus(current);
-        });
-      })
-      // Without a status the indicator stays hidden; the list still works.
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      unlisten?.();
-    };
-  }, [backend]);
-  return status;
+  return useFollowed("indexStatus", askStatus)[0];
+}
+
+const isRunning = (status: IndexStatus) => status.running;
+
+/**
+ * Whether indexing is running, followed as it moves. A component that needs
+ * only this re-renders when it flips, not on every status the core sends.
+ */
+export function useIndexRunning(): boolean {
+  return useFollowed("indexStatus", askStatus, isRunning)[0] ?? false;
 }
 
 /**
- * What changes when indexing has written sessions, so a list can fetch
- * again: how many files the run has read, and whether it is still going. A
- * run that finds nothing new changes it only as it starts and ends.
+ * What changes when the sessions listed may have, so a list can fetch
+ * again: how many files a run has read, whether it is still going, and each
+ * command that changed them, such as a removal, paused or not. A run that
+ * finds nothing new changes it only as it starts and ends.
  */
 export function indexRevision(status: IndexStatus | null): string {
   if (!status) return "";
-  return `${status.running}:${status.written}`;
+  return `${status.running}:${status.written}:${status.revision}`;
 }
 
 /** What changes once an indexing run ends, for views that refresh then. */
 export function runRevision(status: IndexStatus | null): string {
   if (!status) return "";
-  return `${status.running}:${status.running ? 0 : status.written}`;
+  const written = status.running ? 0 : status.written;
+  return `${status.running}:${written}:${status.revision}`;
 }

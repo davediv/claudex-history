@@ -37,4 +37,9 @@ lastRun: IndexSummary | null,
 /**
  * Why the last run stopped short, if it did.
  */
-problem: string | null, };
+problem: string | null, 
+/**
+ * How many times a command has changed the sessions listed, such as
+ * removing one: lists fetch again when it changes, paused or not.
+ */
+revision: number, };

@@ -16,7 +16,9 @@ use super::watch::{self, WatchConfig};
 use super::*;
 use crate::db::ArchiveState;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, GENERATED_PROJECT, mock_app, stores_at, write_claude_session};
+use crate::test_support::{
+    Corpus, GENERATED_PROJECT, mock_app, stores_at, until, write_claude_session,
+};
 
 const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
 const ROLLOUT_NAME: &str = "rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl";
@@ -56,18 +58,6 @@ fn rollout(corpus: &Corpus) -> PathBuf {
         .codex()
         .join("sessions/2026/11/26")
         .join(ROLLOUT_NAME)
-}
-
-/// Waits up to `limit` for `done`; how long it took, or `None` past it.
-fn until(limit: Duration, mut done: impl FnMut() -> bool) -> Option<Duration> {
-    let started = Instant::now();
-    while started.elapsed() < limit {
-        if done() {
-            return Some(started.elapsed());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    None
 }
 
 /// Paces the service quickly, so the tests need not wait on it.
@@ -404,6 +394,31 @@ fn a_store_that_is_missing_is_reported_while_the_other_is_watched() {
 /// A new index in a temporary data folder, holding `corpus` indexed whole.
 fn temp_index_with_corpus(corpus: &Corpus) -> (tempfile::TempDir, Index) {
     let (data, mut index) = crate::test_support::temp_index();
-    index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+    crate::test_support::run(&mut index, &corpus.stores());
     (data, index)
+}
+
+#[test]
+fn a_change_to_the_library_stops_a_run_at_its_next_session_and_refreshes_the_lists() {
+    let app = mock_app();
+    app.manage(Indexing::default());
+    let indexing = app.state::<Indexing>();
+    let turns = indexing.turns();
+    assert!(turns.next().is_some(), "a run reads session after session");
+
+    indexing.change(app.handle(), || ());
+    assert!(
+        turns.next().is_none(),
+        "the run stops: it read the library as it was before"
+    );
+    assert!(indexing.turns().next().is_some(), "the next run goes on");
+    assert_eq!(indexing.status().revision, 1, "the lists fetch again");
+
+    // Paused, a run stops too, and the lists still follow a change.
+    indexing
+        .paused
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(indexing.turns().next().is_none());
+    indexing.change(app.handle(), || ());
+    assert_eq!(indexing.status().revision, 2);
 }

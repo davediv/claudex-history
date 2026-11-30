@@ -103,6 +103,14 @@ impl Index {
         Ok(serde_json::from_value(Value::Object(map))?)
     }
 
+    /// Sets the one setting `key` to `value`, as [`Index::update_settings`]
+    /// sets several.
+    pub fn set_setting(&mut self, key: &str, value: impl Serialize) -> Result<Settings, DbError> {
+        let mut changes = Map::new();
+        changes.insert(key.to_owned(), serde_json::to_value(value)?);
+        self.update_settings(&changes)
+    }
+
     /// Sets each setting `changes` names to its value, all or none, and
     /// returns every setting as it now stands. A name that is not a setting,
     /// or a value it cannot take, changes nothing.

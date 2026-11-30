@@ -1,7 +1,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -9,23 +8,13 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
+import { createMockBackend, mockData } from "../bridge/mock";
+import { renderShell } from "../test/shell";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 const TITLE = "Fix search ranking";
-
-function renderShell(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <AppShell />
-    </BackendContext>,
-  );
-  return backend;
-}
 
 function option(title: string): HTMLElement | undefined {
   return screen

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
 
 /** Every element in `root` that Tab can reach, in order. */
-export function tabbable(root: HTMLElement): HTMLElement[] {
+function tabbable(root: HTMLElement): HTMLElement[] {
   return [
     ...root.querySelectorAll<HTMLElement>(
       'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',

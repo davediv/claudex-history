@@ -18,6 +18,7 @@ import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
+import type { SuggestKind } from "./generated/SuggestKind";
 import type { TranscriptPage } from "./generated/TranscriptPage";
 
 /** The name of each event the core sends. */
@@ -68,7 +69,7 @@ export interface Backend {
    * Up to eight values the index holds for a chip (`project`, `branch` or
    * `model`) that start with `prefix`, to suggest while it is typed.
    */
-  chipValues(kind: string, prefix: string): Promise<string[]>;
+  chipValues(kind: SuggestKind, prefix: string): Promise<string[]>;
 
   /**
    * The sidebar's projects, most recently active first, each with how many

@@ -1,30 +1,12 @@
 // Narrowing a search with chips and typed operators (FEAT-P3-004, US-17).
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
+import { renderShell } from "../test/shell";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
-
-function renderShell() {
-  const backend = createMockBackend();
-  render(
-    <BackendContext value={backend}>
-      <AppShell />
-    </BackendContext>,
-  );
-  return backend;
-}
 
 function field(): HTMLInputElement {
   return screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;

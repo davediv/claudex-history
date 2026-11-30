@@ -1,13 +1,8 @@
 /* The settings screen, over the main window. Colours come from tokens.css. */
 
-.settings-backdrop {
-  position: fixed;
-  inset: 0;
+/* Below a confirmation it opens, which uses the same backdrop. */
+.modal-backdrop--settings {
   z-index: 10;
-  display: grid;
-  place-items: center;
-  padding: var(--space-5);
-  background: color-mix(in srgb, var(--color-bg) 70%, transparent);
 }
 
 .settings {
@@ -124,7 +119,7 @@
   gap: var(--space-2);
 }
 
-.settings__folders {
+.settings__list {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -133,14 +128,14 @@
   list-style: none;
 }
 
-.settings__folder {
+.settings__item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: 28px;
 }
 
-.settings__folder-path {
+.settings__item-main {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -148,7 +143,7 @@
   white-space: nowrap;
 }
 
-.settings__folder-state {
+.settings__item-note {
   flex: none;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);

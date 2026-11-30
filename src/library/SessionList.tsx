@@ -24,12 +24,13 @@ import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { chipText, type FilterChip, toFilters } from "../search/operators";
 import { FILTERS } from "./filters";
+import { useSessionPager } from "./pager";
+import { formatAgo, formatFull } from "../ui/time";
+import { sessionTitle } from "../ui/titles";
+import "./library.css";
 
 /** No chip, kept the same between renders. */
 const NO_CHIPS: readonly FilterChip[] = [];
-import { useSessionPager } from "./pager";
-import { formatAgo, formatFull } from "../ui/time";
-import "./library.css";
 
 /** Each row's height in pixels; rows are positioned by it. */
 const ROW_HEIGHT = 56;
@@ -259,7 +260,7 @@ export function SessionList({
       {menu && onRemove && (
         <ContextMenu
           at={menu}
-          label={menu.row.title ?? "Untitled session"}
+          label={sessionTitle(menu.row)}
           items={[
             {
               label: "Remove from Claudex History…",
@@ -331,7 +332,7 @@ const SessionOption = memo(function SessionOption({
         })
       }
     >
-      <span className="list-row__title">{row.title ?? "Untitled session"}</span>
+      <span className="list-row__title">{sessionTitle(row)}</span>
       <span className="session-list__trailing">
         <SourceBadge source={row.source} />
         {row.lastActive && (

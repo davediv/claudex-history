@@ -13,15 +13,11 @@ use super::*;
 use crate::db::{ArchiveState, SessionFilter};
 use crate::reader::claude;
 use crate::reader::codex;
-use crate::test_support::{Corpus, fixtures, snapshot, stores_at, temp_index};
+use crate::test_support::{Corpus, fixtures, run, snapshot, stores_at, temp_index};
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const SUBAGENT: &str = "ac0ffee0000000001";
 const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
-
-fn run(index: &mut Index, stores: &[Store]) -> IndexSummary {
-    index_stores(index, stores, |_| {}).unwrap()
-}
 
 fn archive_of(index: &Index) -> Archive {
     Archive::in_data_dir(index.data_dir())

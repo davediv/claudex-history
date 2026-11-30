@@ -2,13 +2,14 @@ import { useId, useRef, useState } from "react";
 
 import { useBackend } from "../bridge";
 import type { Theme } from "../bridge/generated/Theme";
-import { useIndexStatus } from "../shell/useIndexStatus";
+import { useIndexRunning } from "../shell/useIndexStatus";
 import { Button, IconButton } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
 import { useModal } from "../ui/modal";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
+import { useAction } from "../ui/useAction";
 import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
@@ -22,9 +23,10 @@ const THEMES: readonly { value: Theme; label: string }[] = [
   { value: "system", label: "Match system" },
 ];
 
+/** The theme: dark, light or following macOS (D-62, D-109). */
 function AppearanceSection() {
   const { settings, update } = useSettings();
-  const [problem, setProblem] = useState<string | null>(null);
+  const { problem, run } = useAction();
   return (
     <SettingsSection title="Appearance">
       <SettingRow
@@ -35,12 +37,7 @@ function AppearanceSection() {
           label="Theme"
           options={THEMES}
           value={settings?.theme ?? "dark"}
-          onChange={(theme) => {
-            setProblem(null);
-            update({ theme }).catch((error: Error) =>
-              setProblem(error.message),
-            );
-          }}
+          onChange={(theme) => run(update({ theme }))}
         />
       </SettingRow>
       {problem && (
@@ -52,9 +49,10 @@ function AppearanceSection() {
   );
 }
 
+/** Whether the app opens at login (D-40). */
 function GeneralSection() {
   const { settings, update } = useSettings();
-  const [problem, setProblem] = useState<string | null>(null);
+  const { problem, run } = useAction();
   return (
     <SettingsSection title="General">
       <SettingRow
@@ -65,12 +63,7 @@ function GeneralSection() {
           label="Open at login"
           checked={settings?.launchAtLogin ?? false}
           disabled={!settings}
-          onChange={(launchAtLogin) => {
-            setProblem(null);
-            update({ launchAtLogin }).catch((error: Error) =>
-              setProblem(error.message),
-            );
-          }}
+          onChange={(launchAtLogin) => run(update({ launchAtLogin }))}
         />
       </SettingRow>
       {problem && (
@@ -82,9 +75,10 @@ function GeneralSection() {
   );
 }
 
+/** Pausing indexing, and rebuilding the index (D-93, D-94). */
 function IndexingSection() {
   const { settings, update } = useSettings();
-  const [problem, setProblem] = useState<string | null>(null);
+  const { problem, run } = useAction();
   return (
     <SettingsSection title="Indexing">
       <SettingRow
@@ -95,17 +89,15 @@ function IndexingSection() {
           label="Paused"
           checked={settings?.indexingPaused ?? false}
           disabled={!settings}
-          onChange={(indexingPaused) => {
-            setProblem(null);
-            update({ indexingPaused }).catch((error: Error) =>
-              setProblem(error.message),
-            );
-          }}
+          onChange={(indexingPaused) => run(update({ indexingPaused }))}
         />
       </SettingRow>
       <RebuildRow />
       {problem && (
-        <NoticeBanner tone="error" title="Indexing could not be paused">
+        <NoticeBanner
+          tone="error"
+          title="Indexing could not be paused or resumed"
+        >
           {problem}
         </NoticeBanner>
       )}
@@ -116,11 +108,9 @@ function IndexingSection() {
 /** Rebuilds the index, and says so while it runs (D-93). */
 function RebuildRow() {
   const backend = useBackend();
-  const status = useIndexStatus();
-  const [state, setState] = useState<
-    { step: "idle" | "asked" } | { step: "failed"; message: string }
-  >({ step: "idle" });
-  const running = status?.running ?? false;
+  const running = useIndexRunning();
+  const [asked, setAsked] = useState(false);
+  const { problem, run } = useAction();
   return (
     <>
       <SettingRow
@@ -128,22 +118,18 @@ function RebuildRow() {
         description="Reads every session again, from its store or its archive copy. The library stays usable meanwhile, and your settings, stars and tags are kept."
       >
         <Button
-          disabled={state.step === "asked" && running}
+          disabled={asked && running}
           onClick={() => {
-            setState({ step: "asked" });
-            backend
-              .rebuildIndex()
-              .catch((error: Error) =>
-                setState({ step: "failed", message: error.message }),
-              );
+            setAsked(true);
+            void run(backend.rebuildIndex());
           }}
         >
-          {state.step === "asked" && running ? "Rebuilding…" : "Rebuild index"}
+          {asked && running ? "Rebuilding…" : "Rebuild index"}
         </Button>
       </SettingRow>
-      {state.step === "failed" && (
+      {problem && (
         <NoticeBanner tone="error" title="The index could not be rebuilt">
-          {state.message}
+          {problem}
         </NoticeBanner>
       )}
     </>
@@ -161,7 +147,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="settings-backdrop"
+      className="modal-backdrop modal-backdrop--settings"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

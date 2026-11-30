@@ -6,15 +6,11 @@ use std::fs;
 
 use super::*;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, fixtures, snapshot, stores_at, temp_index};
+use crate::test_support::{Corpus, fixtures, run, snapshot, stores_at, temp_index};
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const SUBAGENTS: [&str; 2] = ["ac0ffee0000000001", "ac0ffee0000000002"];
 const ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
-
-fn run(index: &mut Index, stores: &[Store]) {
-    index_stores(index, stores, |_| {}).unwrap();
-}
 
 fn indexed(index: &Index, source: &Source, id: &str) -> bool {
     index.session(source, id).unwrap().is_some()

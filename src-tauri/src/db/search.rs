@@ -90,6 +90,7 @@ pub struct SearchQuery {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetPiece {
+    /// The run's text, as the message has it.
     pub text: String,
     /// Whether these are words the query matched.
     pub matched: bool,
@@ -148,8 +149,9 @@ const MAX_ROWS: u32 = 2_000;
 /// How many days it takes the recency boost to fall to a third.
 const RECENCY_DAYS: f64 = 30.0;
 
-/// What marks the start and end of matched words in a snippet.
+/// What marks the start of matched words in a snippet.
 const MATCH_START: char = '\u{2}';
+/// What marks the end of matched words in a snippet.
 const MATCH_END: char = '\u{3}';
 
 /// Adds a part's text to the index; the message's id and the part's place
@@ -168,7 +170,11 @@ pub(super) fn index_text(
         let Some(kind) = kind_of(message, part) else {
             continue;
         };
-        let text = texts.join("\n");
+        // One piece is indexed as it is, without a copy.
+        let text = match <[_; 1]>::try_from(texts) {
+            Ok([text]) => text,
+            Err(texts) => std::borrow::Cow::Owned(texts.join("\n")),
+        };
         if text.trim().is_empty() {
             continue;
         }
@@ -283,11 +289,12 @@ const LISTED_COLUMNS: ChipColumns = ChipColumns {
     last_active: "listed_last_active",
 };
 
-/// The matching parts, best first, of the sessions a filter (`?2`) lists,
+/// The matching parts, best first — or with `newest`, those of the most
+/// recently active sessions first — of the sessions a filter (`?2`) lists,
 /// with the session the library lists them under: a subagent's parent. Only
 /// parts of the kinds `?3` names count, at most `?4` of them, and the
 /// listed session must hold every chip (`?5` on).
-fn matches_query() -> String {
+fn matches_query(newest: bool) -> String {
     format!(
         "SELECT text_kind, text_part, snip, rank, ord, source, session_id, kind,
             listed_id, listed_last_active
@@ -318,9 +325,14 @@ fn matches_query() -> String {
         )
         WHERE listed_kind <> 'subagent' AND (?2 IS NULL OR listed_kind = ?2)
             AND {}
-        ORDER BY rank
+        ORDER BY {}
         LIMIT ?4",
-        ChipFilters::conditions(&LISTED_COLUMNS, 5)
+        ChipFilters::conditions(&LISTED_COLUMNS, 5),
+        if newest {
+            "listed_last_active DESC, rank"
+        } else {
+            "rank"
+        }
     )
 }
 
@@ -350,7 +362,7 @@ impl Index {
 
     /// The parts of messages of the `kinds` given that `query` matches,
     /// grouped by the session the library lists.
-    pub fn search_kinds(
+    fn search_kinds(
         &self,
         query: &SearchQuery,
         kinds: &[SearchKind],
@@ -363,7 +375,9 @@ impl Index {
         };
         let kinds = serde_json::to_string(kinds)?;
         let [a, b, c, d, e, f] = query.chips.params()?;
-        let mut statement = self.conn.prepare_cached(&matches_query())?;
+        let mut statement = self
+            .conn
+            .prepare_cached(&matches_query(query.order == SearchOrder::Newest))?;
         let mut rows = statement.query(params![
             fts,
             query.filter.kind(),
@@ -378,7 +392,9 @@ impl Index {
         ])?;
         let mut groups: Vec<Gathering> = Vec::new();
         let mut at: HashMap<(String, String), usize> = HashMap::new();
+        let mut read = 0;
         while let Some(row) = rows.next()? {
+            read += 1;
             let source: String = row.get(5)?;
             let listed: String = row.get(8)?;
             let rank: f64 = row.get(3)?;
@@ -426,7 +442,8 @@ impl Index {
                 groups.sort_by_key(|group| std::cmp::Reverse(group.last_active));
             }
         }
-        let more = groups.len() > MAX_GROUPS;
+        // Past the parts read there may be other sessions too.
+        let more = groups.len() > MAX_GROUPS || read == MAX_ROWS;
         let mut found = Vec::with_capacity(groups.len().min(MAX_GROUPS));
         for group in groups.into_iter().take(MAX_GROUPS) {
             if let Some(session) = self.session_row_of(&group.source, &group.id)? {
@@ -444,30 +461,44 @@ impl Index {
     }
 }
 
+/// A chip whose values are suggested from the index while it is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum SuggestKind {
+    Project,
+    Branch,
+    Model,
+}
+
 impl Index {
-    /// Up to eight values the index holds for the chip `kind` — `project`,
-    /// `branch` or `model` — that start with `prefix`, case aside, to
-    /// suggest while an operator is typed (US-17). None for another kind.
-    pub fn chip_values(&self, kind: &str, prefix: &str) -> Result<Vec<String>, DbError> {
+    /// Up to eight values the index holds for the chip `kind` that start
+    /// with `prefix`, case aside, to suggest while an operator is typed
+    /// (US-17).
+    pub fn chip_values(&self, kind: SuggestKind, prefix: &str) -> Result<Vec<String>, DbError> {
         let sql = match kind {
-            "project" => {
-                "SELECT DISTINCT name FROM projects WHERE name LIKE ?1 || '%'
+            SuggestKind::Project => {
+                "SELECT DISTINCT name FROM projects WHERE name LIKE ?1 || '%' ESCAPE '\\'
                 ORDER BY name LIMIT 8"
             }
-            "branch" => {
+            SuggestKind::Branch => {
                 "SELECT DISTINCT branch FROM sessions
-                WHERE branch IS NOT NULL AND branch LIKE ?1 || '%' ORDER BY branch LIMIT 8"
+                WHERE branch IS NOT NULL AND branch LIKE ?1 || '%' ESCAPE '\\'
+                ORDER BY branch LIMIT 8"
             }
-            "model" => {
+            SuggestKind::Model => {
                 "SELECT DISTINCT used.value FROM sessions, json_each(sessions.models) AS used
-                WHERE used.value LIKE ?1 || '%' ORDER BY used.value LIMIT 8"
+                WHERE used.value LIKE ?1 || '%' ESCAPE '\\' ORDER BY used.value LIMIT 8"
             }
-            _ => return Ok(Vec::new()),
         };
-        let escaped = prefix.replace(['%', '_'], "");
+        // LIKE's wildcards are escaped, so `fix_` matches only an underscore.
+        let literal = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
         let mut statement = self.conn.prepare_cached(sql)?;
         let values = statement
-            .query_map([escaped], |row| row.get(0))?
+            .query_map([literal], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(values)
     }

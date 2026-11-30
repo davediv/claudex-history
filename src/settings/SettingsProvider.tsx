@@ -1,15 +1,11 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 
-import { BridgeError, useBackend } from "../bridge";
+import { type Backend, useBackend, useFollowed } from "../bridge";
 import type { Settings } from "../bridge/generated/Settings";
 import { cachedTheme, followTheme } from "./theme";
 import { SettingsContext } from "./useSettings";
+
+const askSettings = (backend: Backend) => backend.settings();
 
 /**
  * Holds the person's settings for the window, following every change the
@@ -18,45 +14,17 @@ import { SettingsContext } from "./useSettings";
  */
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const backend = useBackend();
-  const [settings, setSettings] = useState<Settings | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    let heard = false;
-    let unlisten: (() => void) | undefined;
-    // Subscribe before asking, so a change made meanwhile is not missed.
-    backend
-      .listen("settings", (next) => {
-        heard = true;
-        if (live) setSettings(next);
-      })
-      .then((stop) => {
-        if (!live) return stop();
-        unlisten = stop;
-        return backend.settings().then((current) => {
-          if (live && !heard) setSettings(current);
-        });
-      })
-      // Without settings the window keeps the theme it last had.
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      unlisten?.();
-    };
-  }, [backend]);
+  // Without settings the window keeps the theme it last had.
+  const [settings, setSettings] = useFollowed("settings", askSettings);
 
   const theme = settings?.theme ?? cachedTheme();
   useEffect(() => followTheme(theme), [theme]);
 
+  // Both backends reject with a BridgeError already.
   const update = useCallback(
-    async (changes: Partial<Settings>) => {
-      try {
-        setSettings(await backend.updateSettings(changes));
-      } catch (reason) {
-        throw BridgeError.from("update_settings", reason);
-      }
-    },
-    [backend],
+    async (changes: Partial<Settings>) =>
+      setSettings(await backend.updateSettings(changes)),
+    [backend, setSettings],
   );
 
   const value = useMemo(() => ({ settings, update }), [settings, update]);

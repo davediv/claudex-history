@@ -1,12 +1,13 @@
 // The find bar's state for one transcript: what is being found, every match
 // the core found, and the current one (US-13).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { BridgeError, useBackend } from "../bridge";
 import type { FindHit } from "../bridge/generated/FindHit";
 import type { Source } from "../bridge/generated/Source";
 import type { FindState, Occurrence } from "./find";
+import { useLatest } from "../ui/useLatest";
 
 /** How long typing pauses before the transcript is searched. */
 const SETTLE_MS = 150;
@@ -59,10 +60,7 @@ export function useFind(
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found | null>(null);
   const [current, setCurrent] = useState(0);
-  const step = useRef(onStep);
-  useEffect(() => {
-    step.current = onStep;
-  });
+  const step = useLatest(onStep);
 
   // Which search the matches answer: a new query, session or context
   // switch searches again.
@@ -96,7 +94,7 @@ export function useFind(
       live = false;
       clearTimeout(timer);
     };
-  }, [backend, source, id, context, query, open, key]);
+  }, [backend, source, id, context, query, open, key, step]);
 
   const answered = open && query && found?.key === key ? found : null;
   const total = answered ? (answered.ends.at(-1) ?? 0) : null;

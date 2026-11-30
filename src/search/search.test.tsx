@@ -1,33 +1,17 @@
-import {
-  act,
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type Backend, BackendContext } from "../bridge";
+import { type Backend } from "../bridge";
 import type { SearchResults } from "../bridge/generated/SearchResults";
 import { createMockBackend, type MockBackend } from "../bridge/mock";
 import { NO_CHIPS, parseQuery } from "../bridge/mock-search";
-import { AppShell } from "../shell/AppShell";
+import { renderShell } from "../test/shell";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 const BOTH = "cobalt heron migration";
-
-function renderShell(backend: Backend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <AppShell />
-    </BackendContext>,
-  );
-  return backend;
-}
 
 function field(): HTMLInputElement {
   return screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;

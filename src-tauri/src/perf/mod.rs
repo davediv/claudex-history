@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
-use crate::db::{ChipFilters, FILE_NAME, Index, SearchOrder, SearchQuery, SessionFilter};
+use crate::db::{ChipFilters, Index, SearchOrder, SearchQuery, SessionFilter};
 use crate::indexer::stores::{self, Environment, Store};
 use crate::indexer::watch::{self, WatchConfig};
 use crate::indexer::{IndexStatus, Indexing};
@@ -38,6 +38,7 @@ const SEARCH_P95_MS: f64 = 100.0;
 const FIRST_CONTENT_MS: f64 = 500.0;
 const FIRST_INDEX_S: f64 = 300.0;
 const IDLE_CPU_PERCENT: f64 = 1.0;
+/// A gigabyte, in bytes.
 const GB: f64 = 1024.0 * MB;
 
 /// One query of the fixed set.
@@ -404,12 +405,11 @@ fn measure_library(data: &Path, source: &Source, large: &str, on_disk: u64, idle
             verdict(cpu < IDLE_CPU_PERCENT)
         );
     }
-    let index_bytes: u64 = ["", "-wal", "-shm"]
-        .iter()
-        .filter_map(|suffix| std::fs::metadata(data.join(format!("{FILE_NAME}{suffix}"))).ok())
-        .map(|meta| meta.len())
-        .sum();
-    let archive_bytes = folder_size(&data.join("archive"));
+    let index_bytes = crate::db::index_bytes(data);
+    let archive_bytes: u64 = crate::archive::Archive::in_data_dir(data)
+        .sizes()
+        .map(|sizes| sizes.values().sum())
+        .unwrap_or(0);
     println!(
         "  size: the index {} ({:.2}x the library on disk), the archive {} ({:.2}x)",
         gb(index_bytes),
@@ -632,24 +632,6 @@ fn compare_snapshots(
         .filter(|path| !before.contains_key(*path))
         .count();
     changes
-}
-
-/// The size of the files in `folder`, recursively.
-fn folder_size(folder: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return 0;
-    };
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| {
-            let path = entry.path();
-            if path.is_dir() {
-                folder_size(&path)
-            } else {
-                entry.metadata().map(|meta| meta.len()).unwrap_or(0)
-            }
-        })
-        .sum()
 }
 
 /// The CPU time this process has used, user and system.

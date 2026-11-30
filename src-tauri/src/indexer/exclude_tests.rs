@@ -9,7 +9,7 @@ use std::path::Path;
 use super::*;
 use crate::db::SessionFilter;
 use crate::reader::{claude, codex};
-use crate::test_support::Corpus;
+use crate::test_support::{Corpus, run};
 
 const QUARTZ: &str = "quartz-app";
 
@@ -22,10 +22,6 @@ fn project(index: &Index, name: &str) -> Option<(i64, String)> {
         .into_iter()
         .find(|project| project.name == name)
         .map(|project| (project.id, project.root))
-}
-
-fn run(index: &mut Index, corpus: &Corpus) {
-    index_stores(index, &corpus.stores(), |_| {}).unwrap();
 }
 
 /// Copies the session file at `from` to `to`, as the session `id` instead
@@ -92,8 +88,8 @@ fn an_excluded_project_leaves_the_index_and_the_archive_and_keeps_new_sessions_o
 
     // New sessions in a subfolder, a worktree, and from Codex stay out.
     let new = start_new_sessions(&corpus);
-    run(&mut index, &corpus);
-    run(&mut index, &corpus);
+    run(&mut index, &corpus.stores());
+    run(&mut index, &corpus.stores());
     for (source, id) in new
         .iter()
         .cloned()
@@ -119,13 +115,13 @@ fn an_exclusion_survives_a_relaunch_and_a_rebuild_and_including_it_reads_it_agai
 
     drop(index);
     let mut index = Index::open_in(data.path()).unwrap();
-    run(&mut index, &corpus);
+    run(&mut index, &corpus.stores());
     index.reread_all().unwrap();
-    run(&mut index, &corpus);
+    run(&mut index, &corpus.stores());
     assert!(project(&index, QUARTZ).is_none(), "still out");
 
     assert!(index.include_project(&root).unwrap());
-    run(&mut index, &corpus);
+    run(&mut index, &corpus.stores());
     let (quartz, _) = project(&index, QUARTZ).expect("back in the sidebar");
     assert_eq!(index.project_session_count(quartz).unwrap(), count + 3);
     for (source, id) in new {

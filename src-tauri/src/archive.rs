@@ -50,6 +50,7 @@ impl Archive {
     }
 
     /// The archive's folder.
+    #[cfg(test)]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -62,6 +63,7 @@ impl Archive {
     }
 
     /// Whether the session `id` from `source` has a copy.
+    #[cfg(test)]
     pub fn has(&self, source: &Source, id: &str) -> bool {
         self.path(source, id).is_file()
     }
@@ -134,10 +136,22 @@ impl Archive {
 
     /// Deletes the copy of the session `id` from `source`, if there is one.
     pub fn remove(&self, source: &Source, id: &str) -> io::Result<()> {
-        match fs::remove_file(self.path(source, id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        gone_already(fs::remove_file(self.path(source, id)))
+    }
+
+    /// Deletes the copies of each session in `sessions`: every one that can
+    /// be, then the first error, if one could not be.
+    pub fn remove_all<'a>(
+        &self,
+        sessions: impl IntoIterator<Item = (&'a Source, &'a str)>,
+    ) -> io::Result<()> {
+        let mut first_error = None;
+        for (source, id) in sessions {
+            if let Err(error) = self.remove(source, id) {
+                first_error.get_or_insert(error);
+            }
         }
+        first_error.map_or(Ok(()), Err)
     }
 
     /// How many bytes the copies take, by source id. Copies still being
@@ -161,10 +175,7 @@ impl Archive {
 
     /// Deletes every copy (D-86).
     pub fn purge(&self) -> io::Result<()> {
-        match fs::remove_dir_all(&self.root) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        gone_already(fs::remove_dir_all(&self.root))
     }
 
     /// Deletes what an interrupted write left behind: copies never finished.
@@ -263,6 +274,14 @@ fn append<W: io::Write>(tar: &mut tar::Builder<W>, store: &Path, file: &Path) ->
         .map_or(0, |since| since.as_secs());
     header.set_mtime(modified);
     tar.append_data(&mut header, inside, source.take(metadata.len()))
+}
+
+/// `deleted`, a deletion that found nothing to delete counting as done.
+pub(crate) fn gone_already(deleted: io::Result<()>) -> io::Result<()> {
+    match deleted {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

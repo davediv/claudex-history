@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { type Backend, useBackend, useCommand } from "../bridge";
 import type { Storage } from "../bridge/generated/Storage";
@@ -8,6 +15,7 @@ import { formatBytes } from "../ui/bytes";
 import { plural } from "../ui/plural";
 import { knownSource } from "../ui/sources";
 import { Switch } from "../ui/Switch";
+import { useAction } from "../ui/useAction";
 import { SettingRow, SettingsSection } from "./parts";
 import { useSettings } from "./useSettings";
 
@@ -49,8 +57,7 @@ export function ArchiveSection() {
   const retention = useCommand(vendorRetention);
   const [storage, setStorage] = useState<Storage | null>(null);
   const [question, setQuestion] = useState<Question>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { busy, problem, setProblem, run } = useAction();
   const [copied, setCopied] = useState(false);
   const panel = useFocusOnOpen(question !== null);
 
@@ -58,26 +65,22 @@ export function ArchiveSection() {
     backend
       .storage()
       .then(setStorage, (error: Error) => setProblem(error.message));
-  }, [backend]);
+  }, [backend, setProblem]);
   useEffect(measure, [measure]);
 
   const enabled = settings?.archiveEnabled ?? true;
 
   /** Runs `act`, then measures again; a failure is shown. */
   function perform(act: () => Promise<unknown>) {
-    setBusy(true);
-    setProblem(null);
-    act()
-      .then(() => setQuestion(null))
-      .catch((error: Error) => setProblem(error.message))
-      .finally(() => {
-        setBusy(false);
-        measure();
-      });
+    void run(act(), () => setQuestion(null)).then(measure);
   }
 
+  // Purging answers with the space now used.
   const purge = () =>
-    perform(() => backend.purgeArchive().then((after) => setStorage(after)));
+    void run(backend.purgeArchive(), (after) => {
+      setStorage(after);
+      setQuestion(null);
+    });
 
   const leaving = storage?.sourceDeleted ?? 0;
   const consequence =
@@ -106,32 +109,22 @@ export function ArchiveSection() {
         />
       </SettingRow>
       {question === "turnOff" && (
-        <div
-          ref={panel}
-          className="settings__question"
-          role="group"
-          aria-label="Turn the archive off"
+        <Question
+          panel={panel}
+          label="Turn the archive off"
+          text={`Turn the archive off? No new copies will be made, and a session will leave the library when its source is deleted. Keep the copies already made, or purge them? ${consequence}`}
+          onCancel={() => setQuestion(null)}
         >
-          <p className="settings__question-text">
-            Turn the archive off? No new copies will be made, and a session will
-            leave the library when its source is deleted. Keep the copies
-            already made, or purge them? {consequence}
-          </p>
-          <div className="settings__question-actions">
-            <Button
-              disabled={busy}
-              onClick={() => perform(() => update({ archiveEnabled: false }))}
-            >
-              Keep copies
-            </Button>
-            <Button variant="danger" disabled={busy} onClick={purge}>
-              Purge copies
-            </Button>
-            <Button variant="ghost" onClick={() => setQuestion(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+          <Button
+            disabled={busy}
+            onClick={() => perform(() => update({ archiveEnabled: false }))}
+          >
+            Keep copies
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={purge}>
+            Purge copies
+          </Button>
+        </Question>
       )}
 
       <SettingRow
@@ -151,25 +144,16 @@ export function ArchiveSection() {
         </Button>
       </SettingRow>
       {question === "purge" && (
-        <div
-          ref={panel}
-          className="settings__question"
-          role="group"
-          aria-label="Purge the archive"
+        <Question
+          panel={panel}
+          label="Purge the archive"
+          text={`Purge the archive? Every copy is deleted and the archive is turned off. ${consequence}`}
+          onCancel={() => setQuestion(null)}
         >
-          <p className="settings__question-text">
-            Purge the archive? Every copy is deleted and the archive is turned
-            off. {consequence}
-          </p>
-          <div className="settings__question-actions">
-            <Button variant="danger" disabled={busy} onClick={purge}>
-              Purge
-            </Button>
-            <Button variant="ghost" onClick={() => setQuestion(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+          <Button variant="danger" disabled={busy} onClick={purge}>
+            Purge
+          </Button>
+        </Question>
       )}
 
       {retention.status === "ready" && (
@@ -204,5 +188,37 @@ export function ArchiveSection() {
         </NoticeBanner>
       )}
     </SettingsSection>
+  );
+}
+
+/** A question asked in place, with its answers and a way to cancel it. */
+function Question({
+  panel,
+  label,
+  text,
+  onCancel,
+  children,
+}: {
+  panel: RefObject<HTMLDivElement | null>;
+  label: string;
+  text: string;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      ref={panel}
+      className="settings__question"
+      role="group"
+      aria-label={label}
+    >
+      <p className="settings__question-text">{text}</p>
+      <div className="settings__question-actions">
+        {children}
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }

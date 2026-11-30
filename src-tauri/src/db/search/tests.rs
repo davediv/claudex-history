@@ -199,7 +199,7 @@ fn a_search_finds_archived_abandoned_and_source_deleted_text() {
         .join("projects/-tmp-claudex-fixtures-quartz-app");
     std::fs::remove_file(project.join(format!("{MAIN}.jsonl"))).unwrap();
     std::fs::remove_dir_all(project.join(MAIN)).unwrap();
-    crate::indexer::index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+    crate::test_support::run(&mut index, &corpus.stores());
     let results = search(&index, &marker("bothSources"));
     assert!(
         found(&results).contains(&format!("claudeCode:{MAIN}")),
@@ -251,7 +251,7 @@ fn the_search_index_stays_in_step_with_reads_rebuilds_and_deletions() {
     assert!(before > 0);
 
     index.reread_all().unwrap();
-    crate::indexer::index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+    crate::test_support::run(&mut index, &corpus.stores());
     assert_eq!(rows(&index), before, "read again, not twice");
     assert_eq!(search(&index, &marker("bothSources")), results);
 
@@ -495,15 +495,33 @@ fn search_chips_filter_the_session_list_when_there_is_no_query() {
 #[test]
 fn search_chip_values_are_suggested_from_the_index() {
     let (_corpus, _data, index) = indexed_corpus();
-    assert_eq!(index.chip_values("project", "qua").unwrap(), ["quartz-app"]);
     assert_eq!(
-        index.chip_values("branch", "feat").unwrap(),
+        index.chip_values(SuggestKind::Project, "qua").unwrap(),
+        ["quartz-app"]
+    );
+    assert_eq!(
+        index.chip_values(SuggestKind::Branch, "feat").unwrap(),
         ["feature/search"]
     );
-    let models = index.chip_values("model", "claude").unwrap();
+    let models = index.chip_values(SuggestKind::Model, "claude").unwrap();
     assert!(!models.is_empty() && models.iter().all(|model| model.starts_with("claude")));
-    assert!(index.chip_values("tag", "x").unwrap().is_empty());
-    assert!(index.chip_values("project", "%").unwrap().len() <= 8);
+    // LIKE's wildcards match only themselves.
+    assert!(
+        index
+            .chip_values(SuggestKind::Project, "%")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        index
+            .chip_values(SuggestKind::Project, "quartz_")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index.chip_values(SuggestKind::Project, "quartz-").unwrap(),
+        ["quartz-app"]
+    );
 }
 
 #[test]

@@ -1,8 +1,9 @@
 // The one typed client every part of the interface uses to reach the core.
 import { createContext, useContext, useEffect, useState } from "react";
 
-import type { Backend } from "./backend";
+import type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
 import { BridgeError } from "./error";
+import { useLatest } from "../ui/useLatest";
 import { createMockBackend, mockData } from "./mock";
 import { withGenerated } from "./mock-generate";
 import { createTauriBackend } from "./tauri";
@@ -64,4 +65,73 @@ export function useCommand<T>(
     };
   }, [command, current, refresh]);
   return state;
+}
+
+/**
+ * Calls `handler` with each `event` the core sends while the component is
+ * mounted. `handler` may change between renders; the latest one is called.
+ */
+export function useCoreEvent<E extends EventName>(
+  event: E,
+  handler: (payload: EventPayloads[E]) => void,
+): void {
+  const current = useBackend();
+  const latest = useLatest(handler);
+  useEffect(() => {
+    let live = true;
+    let unlisten: Unlisten | undefined;
+    current
+      .listen(event, (payload) => {
+        if (live) latest.current(payload);
+      })
+      .then((stop) => (live ? (unlisten = stop) : stop()))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [current, event, latest]);
+}
+
+/**
+ * What the core holds for `event`, followed as it changes, and a setter for
+ * an answer that brings a newer value. It subscribes before asking with
+ * `ask`, so no change is missed, and an event that arrives first wins over
+ * the answer to the question. With `select`, it keeps only that part, so a
+ * component re-renders only when the part changes. `ask` and `select` must
+ * keep their identity between renders. Until an answer comes, it is null.
+ */
+export function useFollowed<E extends EventName, T = EventPayloads[E]>(
+  event: E,
+  ask: (backend: Backend) => Promise<EventPayloads[E]>,
+  select: (payload: EventPayloads[E]) => T = (payload) =>
+    payload as unknown as T,
+): [T | null, (value: T) => void] {
+  const current = useBackend();
+  const [value, setValue] = useState<T | null>(null);
+  useEffect(() => {
+    let live = true;
+    let heard = false;
+    let unlisten: Unlisten | undefined;
+    current
+      .listen(event, (next) => {
+        heard = true;
+        if (live) setValue(select(next));
+      })
+      .then((stop) => {
+        if (!live) return stop();
+        unlisten = stop;
+        return ask(current).then((answer) => {
+          if (live && !heard) setValue(select(answer));
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+    // `select` is fixed for a component's life, as documented.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, event, ask]);
+  return [value, setValue];
 }

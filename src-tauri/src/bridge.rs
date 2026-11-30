@@ -17,10 +17,11 @@ use crate::db::StoreOrigin;
 use crate::db::{
     ChipFilters, DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession,
     SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage, Settings,
-    SubagentSummary, Theme, TranscriptPage,
+    SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
+use crate::lock;
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
 
@@ -77,9 +78,7 @@ fn write_index<T>(
     match library {
         Library::Open(index) => {
             // A command that panicked mid-read leaves the index usable.
-            let mut index = index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut index = lock(index);
             Ok(write(&mut index)?)
         }
         Library::Unavailable(reason) => Err(CommandError::new(reason.clone())),
@@ -155,16 +154,15 @@ pub fn session_page(
     })
 }
 
-/// Up to eight values the index holds for the chip `kind` (`project`,
-/// `branch` or `model`) that start with `prefix`, to suggest while an
-/// operator is typed (US-17).
+/// Up to eight values the index holds for the chip `kind` that start with
+/// `prefix`, to suggest while an operator is typed (US-17).
 #[tauri::command(async)]
 pub fn chip_values(
     library: State<'_, Library>,
-    kind: String,
+    kind: SuggestKind,
     prefix: String,
 ) -> CommandResult<Vec<String>> {
-    read_index(&library, |index| index.chip_values(&kind, &prefix))
+    read_index(&library, |index| index.chip_values(kind, &prefix))
 }
 
 /// The sidebar's projects, most recently active first, each with how many
@@ -275,7 +273,7 @@ pub fn rebuild_index(
     library: State<'_, Library>,
     indexing: State<'_, Indexing>,
 ) -> CommandResult<()> {
-    read_index(&library, Index::reread_all)?;
+    write_index(&library, |index| index.reread_all())?;
     indexing.rescan();
     Ok(())
 }
@@ -286,14 +284,10 @@ pub fn rebuild_index(
 pub struct Searching {
     /// The number of the newest search asked for.
     latest: std::sync::atomic::AtomicU64,
+    /// The search connection, opened on the first search and kept.
     connection: std::sync::Mutex<Option<Index>>,
+    /// What stops the search running on it, for a newer one.
     interrupt: std::sync::Mutex<Option<rusqlite::InterruptHandle>>,
-}
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The messages `query` matches across both sources and every project,
@@ -376,11 +370,7 @@ pub fn update_settings<R: Runtime>(
 pub fn set_indexing_paused<R: Runtime>(app: &AppHandle<R>, paused: bool) -> CommandResult<()> {
     let library = app.state::<Library>();
     let settings = write_index(&library, |index| {
-        index.update_settings(
-            serde_json::json!({ "indexingPaused": paused })
-                .as_object()
-                .expect("an object"),
-        )
+        index.set_setting("indexingPaused", paused)
     })?;
     announce_settings(app, &settings);
     Ok(())
@@ -418,17 +408,8 @@ pub struct Storage {
     pub source_deleted: u32,
 }
 
-/// The index's files in `data_dir`: the database and its write-ahead log.
-fn index_bytes(data_dir: &std::path::Path) -> u64 {
-    ["", "-wal", "-shm"]
-        .iter()
-        .filter_map(|suffix| {
-            std::fs::metadata(data_dir.join(format!("{}{suffix}", crate::db::FILE_NAME))).ok()
-        })
-        .map(|metadata| metadata.len())
-        .sum()
-}
-
+/// The space the index and the archive in `data_dir` take, and how many
+/// sessions the archive alone keeps.
 fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<Storage> {
     let archive = Archive::in_data_dir(data_dir)
         .sizes()
@@ -441,7 +422,7 @@ fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<St
         .collect();
     Ok(Storage {
         archive,
-        index: index_bytes(data_dir),
+        index: crate::db::index_bytes(data_dir),
         source_deleted: read_index(library, Index::source_deleted_count)?,
     })
 }
@@ -465,20 +446,23 @@ pub fn purge_archive<R: Runtime>(
     library: State<'_, Library>,
     data_dir: State<'_, DataDir>,
 ) -> CommandResult<Storage> {
-    let off = serde_json::json!({ "archiveEnabled": false });
-    let settings = write_index(&library, |index| {
-        let settings = index.update_settings(off.as_object().expect("an object"))?;
-        index.purge_archived()?;
-        Ok(settings)
-    })?;
+    let purge = || {
+        let settings = write_index(&library, |index| {
+            let settings = index.set_setting("archiveEnabled", false)?;
+            index.purge_archived()?;
+            Ok(settings)
+        })?;
+        Archive::in_data_dir(&data_dir.0).purge().map_err(|error| {
+            CommandError::new(format!("The archive could not be purged: {error}"))
+        })?;
+        Ok::<_, CommandError>(settings)
+    };
+    // A run in progress stops before archiving another session.
+    let settings = match app.try_state::<Indexing>() {
+        Some(indexing) => indexing.change(&app, purge),
+        None => purge(),
+    }?;
     announce_settings(&app, &settings);
-    Archive::in_data_dir(&data_dir.0)
-        .purge()
-        .map_err(|error| CommandError::new(format!("The archive could not be purged: {error}")))?;
-    // The lists follow the run that sees the sessions gone.
-    if let Some(indexing) = app.try_state::<Indexing>() {
-        indexing.rescan();
-    }
     storage_in(&library, &data_dir.0)
 }
 
@@ -518,6 +502,7 @@ pub fn extra_folders(library: State<'_, Library>) -> CommandResult<Vec<FolderRep
     Ok(folder_reports(&settings))
 }
 
+/// What each folder `settings` adds beside the stores holds, in their order.
 fn folder_reports(settings: &Settings) -> Vec<FolderReport> {
     settings
         .extra_folders
@@ -553,21 +538,31 @@ pub fn add_folder<R: Runtime>(
             store.name
         )));
     }
-    let settings = write_index(&library, |index| {
-        let mut folders = index.settings()?.extra_folders;
+    change_folders(&app, &library, &indexing, |folders| {
         if folders.contains(&text) {
             return Err(DbError::InvalidSetting(format!(
                 "{text} is already in the list."
             )));
         }
         folders.push(text);
-        index.update_settings(
-            serde_json::json!({ "extraFolders": folders })
-                .as_object()
-                .expect("an object"),
-        )
+        Ok(())
+    })
+}
+
+/// Changes the folders read beside the stores with `edit`, tells every
+/// window, and reads the stores again for the change.
+fn change_folders<R: Runtime>(
+    app: &AppHandle<R>,
+    library: &Library,
+    indexing: &Indexing,
+    edit: impl FnOnce(&mut Vec<String>) -> Result<(), DbError>,
+) -> CommandResult<Vec<FolderReport>> {
+    let settings = write_index(library, |index| {
+        let mut folders = index.settings()?.extra_folders;
+        edit(&mut folders)?;
+        index.set_setting("extraFolders", folders)
     })?;
-    announce_settings(&app, &settings);
+    announce_settings(app, &settings);
     indexing.rescan();
     Ok(folder_reports(&settings))
 }
@@ -582,18 +577,10 @@ pub fn remove_folder<R: Runtime>(
     indexing: State<'_, Indexing>,
     path: String,
 ) -> CommandResult<Vec<FolderReport>> {
-    let settings = write_index(&library, |index| {
-        let mut folders = index.settings()?.extra_folders;
+    change_folders(&app, &library, &indexing, |folders| {
         folders.retain(|folder| folder != &path);
-        index.update_settings(
-            serde_json::json!({ "extraFolders": folders })
-                .as_object()
-                .expect("an object"),
-        )
-    })?;
-    announce_settings(&app, &settings);
-    indexing.rescan();
-    Ok(folder_reports(&settings))
+        Ok(())
+    })
 }
 
 /// Takes the session `id` from `source` out of the app (US-38, D-51): its
@@ -601,26 +588,25 @@ pub fn remove_folder<R: Runtime>(
 /// is not indexed again while it is listed as removed. The vendor's file is
 /// not touched (D-20).
 #[tauri::command(async)]
-pub fn remove_session(
+pub fn remove_session<R: Runtime>(
+    app: AppHandle<R>,
     library: State<'_, Library>,
     data_dir: State<'_, DataDir>,
     indexing: State<'_, Indexing>,
     source: Source,
     id: String,
 ) -> CommandResult<()> {
-    let removed = write_index(&library, |index| index.remove_session(&source, &id))?
-        .ok_or_else(not_indexed)?;
-    let archive = Archive::in_data_dir(&data_dir.0);
-    for id in removed {
-        archive.remove(&source, &id).map_err(|error| {
-            CommandError::new(format!(
-                "The session was removed, but its archive copy could not be deleted: {error}"
-            ))
-        })?;
-    }
-    // The lists follow the run that sees it gone.
-    indexing.rescan();
-    Ok(())
+    indexing.change(&app, || {
+        let removed = write_index(&library, |index| index.remove_session(&source, &id))?
+            .ok_or_else(not_indexed)?;
+        Archive::in_data_dir(&data_dir.0)
+            .remove_all(removed.iter().map(|id| (&source, id.as_str())))
+            .map_err(|error| {
+                CommandError::new(format!(
+                    "The session was removed, but its archive copy could not be deleted: {error}"
+                ))
+            })
+    })
 }
 
 /// The sessions the person removed, most recently first, each saying
@@ -640,7 +626,7 @@ pub fn restore_session(
     source: Source,
     id: String,
 ) -> CommandResult<()> {
-    if !read_index(&library, |index| index.restore_session(&source, &id))? {
+    if !write_index(&library, |index| index.restore_session(&source, &id))? {
         return Err(CommandError::new(
             "This session is not among those removed.",
         ));
@@ -662,24 +648,24 @@ pub fn project_session_count(library: State<'_, Library>, project: i64) -> Comma
 /// indexed or archived again until it is included. The vendors' files are
 /// not touched (D-20).
 #[tauri::command(async)]
-pub fn exclude_project(
+pub fn exclude_project<R: Runtime>(
+    app: AppHandle<R>,
     library: State<'_, Library>,
     data_dir: State<'_, DataDir>,
     indexing: State<'_, Indexing>,
     project: i64,
 ) -> CommandResult<()> {
-    let left = write_index(&library, |index| index.exclude_project(project))?
-        .ok_or_else(|| CommandError::new("This project is not in the library."))?;
-    let archive = Archive::in_data_dir(&data_dir.0);
-    for (source, id) in left {
-        archive.remove(&source, &id).map_err(|error| {
-            CommandError::new(format!(
-                "The project was excluded, but an archive copy could not be deleted: {error}"
-            ))
-        })?;
-    }
-    indexing.rescan();
-    Ok(())
+    indexing.change(&app, || {
+        let left = write_index(&library, |index| index.exclude_project(project))?
+            .ok_or_else(|| CommandError::new("This project is not in the library."))?;
+        Archive::in_data_dir(&data_dir.0)
+            .remove_all(left.iter().map(|(source, id)| (source, id.as_str())))
+            .map_err(|error| {
+                CommandError::new(format!(
+                    "The project was excluded, but an archive copy could not be deleted: {error}"
+                ))
+            })
+    })
 }
 
 /// The projects the person excluded, most recently first (US-40).
@@ -696,7 +682,7 @@ pub fn include_project(
     indexing: State<'_, Indexing>,
     root: String,
 ) -> CommandResult<()> {
-    if !read_index(&library, |index| index.include_project(&root))? {
+    if !write_index(&library, |index| index.include_project(&root))? {
         return Err(CommandError::new(
             "This project is not among those excluded.",
         ));
@@ -1013,7 +999,7 @@ mod tests {
             .codex()
             .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
         std::fs::remove_file(gone).unwrap();
-        crate::indexer::index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+        crate::test_support::run(&mut index, &corpus.stores());
         let app = app(data.path().to_str().unwrap());
         app.manage(Library::Open(std::sync::Mutex::new(index)));
 
@@ -1121,6 +1107,7 @@ mod tests {
         assert!(archive.has(&source(), &id()));
 
         remove_session(
+            app.handle().clone(),
             app.state::<Library>(),
             app.state::<DataDir>(),
             app.state::<Indexing>(),
@@ -1136,6 +1123,7 @@ mod tests {
         let removed = removed_sessions(app.state::<Library>()).unwrap();
         assert_eq!(removed[0].id, id());
         let again = remove_session(
+            app.handle().clone(),
             app.state::<Library>(),
             app.state::<DataDir>(),
             app.state::<Indexing>(),

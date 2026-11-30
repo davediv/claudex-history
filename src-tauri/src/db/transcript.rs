@@ -252,7 +252,6 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::indexer::index_stores;
     use crate::model::{Author, MarkerKind};
     use crate::test_support::{
         GENERATED_PROJECT, expected_sessions, indexed_corpus, stores_at, temp_index,
@@ -461,7 +460,7 @@ mod tests {
         let (_data, mut index) = temp_index();
         let claude = stores.path().join("claude");
         let stores = stores_at(&claude, &claude.with_file_name("codex"));
-        index_stores(&mut index, &stores, |_| {}).unwrap();
+        crate::test_support::run(&mut index, &stores);
 
         let started = Instant::now();
         let detail = index.session_detail(&CLAUDE, id).unwrap().unwrap();

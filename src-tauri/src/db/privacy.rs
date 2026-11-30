@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
 use super::{DbError, Index, now_ms, to_time};
@@ -68,7 +68,11 @@ impl Index {
         id: &str,
     ) -> Result<Option<Vec<String>>, DbError> {
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        // Writing from the start, so it waits for a run's write rather than
+        // failing when its first read cannot become a write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let leaving: Vec<Leaving> = tx
             .prepare(
                 "SELECT session_id, parent_session_id, custom_title, generated_title,
@@ -206,7 +210,11 @@ impl Index {
         &mut self,
         project_id: i64,
     ) -> Result<Option<Vec<(Source, String)>>, DbError> {
-        let tx = self.conn.transaction()?;
+        // Writing from the start, so it waits for a run's write rather than
+        // failing when its first read cannot become a write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((root, name, remote)) = tx
             .prepare_cached("SELECT root_path, name, remote FROM projects WHERE id = ?1")?
             .query_row([project_id], |row| {

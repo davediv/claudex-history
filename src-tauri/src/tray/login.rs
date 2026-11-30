@@ -60,14 +60,12 @@ pub fn set(home: &Path, executable: &Path, enabled: bool) -> io::Result<()> {
         }
         fs::write(path, agent(executable))
     } else {
-        match fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        crate::archive::gone_already(fs::remove_file(path))
     }
 }
 
 /// Whether the app opens at login for the person whose home is `home`.
+#[cfg(test)]
 pub fn is_set(home: &Path) -> bool {
     agent_path(home).is_file()
 }

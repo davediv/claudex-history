@@ -1,65 +1,21 @@
 // Opening a search hit on its message (FEAT-P3-002, US-15, D-80, D-81).
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type Backend, BackendContext } from "../bridge";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { withGenerated } from "../bridge/mock-generate";
-import { AppShell } from "../shell/AppShell";
-
-/** Heights jsdom does not lay out, so the transcript's rows render. */
-function height(this: HTMLElement): number {
-  return this.classList.contains("transcript__scroller") ? 800 : 60;
-}
+import { renderShell, stubTranscriptLayout } from "../test/shell";
 
 beforeEach(() => {
   localStorage.clear();
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
-  // jsdom lays nothing out: a scroller is as tall as the rows it holds.
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-    function (this: HTMLElement) {
-      const rows = this.firstElementChild as HTMLElement | null;
-      return parseInt(rows?.style.height ?? "", 10) || 0;
-    },
-  );
-  // jsdom does not scroll by itself: follow the virtualizer's requests.
-  HTMLElement.prototype.scrollTo = function (
-    this: HTMLElement,
-    options?: ScrollToOptions | number,
-  ) {
-    if (typeof options === "object") this.scrollTop = options.top ?? 0;
-    fireEvent.scroll(this);
-  } as typeof HTMLElement.prototype.scrollTo;
+  stubTranscriptLayout();
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-
-function renderShell(backend: Backend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <AppShell />
-    </BackendContext>,
-  );
-  return backend;
-}
 
 function transcript() {
   return screen.getByRole("region", { name: "Transcript" });

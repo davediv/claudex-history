@@ -79,10 +79,7 @@ pub fn start<R: Runtime>(
     config: WatchConfig,
 ) -> std::io::Result<thread::JoinHandle<()>> {
     let (sender, signals) = mpsc::channel();
-    *app.state::<Indexing>()
-        .signals
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender.clone());
+    *crate::lock(&app.state::<Indexing>().signals) = Some(sender.clone());
     set_status(app, |status| {
         status.running = true;
         status.problem = None;
@@ -99,6 +96,8 @@ pub fn start<R: Runtime>(
         .spawn(move || service.serve(&signals))
 }
 
+/// The indexing service: what it runs for, where it writes, how it finds the
+/// stores and paces itself.
 struct Service<R: Runtime> {
     app: AppHandle<R>,
     data_dir: PathBuf,
@@ -125,6 +124,7 @@ impl<R: Runtime> Service<R> {
                 return;
             }
         };
+        super::tidy_after_exit(&self.data_dir);
         // A pause holds across a relaunch.
         let paused = index
             .settings()
@@ -206,7 +206,7 @@ impl<R: Runtime> Service<R> {
             stores,
             self.config.run,
             memory,
-            &|| indexing.paused(),
+            &indexing.turns(),
             |update| {
                 apply(&mut indexing.lock(), update);
                 // The run's last state is sent when it ends.

@@ -130,17 +130,18 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
-/// The root of the project `folder` puts its sessions in: its repository's
-/// main working folder, a worktree's and a subfolder's included, or the
-/// folder itself outside git; `None` when the folder is not there.
-pub fn project_root(folder: &Path) -> Option<PathBuf> {
+/// The project `folder` puts its sessions in, rooted at its repository's
+/// main working folder, a worktree's and a subfolder's included, or at the
+/// folder itself outside git, with no remote; `None` when the folder is not
+/// there. Placing a session and excluding one agree through it.
+fn project_at(folder: &Path) -> Option<Repository> {
     if !folder.is_dir() {
         return None;
     }
-    Some(match find_repository(folder) {
-        Some(repository) => repository.root,
-        None => canonical(folder),
-    })
+    Some(find_repository(folder).unwrap_or_else(|| Repository {
+        root: canonical(folder),
+        remote: None,
+    }))
 }
 
 /// A project kept out of the app, as runs recognise its sessions (D-51).
@@ -162,7 +163,7 @@ pub fn is_excluded(folder: &str, remote: Option<&str>, exclusions: &[Exclusion])
         return false;
     }
     let path = Path::new(folder);
-    if let Some(root) = project_root(path) {
+    if let Some(Repository { root, .. }) = project_at(path) {
         return exclusions.iter().any(|exclusion| exclusion.root == root);
     }
     let remote = remote.map(remote_key);
@@ -246,19 +247,13 @@ impl Resolver {
         if let Some(place) = self.places.get(folder) {
             return Ok(*place);
         }
-        let path = Path::new(folder);
-        let place = if !path.is_dir() {
-            None
-        } else {
-            let (root, remote) = match find_repository(path) {
-                Some(repository) => (repository.root, repository.remote),
-                None => (canonical(path), None),
-            };
-            Some(index.upsert_project(
+        let place = match project_at(Path::new(folder)) {
+            Some(Repository { root, remote }) => Some(index.upsert_project(
                 &root.to_string_lossy(),
                 &name_of(&root),
                 remote.as_deref(),
-            )?)
+            )?),
+            None => None,
         };
         self.places.insert(folder.to_owned(), place);
         Ok(place)

@@ -116,9 +116,37 @@
   min-width: 0;
 }
 
-.search-bar .shell__search {
+/* The field itself: an icon, the chips, and the text being typed. */
+.search-bar__field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+}
+
+.search-bar__field:focus-within {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.search-bar__field input {
   flex: 1;
   min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+}
+
+.search-bar__field input::placeholder {
+  color: var(--color-text-muted);
 }
 
 .search-chip {

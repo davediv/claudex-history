@@ -1,7 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 
 import { useBackend } from "../bridge";
 import type { FolderReport } from "../bridge/generated/FolderReport";
+import { useAction } from "../ui/useAction";
 
 /** Where adding a folder has got. */
 export type AddFolder = {
@@ -20,24 +21,18 @@ export function useAddFolder(
   onAdded?: (folders: FolderReport[]) => void,
 ): AddFolder {
   const backend = useBackend();
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const add = useCallback(async () => {
-    setProblem(null);
-    setBusy(true);
-    try {
-      const path = await backend.pickFolder();
-      if (path) {
-        // Added whether or not anyone is told: an optional call would skip
-        // its argument.
-        const folders = await backend.addFolder(path);
-        onAdded?.(folders);
-      }
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }, [backend, onAdded]);
+  const { busy, problem, run } = useAction();
+  const add = useCallback(
+    () =>
+      run(
+        backend
+          .pickFolder()
+          .then((path) => (path ? backend.addFolder(path) : null)),
+        (folders) => {
+          if (folders) onAdded?.(folders);
+        },
+      ),
+    [backend, onAdded, run],
+  );
   return { add, busy, problem };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { sessionKey } from "../bridge";
 import type { SearchKind } from "../bridge/generated/SearchKind";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
@@ -11,9 +12,10 @@ import { Switch } from "../ui/Switch";
 import { SourceBadge } from "../ui/SourceBadge";
 import { knownSource } from "../ui/sources";
 import { formatAgo, formatFull } from "../ui/time";
-import { hitId, type ListedHit, listedHits } from "./hits";
+import { hitId, type ListedHit, resultsOf } from "./hits";
 import { chipText, type FilterChip } from "./operators";
 import type { SearchState } from "./useSearch";
+import { sessionTitle } from "../ui/titles";
 import "./search.css";
 
 const ORDERS: readonly { value: SearchOrder; label: string }[] = [
@@ -48,6 +50,8 @@ type SearchPaneProps = {
   includeTools: boolean;
   onIncludeToolsChange: (include: boolean) => void;
   state: SearchState;
+  /** Its hits, in the order they are listed. */
+  hits: readonly ListedHit[];
   /** The chips narrowing it, which the no-hits state names. */
   chips: readonly FilterChip[];
   /** Whether indexing is still running, so the results may be partial. */
@@ -69,12 +73,12 @@ export function SearchPane({
   includeTools,
   onIncludeToolsChange,
   state,
+  hits: listed,
   chips,
   partial,
   active,
   onOpen,
 }: SearchPaneProps) {
-  const listed = listedHits(state);
   const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -83,10 +87,9 @@ export function SearchPane({
       ?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
 
-  const results =
-    state.status === "done" || state.status === "searching"
-      ? state.results
-      : null;
+  const results = resultsOf(state);
+  // The hits are listed group by group, so each one's place is the next.
+  let place = 0;
   const filterLabel =
     FILTERS.find((option) => option.value === filter)?.label ?? filter;
 
@@ -155,7 +158,7 @@ export function SearchPane({
         >
           {results?.groups.map((group) => {
             const row = group.session;
-            const key = `${row.source}:${row.id}`;
+            const key = sessionKey(row);
             return (
               <div
                 key={key}
@@ -165,7 +168,7 @@ export function SearchPane({
               >
                 <div id={`search-group-${key}`} className="search-group__head">
                   <span className="search-group__title">
-                    {row.title ?? "Untitled session"}
+                    {sessionTitle(row)}
                   </span>
                   <span className="search-group__meta">
                     <SourceBadge source={row.source} />
@@ -186,9 +189,7 @@ export function SearchPane({
                   </span>
                 </div>
                 {group.hits.map((hit) => {
-                  const entry = listed.find(
-                    (item) => item.group === group && item.hit === hit,
-                  ) as ListedHit;
+                  const entry = listed[place++];
                   return (
                     <div
                       key={`${hit.sessionId}:${hit.order}:${hit.part}`}

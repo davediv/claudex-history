@@ -1,26 +1,10 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
+import { renderShell } from "../test/shell";
 
 afterEach(cleanup);
-
-function renderShell() {
-  render(
-    <BackendContext value={createMockBackend()}>
-      <AppShell />
-    </BackendContext>,
-  );
-}
 
 function sidebar(): HTMLElement {
   return screen.getByRole("navigation", { name: "Sidebar" });

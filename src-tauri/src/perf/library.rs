@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use crate::model::Timestamp;
 
+/// A kilobyte, in bytes.
 pub const KB: f64 = 1024.0;
+/// A megabyte, in bytes.
 pub const MB: f64 = 1024.0 * 1024.0;
 
 /// A session file's size in bytes: its median, 90th percentile and most.
@@ -66,10 +68,12 @@ const CLAUDE_SHARE: f64 = 0.55;
 pub struct Rng(u64);
 
 impl Rng {
+    /// The source that `seed` starts.
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }
 
+    /// The next 64 random bits.
     pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -83,14 +87,17 @@ impl Rng {
         (self.next() >> 11) as f64 / (1_u64 << 53) as f64
     }
 
+    /// A number in `0..n`.
     pub fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
+    /// A number in `low..=high`.
     pub fn range(&mut self, low: usize, high: usize) -> usize {
         low + self.below(high - low + 1)
     }
 
+    /// True with the probability `p`.
     pub fn chance(&mut self, p: f64) -> bool {
         self.unit() < p
     }
@@ -290,6 +297,7 @@ pub struct Words {
 }
 
 impl Words {
+    /// The common words, then 20,000 made of syllables.
     pub fn new() -> Self {
         let mut vocabulary: Vec<String> = COMMON.iter().map(|word| (*word).to_owned()).collect();
         'all: for a in SYLLABLES {
@@ -448,7 +456,9 @@ impl Words {
 pub struct Generated {
     /// Claude Code sessions, not counting subagent transcripts.
     pub claude_sessions: u64,
+    /// Subagent transcripts, beside the sessions that started them.
     pub subagents: u64,
+    /// Codex rollouts.
     pub codex_rollouts: u64,
     /// The bytes a reader reads: Codex rollouts decompressed.
     pub bytes_read: u64,
@@ -461,6 +471,7 @@ pub struct Generated {
 }
 
 impl Generated {
+    /// Counts `other` in with what this one holds.
     pub fn add(&mut self, other: &Self) {
         self.claude_sessions += other.claude_sessions;
         self.subagents += other.subagents;
@@ -528,7 +539,7 @@ fn zipf(rng: &mut Rng, n: usize) -> usize {
         .min(n - 1)
 }
 
-/// A moment between 2025-09 and 2026-11.
+/// A moment between `from` and 2026-11-28.
 fn moment(rng: &mut Rng, from: &str) -> Timestamp {
     let start: Timestamp = from.parse().expect("a valid time");
     let end: Timestamp = "2026-11-28T00:00:00Z".parse().expect("a valid time");

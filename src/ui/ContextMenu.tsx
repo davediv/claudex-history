@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 
-export type MenuItem = { label: string; onSelect: () => void };
+type MenuItem = { label: string; onSelect: () => void };
 
 type ContextMenuProps = {
   /** Where the pointer was, in the window. */

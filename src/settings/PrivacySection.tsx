@@ -3,12 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import { sessionKey, useBackend } from "../bridge";
 import type { ExcludedProject } from "../bridge/generated/ExcludedProject";
 import type { RemovedSession } from "../bridge/generated/RemovedSession";
-import { useIndexStatus } from "../shell/useIndexStatus";
+import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
+import { useAction } from "../ui/useAction";
 import { NoticeBanner } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { formatFull } from "../ui/time";
 import { SettingsSection } from "./parts";
+import { sessionTitle } from "../ui/titles";
 
 /** One removed session: what it was, when, and whether it can come back. */
 function RemovedLine({
@@ -18,11 +20,11 @@ function RemovedLine({
   session: RemovedSession;
   onRestore: () => void;
 }) {
-  const title = session.title ?? "Untitled session";
+  const title = sessionTitle(session);
   return (
-    <li className="settings__folder">
+    <li className="settings__item">
       <SourceBadge source={session.source} />
-      <span className="settings__folder-path" title={title}>
+      <span className="settings__item-main" title={title}>
         {title}
       </span>
       {session.lastActive && (
@@ -39,7 +41,7 @@ function RemovedLine({
           Restore
         </Button>
       ) : (
-        <span className="settings__folder-state">
+        <span className="settings__item-note">
           Cannot be restored: its source file is gone
         </span>
       )}
@@ -57,15 +59,15 @@ export function PrivacySection() {
   const status = useIndexStatus();
   const [removed, setRemoved] = useState<RemovedSession[] | null>(null);
   const [excluded, setExcluded] = useState<ExcludedProject[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { problem, setProblem, run } = useAction();
 
   const load = useCallback(() => {
     const failed = (error: Error) => setProblem(error.message);
     backend.removedSessions().then(setRemoved, failed);
     backend.excludedProjects().then(setExcluded, failed);
-  }, [backend]);
-  // Listed again as each run ends, and once a session comes back.
-  const revision = status ? `${status.running}:${status.written}` : "";
+  }, [backend, setProblem]);
+  // Listed again as indexing writes, and once a session comes back.
+  const revision = indexRevision(status);
   useEffect(load, [load, revision]);
 
   return (
@@ -77,17 +79,14 @@ export function PrivacySection() {
           reads it again from its source file.
         </p>
         {removed && removed.length > 0 ? (
-          <ul className="settings__folders" aria-label="Removed sessions">
+          <ul className="settings__list" aria-label="Removed sessions">
             {removed.map((session) => (
               <RemovedLine
                 key={sessionKey(session)}
                 session={session}
-                onRestore={() => {
-                  setProblem(null);
-                  backend
-                    .restoreSession(session.source, session.id)
-                    .then(load, (error: Error) => setProblem(error.message));
-                }}
+                onRestore={() =>
+                  run(backend.restoreSession(session.source, session.id), load)
+                }
               />
             ))}
           </ul>
@@ -104,25 +103,19 @@ export function PrivacySection() {
           one reads its sessions again from the source files that still exist.
         </p>
         {excluded && excluded.length > 0 ? (
-          <ul className="settings__folders" aria-label="Excluded projects">
+          <ul className="settings__list" aria-label="Excluded projects">
             {excluded.map((project) => (
-              <li key={project.root} className="settings__folder">
-                <span className="settings__folder-state">{project.name}</span>
-                <span
-                  className="settings__folder-path meta"
-                  title={project.root}
-                >
+              <li key={project.root} className="settings__item">
+                <span className="settings__item-note">{project.name}</span>
+                <span className="settings__item-main meta" title={project.root}>
                   {project.root}
                 </span>
                 <Button
                   variant="ghost"
                   aria-label={`Include ${project.name}`}
-                  onClick={() => {
-                    setProblem(null);
-                    backend
-                      .includeProject(project.root)
-                      .then(load, (error: Error) => setProblem(error.message));
-                  }}
+                  onClick={() =>
+                    run(backend.includeProject(project.root), load)
+                  }
                 >
                   Include
                 </Button>

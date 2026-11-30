@@ -3,19 +3,22 @@ import { type ReactNode, useId, useRef } from "react";
 import { Button } from "./Button";
 import { NoticeBanner } from "./Feedback";
 import { useModal } from "./modal";
+import { useAction } from "./useAction";
 
 type ConfirmDialogProps = {
   title: string;
   children: ReactNode;
   /** The confirming button's label, such as "Remove". */
   confirmLabel: string;
-  onConfirm: () => void;
+  /**
+   * The action. While it runs both buttons wait; if it fails, its reason is
+   * shown and the person can try again or cancel.
+   */
+  onConfirm: () => Promise<unknown>;
   onCancel: () => void;
-  /** While the action runs, both buttons wait. */
-  busy?: boolean;
   /** Whether confirming waits on something, such as a count to show. */
   confirmDisabled?: boolean;
-  /** Why the action failed, shown in the dialog. */
+  /** Why something the dialog shows could not be had, such as a count. */
   problem?: string | null;
 };
 
@@ -29,10 +32,12 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
-  busy = false,
   confirmDisabled = false,
   problem,
 }: ConfirmDialogProps) {
+  const action = useAction();
+  const busy = action.busy;
+  const shownProblem = action.problem ?? problem;
   const dialog = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -55,7 +60,9 @@ export function ConfirmDialog({
         <div id={bodyId} className="confirm__body">
           {children}
         </div>
-        {problem && <NoticeBanner tone="error">{problem}</NoticeBanner>}
+        {shownProblem && (
+          <NoticeBanner tone="error">{shownProblem}</NoticeBanner>
+        )}
         <div className="confirm__actions">
           <Button ref={cancel} disabled={busy} onClick={onCancel}>
             Cancel
@@ -63,7 +70,7 @@ export function ConfirmDialog({
           <Button
             variant="danger"
             disabled={busy || confirmDisabled}
-            onClick={onConfirm}
+            onClick={() => void action.run(onConfirm())}
           >
             {confirmLabel}
           </Button>

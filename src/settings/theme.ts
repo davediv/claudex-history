@@ -28,7 +28,7 @@ function systemQuery(): MediaQueryList | null {
 }
 
 /** The colours `theme` shows now: match-the-system resolves to macOS's. */
-export function resolveTheme(theme: Theme): "dark" | "light" {
+function resolveTheme(theme: Theme): "dark" | "light" {
   if (theme !== "system") return theme;
   return systemQuery()?.matches ? "light" : "dark";
 }

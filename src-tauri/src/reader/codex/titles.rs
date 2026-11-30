@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, OpenFlags};
@@ -183,7 +183,7 @@ impl Titles {
 
     fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Checked>> {
         // A panic elsewhere leaves only a cache behind: keep using it.
-        self.stores.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.stores)
     }
 }
 

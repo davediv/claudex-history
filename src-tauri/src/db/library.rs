@@ -1,5 +1,6 @@
 //! The library's list: the sessions a filter shows, most recently active
-//! first, one page at a time (US-06, US-07).
+//! first, one page at a time (US-06, US-07), narrowed by the chips a search
+//! field holds (US-17, D-59).
 
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -182,9 +183,6 @@ pub struct SessionPage {
     pub total: u32,
 }
 
-/// The rows of the list a filter shows (`?1`), newest first, `?2` of them
-/// from `?3` on; sessions active at the same moment keep one order by source
-/// and id, so pages never overlap or skip. `$project` narrows them further.
 /// The columns and tables [`read_row`] reads a row from.
 macro_rules! row_from {
     () => {

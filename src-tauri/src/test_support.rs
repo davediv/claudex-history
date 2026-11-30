@@ -75,12 +75,37 @@ pub fn stores_at(
     locate(&env)
 }
 
+/// Indexes `stores` into `index` in one run, as the app's first run does.
+pub fn run(
+    index: &mut crate::db::Index,
+    stores: &[crate::indexer::stores::Store],
+) -> crate::indexer::IndexSummary {
+    crate::indexer::index_stores(index, stores, |_| {}).unwrap()
+}
+
+/// Waits up to `limit` for `done`, looking every 10 ms: how long it took, or
+/// `None` if it never came.
+pub fn until(
+    limit: std::time::Duration,
+    mut done: impl FnMut() -> bool,
+) -> Option<std::time::Duration> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < limit {
+        if done() {
+            return Some(started.elapsed());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    None
+}
+
 /// A copy of both fixture stores, to change freely.
 pub struct Corpus {
     dir: tempfile::TempDir,
 }
 
 impl Corpus {
+    /// A fresh copy of both fixture stores, in a folder of its own.
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         copy_tree(&fixtures().join("claude"), &dir.path().join("claude"));
@@ -88,14 +113,17 @@ impl Corpus {
         Self { dir }
     }
 
+    /// The copy's Claude Code store.
     pub fn claude(&self) -> std::path::PathBuf {
         self.dir.path().join("claude")
     }
 
+    /// The copy's Codex store.
     pub fn codex(&self) -> std::path::PathBuf {
         self.dir.path().join("codex")
     }
 
+    /// Both of the copy's stores, with their readers.
     pub fn stores(&self) -> Vec<crate::indexer::stores::Store> {
         stores_at(&self.claude(), &self.codex())
     }
@@ -106,7 +134,7 @@ impl Corpus {
     pub fn indexed(&self) -> (tempfile::TempDir, crate::db::Index) {
         fixture_repos();
         let (data, mut index) = temp_index();
-        crate::indexer::index_stores(&mut index, &self.stores(), |_| {}).unwrap();
+        run(&mut index, &self.stores());
         (data, index)
     }
 }

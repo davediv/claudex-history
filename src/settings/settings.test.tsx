@@ -1,16 +1,15 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
 import type { Settings } from "../bridge/generated/Settings";
 import {
   createMockBackend,
   DEFAULT_SETTINGS,
   type MockBackend,
 } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
 import { cachedTheme } from "./theme";
+import { renderShell } from "../test/shell";
 
 /** A stand-in for macOS's appearance, which a test can switch. */
 function stubAppearance(light: boolean) {
@@ -32,14 +31,8 @@ function stubAppearance(light: boolean) {
   };
 }
 
-function renderShell(settings?: Partial<Settings>): MockBackend {
-  const backend = createMockBackend({ settings });
-  render(
-    <BackendContext value={backend}>
-      <AppShell />
-    </BackendContext>,
-  );
-  return backend;
+function renderWith(settings?: Partial<Settings>): MockBackend {
+  return renderShell(createMockBackend({ settings }));
 }
 
 const theme = () => document.documentElement.dataset.theme;
@@ -61,7 +54,7 @@ afterEach(() => {
 describe("the settings screen", () => {
   it("opens with Cmd+, and closes with Esc, returning focus to where it was", async () => {
     const user = userEvent.setup();
-    renderShell();
+    renderWith();
     const search = screen.getByRole("searchbox", { name: "Search" });
     await user.click(search);
 
@@ -76,7 +69,7 @@ describe("the settings screen", () => {
 
   it("opens from its button too, and keeps Tab within it", async () => {
     const user = userEvent.setup();
-    renderShell();
+    renderWith();
     const button = screen.getByRole("button", { name: "Settings" });
     await user.click(button);
     const dialog = screen.getByRole("dialog", { name: "Settings" });
@@ -91,7 +84,7 @@ describe("the settings screen", () => {
 
   it("starts in dark on a fresh install, and a theme chosen restyles the interface and is saved", async () => {
     const user = userEvent.setup();
-    const backend = renderShell();
+    const backend = renderWith();
     await openSettings();
     const dark = await screen.findByRole("radio", { name: "Dark" });
     await waitFor(() => expect(dark.getAttribute("aria-checked")).toBe("true"));
@@ -111,7 +104,7 @@ describe("the settings screen", () => {
   it("follows macOS's appearance while matching the system, without a relaunch", async () => {
     const appearance = stubAppearance(false);
     const user = userEvent.setup();
-    renderShell();
+    renderWith();
     await openSettings();
     await user.click(screen.getByRole("radio", { name: "Match system" }));
     await waitFor(() => expect(theme()).toBe("dark"));
@@ -128,7 +121,7 @@ describe("the settings screen", () => {
   });
 
   it("restores the chosen theme on the next launch", async () => {
-    renderShell({ theme: "light" });
+    renderWith({ theme: "light" });
     await waitFor(() => expect(theme()).toBe("light"));
     await openSettings();
     expect(
@@ -137,7 +130,7 @@ describe("the settings screen", () => {
   });
 
   it("follows a change made in another window", async () => {
-    const backend = renderShell();
+    const backend = renderWith();
     await waitFor(() => expect(theme()).toBe("dark"));
     act(() =>
       backend.emit("settings", { ...DEFAULT_SETTINGS, theme: "light" }),
@@ -147,7 +140,7 @@ describe("the settings screen", () => {
 
   it("pauses indexing, which the library shows until it is resumed", async () => {
     const user = userEvent.setup();
-    const backend = renderShell();
+    const backend = renderWith();
     await openSettings();
     const paused = screen.getByRole("switch", { name: "Paused" });
     await waitFor(() =>
@@ -167,7 +160,7 @@ describe("the settings screen", () => {
 
   it("rebuilds the index, which the library follows while it runs", async () => {
     const user = userEvent.setup();
-    renderShell();
+    renderWith();
     await openSettings();
     await user.click(screen.getByRole("button", { name: "Rebuild index" }));
     expect(
@@ -184,7 +177,7 @@ describe("the settings screen", () => {
 
   it("leaves launch at login off on a fresh install, and turns it on when asked", async () => {
     const user = userEvent.setup();
-    const backend = renderShell();
+    const backend = renderWith();
     await openSettings();
     const login = screen.getByRole("switch", { name: "Open at login" });
     await waitFor(() =>
@@ -198,7 +191,7 @@ describe("the settings screen", () => {
   });
 
   it("opens when the menu bar menu asks for it", async () => {
-    const backend = renderShell();
+    const backend = renderWith();
     await screen.findByRole("searchbox", { name: "Search" });
     await waitFor(() => {
       act(() => backend.emit("show", "settings"));
@@ -208,7 +201,7 @@ describe("the settings screen", () => {
 
   it("says when a choice could not be saved, and keeps the theme", async () => {
     const user = userEvent.setup();
-    const backend = renderShell();
+    const backend = renderWith();
     await openSettings();
     backend.fail("updateSettings", "The library database failed.");
     await user.click(screen.getByRole("radio", { name: "Light" }));

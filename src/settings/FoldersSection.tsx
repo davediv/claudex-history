@@ -5,6 +5,7 @@ import type { FolderReport } from "../bridge/generated/FolderReport";
 import type { StoreReport } from "../bridge/generated/StoreReport";
 import { useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
+import { useAction } from "../ui/useAction";
 import { NoticeBanner } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { SourceBadge } from "../ui/SourceBadge";
@@ -14,12 +15,12 @@ import { useAddFolder } from "./useAddFolder";
 /** A store found, in a line: its source, folder, state and sessions. */
 function StoreLine({ store }: { store: StoreReport }) {
   return (
-    <li className="settings__folder">
+    <li className="settings__item">
       <SourceBadge source={store.source} />
-      <span className="settings__folder-path meta" title={store.path}>
+      <span className="settings__item-main meta" title={store.path}>
         {store.path}
       </span>
-      <span className="settings__folder-state">
+      <span className="settings__item-note">
         {store.state === "found"
           ? plural(store.sessions, "session")
           : "Not found"}
@@ -48,14 +49,14 @@ export function FoldersSection() {
   const backend = useBackend();
   const status = useIndexStatus();
   const [folders, setFolders] = useState<FolderReport[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { problem, setProblem, run } = useAction();
   const adding = useAddFolder(setFolders);
 
   const load = useCallback(() => {
     backend
       .extraFolders()
       .then(setFolders, (error: Error) => setProblem(error.message));
-  }, [backend]);
+  }, [backend, setProblem]);
   // Listed again as indexing reports what each folder holds.
   const stores = status?.stores ?? [];
   const revision = stores
@@ -70,7 +71,7 @@ export function FoldersSection() {
       <div className="settings__row settings__row--stacked">
         <div className="settings__row-label">Stores found</div>
         {found.length > 0 ? (
-          <ul className="settings__folders" aria-label="Stores found">
+          <ul className="settings__list" aria-label="Stores found">
             {found.map((store) => (
               <StoreLine key={`${store.source}:${store.path}`} store={store} />
             ))}
@@ -87,32 +88,24 @@ export function FoldersSection() {
           watches it like a store. It never changes the files.
         </p>
         {folders && folders.length > 0 && (
-          <ul className="settings__folders" aria-label="Extra folders">
+          <ul className="settings__list" aria-label="Extra folders">
             {folders.map((folder) => (
-              <li key={folder.path} className="settings__folder">
+              <li key={folder.path} className="settings__item">
                 {folder.sources.map((source) => (
                   <SourceBadge key={source} source={source} />
                 ))}
-                <span
-                  className="settings__folder-path meta"
-                  title={folder.path}
-                >
+                <span className="settings__item-main meta" title={folder.path}>
                   {folder.path}
                 </span>
-                <span className="settings__folder-state">
+                <span className="settings__item-note">
                   {describeFolder(folder, stores)}
                 </span>
                 <Button
                   variant="ghost"
                   aria-label={`Remove ${folder.path}`}
-                  onClick={() => {
-                    setProblem(null);
-                    backend
-                      .removeFolder(folder.path)
-                      .then(setFolders, (error: Error) =>
-                        setProblem(error.message),
-                      );
-                  }}
+                  onClick={() =>
+                    run(backend.removeFolder(folder.path), setFolders)
+                  }
                 >
                   Remove
                 </Button>

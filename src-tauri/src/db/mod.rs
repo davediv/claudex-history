@@ -41,7 +41,7 @@ pub use privacy::{ExcludedProject, RemovedSession};
 pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
 pub use search::{
     SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, SnippetPiece,
-    fts_query,
+    SuggestKind, fts_query,
 };
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
@@ -63,6 +63,15 @@ pub(crate) use select_messages;
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
+
+/// The bytes the index in `data_dir` takes, its write-ahead log included.
+pub fn index_bytes(data_dir: &Path) -> u64 {
+    ["", "-wal", "-shm"]
+        .iter()
+        .filter_map(|suffix| std::fs::metadata(data_dir.join(format!("{FILE_NAME}{suffix}"))).ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
 
 /// Why the index could not be opened, read or written.
 #[derive(Debug)]
@@ -224,6 +233,7 @@ impl FileStamp {
 }
 
 /// Whether a session's archive copy holds its file as it is now.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveState {
     /// The copy was made from the file as it was last read.
@@ -255,6 +265,7 @@ pub struct ReadState {
 
 impl ReadState {
     /// Whether its archive copy is current or behind; `None` without one.
+    #[cfg(test)]
     pub fn archive_state(&self) -> Option<ArchiveState> {
         let archived = self.archived.as_ref()?;
         Some(match &self.file {
@@ -592,11 +603,13 @@ impl Index {
 
     /// Sets a session's custom and generated titles to `titles`, the ones its
     /// source keeps outside its file (see
-    /// [`Reader::titles`](crate::reader::Reader::titles)).
+    /// [`Reader::titles`](crate::reader::Reader::titles)). Titles as they
+    /// were write nothing, so a run that finds them unchanged costs no write.
     pub fn set_titles(&self, row_id: i64, titles: &TitleCandidates) -> Result<(), DbError> {
         self.conn
             .prepare_cached(
-                "UPDATE sessions SET custom_title = ?2, generated_title = ?3 WHERE id = ?1",
+                "UPDATE sessions SET custom_title = ?2, generated_title = ?3
+                WHERE id = ?1 AND (custom_title IS NOT ?2 OR generated_title IS NOT ?3)",
             )?
             .execute(params![row_id, titles.custom, titles.generated])?;
         Ok(())

@@ -51,8 +51,8 @@ pub mod watch;
 mod watch_tests;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -116,6 +116,9 @@ pub struct IndexStatus {
     pub last_run: Option<IndexSummary>,
     /// Why the last run stopped short, if it did.
     pub problem: Option<String>,
+    /// How many times a command has changed the sessions listed, such as
+    /// removing one: lists fetch again when it changes, paused or not.
+    pub revision: u64,
 }
 
 /// How far a run has got, as it goes.
@@ -192,12 +195,15 @@ pub struct RunOutcome {
 
 /// Indexes the sessions in `stores` into `index`, telling `update` how far it
 /// has got. Reading a session file can fail without stopping the run; only a
-/// failing index does.
+/// failing index does. The app indexes through its service; tests and the
+/// benchmark call this directly.
+#[cfg(test)]
 pub fn index_stores(
     index: &mut Index,
     stores: &[Store],
     update: impl FnMut(Update),
 ) -> Result<IndexSummary, DbError> {
+    tidy_after_exit(index.data_dir());
     index_run(
         index,
         &stores.iter().collect::<Vec<_>>(),
@@ -209,6 +215,52 @@ pub fn index_stores(
     .map(|outcome| outcome.summary)
 }
 
+/// Clears what a run the app's last exit cut short left in `data_dir`: copies
+/// half written to the archive, and copies unpacked to be read again. A run
+/// that ends normally leaves neither, so this is done once, before the first.
+pub fn tidy_after_exit(data_dir: &Path) {
+    if let Err(error) = Archive::in_data_dir(data_dir).clean_partials() {
+        eprintln!("Claudex History: the archive could not be tidied: {error}");
+    }
+    let _ = std::fs::remove_dir_all(data_dir.join(UNPACKED));
+}
+
+/// Gives a run its turns, one per session it reads and writes.
+pub trait Turns {
+    /// Leave to read and write the next session, held until it is written;
+    /// `None` when the run should stop instead.
+    fn next(&self) -> Option<Turn<'_>>;
+}
+
+/// Leave to read and write one session, given back when dropped.
+pub struct Turn<'a> {
+    _gate: Option<std::sync::MutexGuard<'a, ()>>,
+}
+
+/// Turns for a run nothing else changes the library under, such as a
+/// test's: a closure that says when to stop.
+impl<F: Fn() -> bool> Turns for F {
+    fn next(&self) -> Option<Turn<'_>> {
+        (!self()).then_some(Turn { _gate: None })
+    }
+}
+
+/// The turns of a run of the app's indexing service: it stops once indexing
+/// is paused or the library is changed under it.
+pub struct IndexingTurns<'a> {
+    indexing: &'a Indexing,
+    /// The changes made before the run started.
+    changes: u64,
+}
+
+impl Turns for IndexingTurns<'_> {
+    fn next(&self) -> Option<Turn<'_>> {
+        let gate = crate::lock(&self.indexing.gate);
+        let changed = self.indexing.changes.load(Ordering::SeqCst) != self.changes;
+        (!self.indexing.paused() && !changed).then_some(Turn { _gate: Some(gate) })
+    }
+}
+
 /// Indexes the sessions in `stores` into `index` as [`index_stores`] does,
 /// with `options`, remembering in `memory` what a later run needs, and
 /// stopping between sessions once `stop` says so.
@@ -217,16 +269,11 @@ pub fn index_run(
     stores: &[&Store],
     options: RunOptions,
     memory: &mut Memory,
-    stop: &dyn Fn() -> bool,
+    turns: &dyn Turns,
     mut update: impl FnMut(Update),
 ) -> Result<RunOutcome, DbError> {
     let archiving = index.settings()?.archive_enabled;
     let archive = Archive::in_data_dir(index.data_dir());
-    if let Err(error) = archive.clean_partials() {
-        eprintln!("Claudex History: the archive could not be tidied: {error}");
-    }
-    // Copies a run that ended abruptly left unpacked.
-    let _ = std::fs::remove_dir_all(index.data_dir().join(UNPACKED));
     let mut reports = Vec::with_capacity(stores.len());
     let mut store_rows = Vec::with_capacity(stores.len());
     let mut found: Vec<(usize, SessionFile)> = Vec::new();
@@ -257,7 +304,9 @@ pub fn index_run(
         memory.left_out.clear();
         memory.left_out_for = excluded.clone();
     }
-    found.retain(|(_, file)| !removed.contains(&(file.source.clone(), file.id.clone())));
+    if !removed.is_empty() {
+        found.retain(|(_, file)| !removed.contains(&(file.source.clone(), file.id.clone())));
+    }
     // One copy of each session, whichever store it was found in (D-75), the
     // most recently active first, so the library fills from the top.
     let mut files = reader::keep_preferred(found, |(_, file)| file);
@@ -271,8 +320,15 @@ pub fn index_run(
         }
     }
 
+    // The sessions whose files this run lists.
+    let listed: HashSet<(Source, String)> = files
+        .iter()
+        .map(|(_, file)| (file.source.clone(), file.id.clone()))
+        .collect();
+
     // Sessions whose source is gone, to read again from their archive
-    // copies: those an older reader read, or a rebuild asked for.
+    // copies: those an older reader read, or a rebuild asked for. One whose
+    // file is back is read from the file instead.
     let rereads: Vec<(&Store, &String, &ReadState)> = states
         .iter()
         .filter_map(|(source, sessions)| {
@@ -283,9 +339,10 @@ pub fn index_run(
             Some(
                 sessions
                     .iter()
-                    .filter(move |(_, state)| {
+                    .filter(|(id, state)| {
                         state.state == SessionState::SourceDeleted
                             && !read_by(state, store.reader.as_ref())
+                            && !listed.contains(&(source.clone(), (*id).clone()))
                     })
                     .map(move |(id, state)| (store, id, state)),
             )
@@ -307,10 +364,10 @@ pub fn index_run(
     let mut next: Option<Instant> = None;
     let mut stopped = false;
     for ((at, file), done) in files.iter().zip(1..) {
-        if stop() {
+        let Some(_turn) = turns.next() else {
             stopped = true;
             break;
-        }
+        };
         let store = &stores[*at];
         let state = states
             .get(&file.source)
@@ -367,10 +424,11 @@ pub fn index_run(
         });
     }
     for ((store, id, state), done) in rereads.into_iter().zip(files.len() as u64 + 1..) {
-        if stopped || stop() {
+        let turn = if stopped { None } else { turns.next() };
+        let Some(_turn) = turn else {
             stopped = true;
             break;
-        }
+        };
         if reread_from_archive(index, &archive, store.reader.as_ref(), id, state)? {
             summary.read += 1;
         } else {
@@ -384,10 +442,6 @@ pub fn index_run(
     }
     resolver.place_all(index)?;
 
-    let listed: HashSet<(Source, String)> = files
-        .iter()
-        .map(|(_, file)| (file.source.clone(), file.id.clone()))
-        .collect();
     memory
         .missing_since
         .retain(|session, _| !listed.contains(session));
@@ -628,8 +682,9 @@ struct Unpacked(PathBuf);
 const UNPACKED: &str = "unpacked";
 
 impl Unpacked {
-    fn new(data_dir: &std::path::Path) -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// A folder of its own under `data_dir`'s folder for unpacked copies.
+    fn new(data_dir: &Path) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(data_dir.join(UNPACKED).join(format!(
             "{}-{}",
             std::process::id(),
@@ -637,7 +692,8 @@ impl Unpacked {
         )))
     }
 
-    fn path(&self) -> &std::path::Path {
+    /// Where the copy is unpacked.
+    fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -689,9 +745,42 @@ pub struct Indexing {
     status: Mutex<IndexStatus>,
     paused: AtomicBool,
     signals: Mutex<Option<mpsc::Sender<watch::Signal>>>,
+    /// Held by a run while it reads and writes one session, and by a change
+    /// to what runs may write while it is made: the two never interleave.
+    gate: Mutex<()>,
+    /// How many such changes there have been. A run that sees it move stops,
+    /// and the next starts from the change.
+    changes: AtomicU64,
 }
 
 impl Indexing {
+    /// Makes `change` to what runs may write — removing a session,
+    /// excluding a project, purging the archive — between two sessions of a
+    /// run in progress, which then stops: it read the library as it was
+    /// before (D-51). A run starts again from the change, and the lists
+    /// fetch again even while indexing is paused.
+    pub fn change<T, R: Runtime>(&self, app: &AppHandle<R>, change: impl FnOnce() -> T) -> T {
+        let result = {
+            let _gate = crate::lock(&self.gate);
+            let result = change();
+            self.changes.fetch_add(1, Ordering::SeqCst);
+            result
+        };
+        self.lock().revision += 1;
+        send(app);
+        self.rescan();
+        result
+    }
+
+    /// The turns of a run starting now: one per session while indexing is
+    /// not paused and nothing changes under it.
+    pub(crate) fn turns(&self) -> IndexingTurns<'_> {
+        IndexingTurns {
+            indexing: self,
+            changes: self.changes.load(Ordering::SeqCst),
+        }
+    }
+
     /// Where indexing stands now.
     pub fn status(&self) -> IndexStatus {
         self.lock().clone()
@@ -704,17 +793,12 @@ impl Indexing {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, IndexStatus> {
         // A run that panicked leaves a status worth showing.
-        self.status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::lock(&self.status)
     }
 
     /// Sends the service `signal`; nothing when it is not running.
     fn signal(&self, signal: watch::Signal) {
-        let signals = self
-            .signals
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let signals = crate::lock(&self.signals);
         if let Some(signals) = signals.as_ref() {
             let _ = signals.send(signal);
         }

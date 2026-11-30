@@ -3,6 +3,7 @@
 // so both read the same input the same way.
 
 import type { ChipFilters } from "../bridge/generated/ChipFilters";
+import type { SuggestKind } from "../bridge/generated/SuggestKind";
 
 /** What a chip narrows by. */
 export type ChipKind =
@@ -30,6 +31,14 @@ export const OPERATOR_LABELS: Record<ChipKind, string> = {
   before: "Before a date",
   after: "After a date",
 };
+
+/** The names a `source:` operator suggests, one per source. */
+export const SOURCE_NAMES: readonly string[] = ["claude", "codex"];
+
+/** The chips whose values the index suggests while they are typed. */
+export function isSuggested(kind: ChipKind): kind is SuggestKind {
+  return kind === "project" || kind === "branch" || kind === "model";
+}
 
 /** The sources an operator may name, by every name it accepts. */
 const SOURCES: Record<string, string> = {
@@ -84,16 +93,22 @@ function unquote(value: string): string {
     : value;
 }
 
-/** The operator a token starts with, and its value, when it is one. */
-function operatorOf(token: string): { kind: ChipKind; value: string } | null {
+/** The operator a token starts with, and what follows its colon. */
+function operatorName(token: string): { kind: ChipKind; rest: string } | null {
   const colon = token.indexOf(":");
   if (colon <= 0) return null;
   const name = token.slice(0, colon).toLowerCase();
   if (!(OPERATORS as readonly string[]).includes(name)) return null;
-  return { kind: name as ChipKind, value: unquote(token.slice(colon + 1)) };
+  return { kind: name as ChipKind, rest: token.slice(colon + 1) };
 }
 
-/** Whether `year`, `month` and `day`, when given, name a real date. */
+/** The operator a token starts with, and its value, when it is one. */
+function operatorOf(token: string): { kind: ChipKind; value: string } | null {
+  const operator = operatorName(token);
+  return operator && { kind: operator.kind, value: unquote(operator.rest) };
+}
+
+/** Whether `value` names a real year, month or day: 2026, 2026-10 or 2026-10-15. */
 function isDate(value: string): boolean {
   const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value);
   if (!match) return false;
@@ -122,7 +137,9 @@ export function makeChip(
       const source = SOURCES[trimmed.toLowerCase()];
       return source
         ? { kind, value: source }
-        : { error: `“${trimmed}” is not a source. Use claude or codex.` };
+        : {
+            error: `“${trimmed}” is not a source. Use ${SOURCE_NAMES.join(" or ")}.`,
+          };
     }
     case "before":
     case "after":
@@ -173,20 +190,28 @@ export function extractChips(input: string, finish = false): Extracted {
   };
 }
 
+/** The operator being typed at the end of `input`, and where it starts. */
+function pending(
+  input: string,
+): { kind: ChipKind; value: string; start: number } | null {
+  const last = tokens(input).at(-1);
+  if (!last || last.end < input.length) return null;
+  const operator = operatorName(last.text);
+  return (
+    operator && {
+      kind: operator.kind,
+      value: operator.rest.replace(/^"/, ""),
+      start: last.start,
+    }
+  );
+}
+
 /** The operator being typed at the end of `input`, for suggestions. */
 export function pendingOperator(
   input: string,
 ): { kind: ChipKind; value: string } | null {
-  const last = tokens(input).at(-1);
-  if (!last || last.end < input.length) return null;
-  const colon = last.text.indexOf(":");
-  if (colon <= 0) return null;
-  const name = last.text.slice(0, colon).toLowerCase();
-  if (!(OPERATORS as readonly string[]).includes(name)) return null;
-  return {
-    kind: name as ChipKind,
-    value: last.text.slice(colon + 1).replace(/^"/, ""),
-  };
+  const operator = pending(input);
+  return operator && { kind: operator.kind, value: operator.value };
 }
 
 /**
@@ -194,9 +219,8 @@ export function pendingOperator(
  * in the making, not search text.
  */
 export function searchText(input: string): string {
-  if (!pendingOperator(input)) return input;
-  const last = tokens(input).at(-1);
-  return last ? input.slice(0, last.start) : input;
+  const operator = pending(input);
+  return operator ? input.slice(0, operator.start) : input;
 }
 
 /** `input` with its last token replaced by the chip `kind` with `value`. */

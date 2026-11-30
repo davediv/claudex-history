@@ -10,14 +10,10 @@ use serde_json::json;
 use super::*;
 use crate::model::{Message, MessageKind, Unrecognised, UnrecognisedReason};
 use crate::reader::{Translation, claude};
-use crate::test_support::{Corpus, fixture_repos, temp_index};
+use crate::test_support::{Corpus, fixture_repos, run, temp_index};
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const SUBAGENT: &str = "ac0ffee0000000001";
-
-fn run(index: &mut Index, stores: &[Store]) -> IndexSummary {
-    index_stores(index, stores, |_| {}).unwrap()
-}
 
 /// A session as [`dump`] lists it: its source, id, state, title and
 /// messages.

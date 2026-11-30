@@ -153,7 +153,7 @@ export function holdsChips(
 }
 
 /** What the mock's search sees: the sessions, their rows and messages. */
-export type SearchCorpus = {
+type SearchCorpus = {
   sessions: Session[];
   library: SessionRow[];
   transcripts: Record<string, Message[]>;
@@ -161,12 +161,18 @@ export type SearchCorpus = {
   lists: (row: SessionRow) => boolean;
 };
 
-/** The messages `query` matches in `corpus`, of the `kinds` given. */
+/**
+ * The messages `query` matches in `corpus`: what was said, and the work too
+ * when it includes tools.
+ */
 export function mockSearch(
   query: SearchQuery,
   corpus: SearchCorpus,
-  kinds: readonly SearchKind[] = ["person", "agent"],
 ): SearchResults {
+  // What the person and the agent said; with tools, the work too (US-16).
+  const kinds: readonly SearchKind[] = query.includeTools
+    ? ["person", "agent", "thinking", "toolInput", "toolOutput"]
+    : ["person", "agent"];
   const terms = parseQuery(query.text);
   if (terms.length === 0) return { groups: [], more: false };
   const patterns = terms.map(patternOf);

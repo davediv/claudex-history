@@ -1,10 +1,9 @@
-import { useState } from "react";
-
 import { useBackend } from "../bridge";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { knownSource } from "../ui/sources";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { plural } from "../ui/plural";
+import { sessionTitle } from "../ui/titles";
 
 type RemoveSessionDialogProps = {
   session: SessionRow;
@@ -22,8 +21,6 @@ export function RemoveSessionDialog({
   onCancel,
 }: RemoveSessionDialogProps) {
   const backend = useBackend();
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   const vendor = knownSource(session.source)?.name ?? session.source;
   const goes =
     session.subagents > 0
@@ -31,22 +28,14 @@ export function RemoveSessionDialog({
       : "Its index entries and archive copy are deleted.";
   return (
     <ConfirmDialog
-      title={`Remove “${session.title ?? "Untitled session"}” from Claudex History?`}
+      title={`Remove “${sessionTitle(session)}” from Claudex History?`}
       confirmLabel="Remove"
-      busy={busy}
-      problem={problem}
       onCancel={onCancel}
-      onConfirm={() => {
-        setBusy(true);
-        setProblem(null);
-        backend.removeSession(session.source, session.id).then(
-          () => onRemoved(session),
-          (error: Error) => {
-            setBusy(false);
-            setProblem(error.message);
-          },
-        );
-      }}
+      onConfirm={() =>
+        backend
+          .removeSession(session.source, session.id)
+          .then(() => onRemoved(session))
+      }
     >
       <p>{goes}</p>
       {session.state === "sourceDeleted" ? (

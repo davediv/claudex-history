@@ -18,6 +18,14 @@ use tauri_plugin_window_state::StateFlags;
 /// The main window's label.
 pub(crate) const MAIN_WINDOW: &str = "main";
 
+/// Locks `mutex`, going on with what it holds if a thread panicked while
+/// holding it: everything kept behind one is still worth using.
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -40,33 +48,26 @@ pub fn run() {
             // not by failing to start (DB-P1-001).
             let library = db::Library::open_in(&data_dir);
             let open = library.problem().is_none();
-            if let db::Library::Open(index) = &library
-                && let Ok(settings) = index
-                    .lock()
-                    .map_err(drop)
-                    .and_then(|index| index.settings().map_err(drop))
-            {
-                bridge::apply_settings(app.handle(), &settings);
-            }
-            let login = match &library {
-                db::Library::Open(index) => index
-                    .lock()
-                    .map(|index| {
-                        index
-                            .settings()
-                            .is_ok_and(|settings| settings.launch_at_login)
-                    })
-                    .unwrap_or(false),
-                db::Library::Unavailable(_) => false,
+            // The settings as saved, read once for everything set up here.
+            let saved = match &library {
+                db::Library::Open(index) => lock(index).settings().ok(),
+                db::Library::Unavailable(_) => None,
             };
+            // Managed first, so following the settings sets a pause at once.
+            app.manage(indexer::Indexing::default());
+            app.manage(bridge::Searching::default());
+            if let Some(settings) = &saved {
+                bridge::apply_settings(app.handle(), settings);
+            }
+            let login = saved
+                .as_ref()
+                .is_some_and(|settings| settings.launch_at_login);
             // A login item asked for points at this copy of the app, wherever
             // it was moved since.
             if login && let Err(error) = tray::login::set_for_this_app(true) {
                 eprintln!("Claudex History: launch at login could not be kept: {error}");
             }
             app.manage(library);
-            app.manage(indexer::Indexing::default());
-            app.manage(bridge::Searching::default());
             if open {
                 indexer::watch::start(
                     app.handle(),

@@ -18,7 +18,7 @@ use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
 use crate::test_support::{
-    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, mock_app, set_modified,
+    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, mock_app, run, set_modified,
     snapshot, stores_at, temp_index, write_claude_session,
 };
 
@@ -29,10 +29,6 @@ const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
 
 /// The rest of `cc-robust`'s unfinished last line.
 const ROBUST_REST: &str = "ten.\"},\"uuid\":\"c1a0de07-0000-4000-9000-00000000000c\",\"timestamp\":\"2026-11-18T12:00:20.685Z\"}\n";
-
-fn run(index: &mut Index, stores: &[Store]) -> IndexSummary {
-    index_stores(index, stores, |_| {}).unwrap()
-}
 
 /// How far the session `id` from `source` has been read.
 fn read_state(index: &Index, source: &Source, id: &str) -> ReadState {

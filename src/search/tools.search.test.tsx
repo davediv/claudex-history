@@ -1,53 +1,21 @@
 // Searching tool output and thinking on a switch (FEAT-P3-003, US-16, D-34).
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
+import { renderShell, stubTranscriptLayout } from "../test/shell";
 
 const TOOL_OUTPUT_ONLY = "obsidianwombat";
 
-/** Heights jsdom does not lay out, so the transcript's rows render. */
-function height(this: HTMLElement): number {
-  return this.classList.contains("transcript__scroller") ? 800 : 60;
-}
-
 beforeEach(() => {
   localStorage.clear();
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
-  HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
-    fireEvent.scroll(this);
-  } as typeof HTMLElement.prototype.scrollTo;
+  stubTranscriptLayout();
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-
-function renderShell() {
-  render(
-    <BackendContext value={createMockBackend()}>
-      <AppShell />
-    </BackendContext>,
-  );
-}
 
 function toolsSwitch(): HTMLInputElement {
   return screen.getByRole("switch", {

@@ -32,7 +32,7 @@ export function useSearch(
   filter: SessionFilter,
   order: SearchOrder,
   chips: ChipFilters,
-  includeTools = false,
+  includeTools: boolean,
 ): SearchState {
   const backend = useBackend();
   const [answer, setAnswer] = useState<Answer | null>(null);

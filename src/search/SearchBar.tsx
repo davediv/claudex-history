@@ -15,14 +15,13 @@ import {
   completeOperator,
   extractChips,
   type FilterChip,
+  isSuggested,
   OPERATOR_LABELS,
   OPERATORS,
   pendingOperator,
+  SOURCE_NAMES,
 } from "./operators";
 import "./search.css";
-
-/** The sources an operator suggests, by the names it accepts. */
-const SOURCE_NAMES = ["claude", "codex"];
 
 type SearchBarProps = {
   field: RefObject<HTMLInputElement | null>;
@@ -77,7 +76,7 @@ export function SearchBar({
           name.startsWith(pending.value.toLowerCase()),
         ),
       );
-    } else if (["project", "branch", "model"].includes(pending.kind)) {
+    } else if (isSuggested(pending.kind)) {
       backend
         .chipValues(pending.kind, pending.value)
         .then(answer, () => answer([]));
@@ -148,7 +147,7 @@ export function SearchBar({
 
   return (
     <div className="search-bar">
-      <label className="shell__search">
+      <label className="search-bar__field">
         <SearchIcon />
         {chips.map((chip, at) => (
           <span key={`${at}:${chipText(chip)}`} className="search-chip">

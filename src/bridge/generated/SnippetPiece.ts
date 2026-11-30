@@ -3,7 +3,11 @@
 /**
  * A run of a snippet: matched words, or the text around them.
  */
-export type SnippetPiece = { text: string, 
+export type SnippetPiece = { 
+/**
+ * The run's text, as the message has it.
+ */
+text: string, 
 /**
  * Whether these are words the query matched.
  */

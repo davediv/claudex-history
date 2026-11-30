@@ -5,6 +5,8 @@
 
 pub mod login;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -17,10 +19,13 @@ use crate::indexer::Indexing;
 /// template, light or dark to suit the menu bar.
 const ICON: &[u8] = include_bytes!("../../icons/tray.png");
 
-/// The menu's items, by id.
+/// The menu item that opens the main window, by id.
 pub const OPEN: &str = "open";
+/// The menu item that pauses or resumes indexing, by id.
 pub const PAUSE: &str = "pause";
+/// The menu item that opens settings, by id.
 pub const SETTINGS: &str = "settings";
+/// The menu item that quits the app, by id.
 pub const QUIT: &str = "quit";
 
 /// The pause item's label: what choosing it does.
@@ -34,16 +39,18 @@ pub fn pause_label(paused: bool) -> &'static str {
 
 /// The icon in the menu bar, and the menu item that follows a pause.
 pub struct Tray<R: Runtime> {
+    /// The item that pauses or resumes indexing, whose label says which.
     pause: MenuItem<R>,
+    /// Whether the pause item says indexing is paused, so it changes only
+    /// when that does.
+    paused: AtomicBool,
     _icon: TrayIcon<R>,
 }
 
 /// Puts the icon in the menu bar, with its menu. The app's [`Indexing`]
 /// must be managed, for the pause item to follow it.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let paused = app
-        .try_state::<Indexing>()
-        .is_some_and(|indexing| indexing.paused());
+    let paused = indexing_paused(app);
     let open = MenuItem::with_id(app, OPEN, "Open Claudex History", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, PAUSE, pause_label(paused), true, None::<&str>)?;
     let settings = MenuItem::with_id(app, SETTINGS, "Settings…", true, None::<&str>)?;
@@ -66,7 +73,11 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| choose(app, event.id().as_ref()))
         .build(app)?;
-    app.manage(Tray { pause, _icon: icon });
+    app.manage(Tray {
+        pause,
+        paused: AtomicBool::new(paused),
+        _icon: icon,
+    });
 
     // The pause item follows indexing, however it was paused.
     let handle = app.clone();
@@ -74,7 +85,9 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let paused = serde_json::from_str::<serde_json::Value>(event.payload())
             .ok()
             .and_then(|status| status["paused"].as_bool());
-        if let (Some(paused), Some(tray)) = (paused, handle.try_state::<Tray<R>>()) {
+        if let (Some(paused), Some(tray)) = (paused, handle.try_state::<Tray<R>>())
+            && tray.paused.swap(paused, Ordering::SeqCst) != paused
+        {
             let _ = tray.pause.set_text(pause_label(paused));
         }
     });
@@ -86,11 +99,9 @@ fn choose<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
         OPEN => show_main_window(app),
         PAUSE => {
-            let paused = app
-                .try_state::<Indexing>()
-                .is_some_and(|indexing| indexing.paused());
+            let paused = indexing_paused(app);
             if let Err(error) = bridge::set_indexing_paused(app, !paused) {
-                eprintln!("Claudex History: indexing could not be paused: {error}");
+                eprintln!("Claudex History: indexing could not be paused or resumed: {error}");
             }
         }
         SETTINGS => {
@@ -100,6 +111,12 @@ fn choose<R: Runtime>(app: &AppHandle<R>, id: &str) {
         QUIT => app.exit(0),
         _ => {}
     }
+}
+
+/// Whether indexing is paused; not, in an app without indexing.
+fn indexing_paused<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Indexing>()
+        .is_some_and(|indexing| indexing.paused())
 }
 
 /// Brings the main window forward, the app back in the Dock with it.

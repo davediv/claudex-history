@@ -90,6 +90,7 @@ function status(overrides: Partial<IndexStatus> = {}): IndexStatus {
     stores: [],
     progress: null,
     written: 0,
+    revision: 0,
     paused: false,
     lastRun: null,
     problem: null,

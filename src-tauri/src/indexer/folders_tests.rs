@@ -12,7 +12,7 @@ use super::stores::extra_stores;
 use super::watch::{self, WatchConfig};
 use super::*;
 use crate::reader::codex;
-use crate::test_support::{Corpus, fixtures, mock_app, snapshot, stores_at};
+use crate::test_support::{Corpus, fixtures, mock_app, snapshot, stores_at, until};
 
 const KNOWN: &str = "c0de0000-0000-7000-8000-000000000009";
 const KNOWN_NAME: &str = "rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl";
@@ -99,7 +99,7 @@ fn removing_an_extra_folder_keeps_its_sessions_marked_source_deleted() {
     index_stores(&mut index, &with_folder(&corpus, backup.path()), |_| {}).unwrap();
 
     // The folder is taken out of the list: only the stores are read.
-    index_stores(&mut index, &corpus.stores(), |_| {}).unwrap();
+    crate::test_support::run(&mut index, &corpus.stores());
     let new = index.session(&codex::SOURCE, NEW).unwrap().unwrap();
     assert_eq!(new.state, SessionState::SourceDeleted);
     let known = index.session(&codex::SOURCE, KNOWN).unwrap().unwrap();
@@ -137,13 +137,7 @@ fn an_extra_folder_is_watched_so_a_session_added_to_it_later_appears() {
         config,
     )
     .unwrap();
-    let wait_for = |done: &dyn Fn() -> bool| {
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(10) && !done() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        done()
-    };
+    let wait_for = |done: &dyn Fn() -> bool| until(Duration::from_secs(10), done).is_some();
     assert!(wait_for(&|| app
         .state::<Indexing>()
         .status()

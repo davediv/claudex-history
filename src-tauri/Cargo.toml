@@ -29,6 +29,7 @@ zstd = "0.14.5"
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-single-instance = "2.5.5"
 tar = { version = "0.4", default-features = false }
+notify = "9"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
@@ -42,3 +43,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BackendContext } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
-import { IndexProgress } from "./IndexProgress";
+import { IndexProgress, QUIET_RUN_MS } from "./IndexProgress";
 
 afterEach(cleanup);
 
@@ -15,6 +16,7 @@ const running: IndexStatus = {
   stores,
   progress: { job: "index", done: 3, total: 21 },
   written: 3,
+  paused: false,
   lastRun: null,
   problem: null,
 };
@@ -24,6 +26,7 @@ const upToDate: IndexStatus = {
   stores,
   progress: { job: "index", done: 21, total: 21 },
   written: 0,
+  paused: false,
   lastRun: { sessions: 21, read: 0, resumed: 0, unchanged: 21, failed: 0 },
   problem: null,
 };
@@ -89,6 +92,57 @@ describe("the index progress", () => {
     expect((await screen.findByRole("status")).textContent).toBe(
       "Indexed 21 sessions · 1 could not be read",
     );
+  });
+
+  it("names a store that is missing in the line that ends a run", async () => {
+    const [claude, codex] = stores;
+    renderProgress(
+      createMockBackend({
+        indexStatus: {
+          ...upToDate,
+          stores: [claude, { ...codex, state: "missing", sessions: 0 }],
+        },
+      }),
+    );
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Up to date · 21 sessions · Codex not found",
+    );
+  });
+
+  it("shows a pause, and resumes it", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ settings: { indexingPaused: true } });
+    renderProgress(backend);
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Indexing paused",
+    );
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Indexed 21 sessions",
+    );
+    await expect(backend.settings()).resolves.toMatchObject({
+      indexingPaused: false,
+    });
+  });
+
+  it("does not flash the quick runs that keep the library current", async () => {
+    const backend = createMockBackend({ indexStatus: upToDate });
+    renderProgress(backend);
+    await screen.findByRole("status");
+    act(() =>
+      backend.emit("indexStatus", {
+        ...upToDate,
+        running: true,
+        progress: { job: "index", done: 0, total: 21 },
+      }),
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Up to date · 21 sessions",
+    );
+    expect(
+      await screen.findByRole("progressbar", {}, { timeout: QUIET_RUN_MS * 3 }),
+    ).toBeTruthy();
   });
 
   it("shows why a run stopped", async () => {

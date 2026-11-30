@@ -101,6 +101,13 @@ impl Reader for ClaudeReader {
         store::list(folder)
     }
 
+    /// The store's `projects/` folder, where every session is; the rest of a
+    /// store changes all the time without touching one. A folder without
+    /// one, such as a flat extra folder, whole.
+    fn watched(&self, store: &Path) -> PathBuf {
+        store::watched(store)
+    }
+
     /// A session's own folder but its subagents, which are sessions of
     /// their own: its stored tool results, and whatever else a later version
     /// keeps there. For a subagent, its metadata file.

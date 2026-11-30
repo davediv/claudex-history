@@ -35,6 +35,9 @@ pub struct Settings {
     /// Whether every session is copied into the archive, so it outlives its
     /// source file; on by default (D-22, D-86).
     pub archive_enabled: bool,
+    /// Whether indexing is paused: nothing is read until it is resumed
+    /// (D-94).
+    pub indexing_paused: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +45,7 @@ impl Default for Settings {
         Self {
             theme: Theme::default(),
             archive_enabled: true,
+            indexing_paused: false,
         }
     }
 }
@@ -162,9 +166,10 @@ mod tests {
             serde_json::to_value(Settings {
                 theme: Theme::System,
                 archive_enabled: false,
+                indexing_paused: true,
             })
             .unwrap(),
-            json!({ "theme": "system", "archiveEnabled": false })
+            json!({ "theme": "system", "archiveEnabled": false, "indexingPaused": true })
         );
     }
 

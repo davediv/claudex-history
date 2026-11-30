@@ -312,16 +312,6 @@
   gap: var(--space-3);
 }
 
-.switch {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
 .transcript__notice {
   display: grid;
   gap: var(--space-2);

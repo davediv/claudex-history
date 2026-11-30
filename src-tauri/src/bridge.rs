@@ -264,8 +264,10 @@ pub fn update_settings<R: Runtime>(
 }
 
 /// Makes the app follow the settings the core acts on: the windows' own
-/// theme, so their title bars match the interface's (D-109).
+/// theme, so their title bars match the interface's (D-109), and whether
+/// indexing is paused (D-94).
 pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    crate::indexer::follow_settings(app, settings);
     let theme = match settings.theme {
         Theme::Dark => Some(tauri::Theme::Dark),
         Theme::Light => Some(tauri::Theme::Light),
@@ -479,7 +481,7 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
         assert_eq!(
             payload,
-            serde_json::json!({ "theme": "light", "archiveEnabled": true })
+            serde_json::json!({ "theme": "light", "archiveEnabled": true, "indexingPaused": false })
         );
 
         let refused = update_settings(

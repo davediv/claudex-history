@@ -196,6 +196,17 @@ pub(super) fn recognises(folder: &Path) -> Result<bool, ReadError> {
     finds_any(|visit| walk(folder, visit))
 }
 
+/// The folder whose changes mean the sessions under `folder` changed: its
+/// `projects/` folder when it is a store, else the folder itself.
+pub(super) fn watched(folder: &Path) -> PathBuf {
+    let projects = folder.join(PROJECTS);
+    if projects.is_dir() {
+        projects
+    } else {
+        folder.to_owned()
+    }
+}
+
 /// The files read with the transcript at `path`: for a session, every
 /// file in its own folder but its `subagents/` folder, whose transcripts are
 /// sessions of their own; for a subagent, its metadata file. In path order;

@@ -547,8 +547,14 @@ fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_respons
     });
 
     let started = Instant::now();
-    let stores = corpus.stores();
-    let run = start(app.handle(), data.path().to_owned(), move || stores).unwrap();
+    let (claude, codex) = (corpus.claude(), corpus.codex());
+    let run = watch::start(
+        app.handle(),
+        data.path().to_owned(),
+        move || stores_at(&claude, &codex),
+        watch::WatchConfig::default(),
+    )
+    .unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(500),
         "start returns at once"
@@ -557,13 +563,17 @@ fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_respons
 
     let mut slowest = Duration::ZERO;
     let mut seen_running = false;
-    while !run.is_finished() {
+    loop {
         let asked = Instant::now();
         let status = crate::bridge::index_status(app.state());
         slowest = slowest.max(asked.elapsed());
         seen_running |= status.running;
+        if !status.running && status.last_run.is_some() {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
+    app.state::<Indexing>().stop();
     run.join().unwrap();
     assert!(seen_running, "the status shows the run while it goes");
     assert!(

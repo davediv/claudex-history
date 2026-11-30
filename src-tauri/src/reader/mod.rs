@@ -67,6 +67,13 @@ pub trait Reader: Send + Sync {
         None
     }
 
+    /// The folder under the store or extra folder `store` whose changes mean
+    /// its sessions changed: the app watches it (D-94). The whole folder by
+    /// default.
+    fn watched(&self, store: &Path) -> PathBuf {
+        store.to_owned()
+    }
+
     /// The files besides `file` that reading it reads, such as a Claude Code
     /// session's stored tool results, in path order: the archive keeps them
     /// with it (D-50). None by default.

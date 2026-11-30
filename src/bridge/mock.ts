@@ -39,6 +39,7 @@ export type MockData = {
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   archiveEnabled: true,
+  indexingPaused: false,
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -131,6 +132,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
   let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
+  let status: IndexStatus = {
+    ...(options.indexStatus ?? mockData.indexStatus),
+    paused: settings.indexingPaused,
+  };
 
   function emit<E extends EventName>(event: E, payload: EventPayloads[E]) {
     for (const handler of listeners.get(event) ?? []) handler(payload);
@@ -163,8 +168,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     libraryProblem: () =>
       respond("libraryProblem", options.libraryProblem ?? null),
 
-    indexStatus: () =>
-      respond("indexStatus", options.indexStatus ?? mockData.indexStatus),
+    indexStatus: () => respond("indexStatus", status),
 
     sessionPage(filter, project, offset, limit) {
       const listed = library().filter(
@@ -317,6 +321,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
       settings = updated;
       emit("settings", updated);
+      if (status.paused !== updated.indexingPaused) {
+        status = { ...status, paused: updated.indexingPaused };
+        emit("indexStatus", status);
+      }
       return updated;
     },
 

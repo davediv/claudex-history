@@ -26,6 +26,11 @@ progress: Progress | null,
  */
 written: number, 
 /**
+ * Whether indexing is paused: nothing is read until it is resumed,
+ * across a relaunch too (D-94).
+ */
+paused: boolean, 
+/**
  * What the last finished run did.
  */
 lastRun: IndexSummary | null, 

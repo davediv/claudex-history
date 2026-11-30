@@ -29,11 +29,14 @@ mod archive_tests;
 pub mod stores;
 #[cfg(test)]
 mod tests;
+pub mod watch;
+#[cfg(test)]
+mod watch_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -41,7 +44,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::archive::Archive;
 use crate::bridge::{self, CoreEvent, Progress};
-use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead, SessionState};
+use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead, SessionState, Settings};
 use crate::model::{MessageKind, Source};
 use crate::projects::Resolver;
 use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
@@ -87,6 +90,9 @@ pub struct IndexStatus {
     /// start or on from where it stopped: lists fetch again when it changes,
     /// not on every file handled.
     pub written: u64,
+    /// Whether indexing is paused: nothing is read until it is resumed,
+    /// across a relaunch too (D-94).
+    pub paused: bool,
     /// What the last finished run did.
     pub last_run: Option<IndexSummary>,
     /// Why the last run stopped short, if it did.
@@ -117,14 +123,78 @@ enum Outcome {
     Failed(ReadError),
 }
 
+/// How a run treats what changes under it while the app watches the stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunOptions {
+    /// How old a session's archive copy must be before a run that finds it
+    /// behind copies the session again, so a session being written is copied
+    /// again every so often rather than on every message. Zero copies at
+    /// once.
+    pub copy_after: Duration,
+    /// How long a session's file may be missing before the session is
+    /// settled as having lost it: a file being renamed or moved meanwhile is
+    /// found again first (D-46, D-94). Zero settles at once.
+    pub grace: Duration,
+}
+
+impl RunOptions {
+    /// Copies and settles at once, as a one-off run does.
+    pub const IMMEDIATE: Self = Self {
+        copy_after: Duration::ZERO,
+        grace: Duration::ZERO,
+    };
+}
+
+/// What runs remember between them: when each session's file was first
+/// found missing.
+#[derive(Debug, Default)]
+pub struct Memory {
+    missing_since: HashMap<(Source, String), Instant>,
+}
+
+/// What a run did, and what it left for a later run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOutcome {
+    /// What it did.
+    pub summary: IndexSummary,
+    /// When a run is next due for what this one left: a copy it put off, or
+    /// a missing file whose grace runs out.
+    pub next: Option<Instant>,
+    /// Whether it stopped before reading every session, because indexing
+    /// was paused.
+    pub stopped: bool,
+}
+
 /// Indexes the sessions in `stores` into `index`, telling `update` how far it
 /// has got. Reading a session file can fail without stopping the run; only a
 /// failing index does.
 pub fn index_stores(
     index: &mut Index,
     stores: &[Store],
-    mut update: impl FnMut(Update),
+    update: impl FnMut(Update),
 ) -> Result<IndexSummary, DbError> {
+    index_run(
+        index,
+        stores,
+        RunOptions::IMMEDIATE,
+        &mut Memory::default(),
+        &|| false,
+        update,
+    )
+    .map(|outcome| outcome.summary)
+}
+
+/// Indexes the sessions in `stores` into `index` as [`index_stores`] does,
+/// with `options`, remembering in `memory` what a later run needs, and
+/// stopping between sessions once `stop` says so.
+pub fn index_run(
+    index: &mut Index,
+    stores: &[Store],
+    options: RunOptions,
+    memory: &mut Memory,
+    stop: &dyn Fn() -> bool,
+    mut update: impl FnMut(Update),
+) -> Result<RunOutcome, DbError> {
     let archiving = index.settings()?.archive_enabled;
     let archive = Archive::in_data_dir(index.data_dir());
     if let Err(error) = archive.clean_partials() {
@@ -177,7 +247,13 @@ pub fn index_stores(
         written: 0,
     });
     let mut resolver = Resolver::default();
+    let mut next: Option<Instant> = None;
+    let mut stopped = false;
     for ((at, file), done) in files.iter().zip(1..) {
+        if stop() {
+            stopped = true;
+            break;
+        }
         let store = &stores[*at];
         let state = states
             .get(&file.source)
@@ -210,8 +286,9 @@ pub fn index_stores(
         };
         if let Some(row) = row
             && archiving
+            && let Some(due) = archive_file(index, &archive, options, store, file, row, state)?
         {
-            archive_file(index, &archive, store, file, row, state)?;
+            next = earliest(next, due);
         }
         update(Update::Progress {
             done,
@@ -221,39 +298,70 @@ pub fn index_stores(
     }
     resolver.place_all(index)?;
 
-    let listed: HashSet<(&Source, &str)> = files
+    let listed: HashSet<(Source, String)> = files
         .iter()
-        .map(|(_, file)| (&file.source, file.id.as_str()))
+        .map(|(_, file)| (file.source.clone(), file.id.clone()))
         .collect();
+    memory
+        .missing_since
+        .retain(|session, _| !listed.contains(session));
+    let now = Instant::now();
     for (source, sessions) in &states {
         if unlisted.contains(source) {
             continue;
         }
         for (id, state) in sessions {
-            if state.state == SessionState::SourcePresent
-                && !listed.contains(&(source, id.as_str()))
-            {
+            let key = (source.clone(), id.clone());
+            if state.state != SessionState::SourcePresent || listed.contains(&key) {
+                continue;
+            }
+            // A file renamed, moved or rewritten may be missing for a moment:
+            // only one missing past its grace has lost its session's source.
+            let due = *memory.missing_since.entry(key.clone()).or_insert(now) + options.grace;
+            if due <= now {
+                memory.missing_since.remove(&key);
                 lose_source(index, &archive, archiving, source, id, state)?;
+            } else {
+                next = earliest(next, due);
             }
         }
     }
-    Ok(summary)
+    Ok(RunOutcome {
+        summary,
+        next,
+        stopped,
+    })
+}
+
+/// The earlier of `next`, if any, and `due`.
+fn earliest(next: Option<Instant>, due: Instant) -> Option<Instant> {
+    Some(next.map_or(due, |next| next.min(due)))
 }
 
 /// Copies `file`, the session at `row`, with the files read with it into
-/// the archive, unless its copy already holds it as it is now. A copy that
-/// fails is reported and tried again on the next run; the run goes on.
+/// the archive, unless its copy already holds it as it is now, or is behind
+/// but younger than `options` lets a copy be replaced: then it returns when
+/// the copy may be replaced. A copy that fails is reported and tried again
+/// on the next run; the run goes on.
 fn archive_file(
     index: &Index,
     archive: &Archive,
+    options: RunOptions,
     store: &Store,
     file: &SessionFile,
     row: i64,
     state: Option<&ReadState>,
-) -> Result<(), DbError> {
+) -> Result<Option<Instant>, DbError> {
     let stamp = FileStamp::of(file);
-    if state.and_then(|state| state.archived.as_ref()) == Some(&stamp) {
-        return Ok(());
+    if let Some(copied) = state.and_then(|state| state.archived.as_ref()) {
+        if copied == &stamp {
+            return Ok(None);
+        }
+        if let Some(age) = archive.age(&file.source, &file.id)
+            && age < options.copy_after
+        {
+            return Ok(Some(Instant::now() + (options.copy_after - age)));
+        }
     }
     let copied = store
         .reader
@@ -268,15 +376,13 @@ fn archive_file(
                 .map_err(|error| error.to_string())
         });
     match copied {
-        Ok(_) => index.record_archived(row, &stamp),
-        Err(error) => {
-            eprintln!(
-                "Claudex History: session {} could not be archived: {error}",
-                file.id
-            );
-            Ok(())
-        }
+        Ok(_) => index.record_archived(row, &stamp)?,
+        Err(error) => eprintln!(
+            "Claudex History: session {} could not be archived: {error}",
+            file.id
+        ),
     }
+    Ok(None)
 }
 
 /// Settles the session `id` from `source`, whose file is in no store any
@@ -391,9 +497,15 @@ fn grew(state: &ReadState, stamp: &FileStamp, compressed: bool) -> bool {
         .is_some_and(|last| !compressed && last.path == stamp.path && stamp.size > last.size)
 }
 
-/// The app's indexing status, shared between the run and the commands.
+/// The app's indexing: its status, shared between the runs and the
+/// commands, whether it is paused, and the way to signal the service that
+/// keeps the library current ([`watch`]).
 #[derive(Default)]
-pub struct Indexing(Mutex<IndexStatus>);
+pub struct Indexing {
+    status: Mutex<IndexStatus>,
+    paused: AtomicBool,
+    signals: Mutex<Option<mpsc::Sender<watch::Signal>>>,
+}
 
 impl Indexing {
     /// Where indexing stands now.
@@ -401,52 +513,54 @@ impl Indexing {
         self.lock().clone()
     }
 
+    /// Whether indexing is paused.
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, IndexStatus> {
         // A run that panicked leaves a status worth showing.
-        self.0
+        self.status
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    /// Sends the service `signal`; nothing when it is not running.
+    fn signal(&self, signal: watch::Signal) {
+        let signals = self
+            .signals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(signals) = signals.as_ref() {
+            let _ = signals.send(signal);
+        }
+    }
+
+    /// Asks the service to look at every store again now.
+    pub fn rescan(&self) {
+        self.signal(watch::Signal::Rescan);
+    }
+
+    /// Stops the service, which finishes the session it is reading first.
+    pub fn stop(&self) {
+        self.signal(watch::Signal::Stop);
+    }
 }
 
-/// Starts a run on a thread of its own, so the window stays responsive while
-/// it finds the stores with `find_stores` and reads them (NFR-05). It writes
-/// through its own connection to the index in `data_dir`, and keeps the
-/// app's [`Indexing`] status, which the app must manage, and the interface's
-/// `indexStatus` event up to date as it goes.
-pub fn start<R: Runtime>(
-    app: &AppHandle<R>,
-    data_dir: PathBuf,
-    find_stores: impl FnOnce() -> Vec<Store> + Send + 'static,
-) -> std::io::Result<thread::JoinHandle<()>> {
-    set_status(app, |status| {
-        status.running = true;
-        status.problem = None;
-    });
-    let app = app.clone();
-    thread::Builder::new()
-        .name("indexer".into())
-        .spawn(move || {
-            let stores = find_stores();
-            let result = Index::open_in(&data_dir).and_then(|mut index| {
-                let mut last_sent: Option<Instant> = None;
-                index_stores(&mut index, &stores, |update| {
-                    apply(&mut app.state::<Indexing>().lock(), update);
-                    // The run's last state is sent when it ends.
-                    if last_sent.is_none_or(|sent| sent.elapsed() >= UPDATE_INTERVAL) {
-                        last_sent = Some(Instant::now());
-                        send(&app);
-                    }
-                })
-            });
-            set_status(&app, |status| {
-                status.running = false;
-                match result {
-                    Ok(summary) => status.last_run = Some(summary),
-                    Err(error) => status.problem = Some(error.to_string()),
-                }
-            });
-        })
+/// Follows the settings indexing acts on: pausing stops reading between
+/// sessions, and resuming looks at every store again (D-94).
+pub fn follow_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    let Some(indexing) = app.try_state::<Indexing>() else {
+        return;
+    };
+    let paused = settings.indexing_paused;
+    if indexing.paused.swap(paused, Ordering::SeqCst) == paused {
+        return;
+    }
+    set_status(app, |status| status.paused = paused);
+    if !paused {
+        indexing.rescan();
+    }
 }
 
 /// Folds `update` into the status.

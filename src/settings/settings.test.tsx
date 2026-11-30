@@ -136,9 +136,33 @@ describe("the settings screen", () => {
     const backend = renderShell();
     await waitFor(() => expect(theme()).toBe("dark"));
     act(() =>
-      backend.emit("settings", { theme: "light", archiveEnabled: true }),
+      backend.emit("settings", {
+        theme: "light",
+        archiveEnabled: true,
+        indexingPaused: false,
+      }),
     );
     expect(theme()).toBe("light");
+  });
+
+  it("pauses indexing, which the library shows until it is resumed", async () => {
+    const user = userEvent.setup();
+    const backend = renderShell();
+    await openSettings();
+    const paused = screen.getByRole("switch", { name: "Paused" });
+    await waitFor(() =>
+      expect((paused as HTMLInputElement).disabled).toBe(false),
+    );
+    await user.click(paused);
+    await expect(backend.settings()).resolves.toMatchObject({
+      indexingPaused: true,
+    });
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Indexing paused")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Indexing paused")).toBeNull(),
+    );
   });
 
   it("says when a choice could not be saved, and keeps the theme", async () => {

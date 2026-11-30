@@ -56,9 +56,12 @@ pub fn run() {
             app.manage(library);
             app.manage(indexer::Indexing::default());
             if open {
-                indexer::start(app.handle(), data_dir.clone(), || {
-                    indexer::stores::locate(&indexer::stores::Environment::current())
-                })?;
+                indexer::watch::start(
+                    app.handle(),
+                    data_dir.clone(),
+                    || indexer::stores::locate(&indexer::stores::Environment::current()),
+                    indexer::watch::WatchConfig::default(),
+                )?;
             }
             app.manage(paths::DataDir(data_dir));
             Ok(())

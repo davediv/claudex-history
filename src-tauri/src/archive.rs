@@ -125,6 +125,13 @@ impl Archive {
         Ok(paths)
     }
 
+    /// How long ago the copy of the session `id` from `source` was written;
+    /// `None` without one.
+    pub fn age(&self, source: &Source, id: &str) -> Option<std::time::Duration> {
+        let written = fs::metadata(self.path(source, id)).ok()?.modified().ok()?;
+        Some(written.elapsed().unwrap_or_default())
+    }
+
     /// Deletes the copy of the session `id` from `source`, if there is one.
     pub fn remove(&self, source: &Source, id: &str) -> io::Result<()> {
         match fs::remove_file(self.path(source, id)) {

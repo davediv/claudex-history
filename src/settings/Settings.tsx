@@ -12,6 +12,7 @@ import { IconButton } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
 import { Segmented } from "../ui/Segmented";
+import { Switch } from "../ui/Switch";
 import { useSettings } from "./useSettings";
 import "./settings.css";
 
@@ -80,6 +81,36 @@ function AppearanceSection() {
       </SettingRow>
       {problem && (
         <NoticeBanner tone="error" title="The theme could not be saved">
+          {problem}
+        </NoticeBanner>
+      )}
+    </SettingsSection>
+  );
+}
+
+function IndexingSection() {
+  const { settings, update } = useSettings();
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <SettingsSection title="Indexing">
+      <SettingRow
+        label="Pause indexing"
+        description="Stops reading new and changed sessions until you resume, even after a relaunch. The library stays as it is."
+      >
+        <Switch
+          label="Paused"
+          checked={settings?.indexingPaused ?? false}
+          disabled={!settings}
+          onChange={(indexingPaused) => {
+            setProblem(null);
+            update({ indexingPaused }).catch((error: Error) =>
+              setProblem(error.message),
+            );
+          }}
+        />
+      </SettingRow>
+      {problem && (
+        <NoticeBanner tone="error" title="Indexing could not be paused">
           {problem}
         </NoticeBanner>
       )}
@@ -171,6 +202,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </header>
         <div className="settings__body">
           <AppearanceSection />
+          <IndexingSection />
         </div>
       </div>
     </div>

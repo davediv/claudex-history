@@ -13,4 +13,9 @@ theme: Theme,
  * Whether every session is copied into the archive, so it outlives its
  * source file; on by default (D-22, D-86).
  */
-archiveEnabled: boolean, };
+archiveEnabled: boolean, 
+/**
+ * Whether indexing is paused: nothing is read until it is resumed
+ * (D-94).
+ */
+indexingPaused: boolean, };

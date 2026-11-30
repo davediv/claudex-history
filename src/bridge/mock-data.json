@@ -32,6 +32,7 @@
       "total": 21
     },
     "written": 21,
+    "paused": false,
     "lastRun": {
       "sessions": 21,
       "read": 21,

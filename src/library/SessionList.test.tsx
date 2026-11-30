@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,7 +15,12 @@ import { BackendContext, sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
-import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
+import {
+  createMockBackend,
+  MOCK_PICKED_FOLDER,
+  type MockBackend,
+  mockData,
+} from "../bridge/mock";
 import { AppShell } from "../shell/AppShell";
 import { SessionList } from "./SessionList";
 
@@ -266,6 +272,30 @@ describe("the library list", () => {
     expect(
       screen.getByText(/fixtures\/claude and fixtures\/codex/),
     ).toBeTruthy();
+  });
+
+  it("offers to add a folder when no store was found", async () => {
+    const user = userEvent.setup();
+    const backend = renderList(
+      createMockBackend({
+        library: [],
+        indexStatus: status({
+          stores: mockData.indexStatus.stores.map((store) => ({
+            ...store,
+            state: "missing",
+            sessions: 0,
+          })),
+        }),
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Add a folder" }),
+    );
+    await waitFor(async () =>
+      expect(await backend.settings()).toMatchObject({
+        extraFolders: [MOCK_PICKED_FOLDER],
+      }),
+    );
   });
 
   it("names the filter that matches nothing", async () => {

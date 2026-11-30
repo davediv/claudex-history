@@ -11,6 +11,7 @@ import { sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
+import { useAddFolder } from "../settings/useAddFolder";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/Feedback";
@@ -283,17 +284,7 @@ function Empty({
   status: IndexStatus | null;
 }) {
   if (status && !status.running && noStoreFound(status)) {
-    const looked = status.stores.map((store) => store.path).join(" and ");
-    return (
-      <EmptyState
-        title="No stores found"
-        description={
-          looked
-            ? `Claudex History found no Claude Code or Codex sessions. It looked in ${looked}.`
-            : "Claudex History found no Claude Code or Codex sessions on this Mac."
-        }
-      />
-    );
+    return <NoStores status={status} />;
   }
   if (status?.running) {
     return (
@@ -319,6 +310,38 @@ function Empty({
         filter === "mine"
           ? "Sessions you start in Claude Code or Codex appear here. Choose Everything to see the rest."
           : "Runs started by scripts and other programs, such as print mode, codex exec and MCP, appear here."
+      }
+    />
+  );
+}
+
+/**
+ * What the list says when neither source's store is on this Mac: where it
+ * looked, and a way to add a folder of sessions instead (D-85).
+ */
+function NoStores({ status }: { status: IndexStatus }) {
+  const adding = useAddFolder();
+  const looked = status.stores.map((store) => store.path).join(" and ");
+  return (
+    <EmptyState
+      title="No stores found"
+      description={
+        <>
+          {looked
+            ? `Claudex History found no Claude Code or Codex sessions. It looked in ${looked}.`
+            : "Claudex History found no Claude Code or Codex sessions on this Mac."}
+          {adding.problem && (
+            <span className="session-list__problem" role="alert">
+              {" "}
+              {adding.problem}
+            </span>
+          )}
+        </>
+      }
+      action={
+        <Button disabled={adding.busy} onClick={() => void adding.add()}>
+          Add a folder
+        </Button>
       }
     />
   );

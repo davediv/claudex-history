@@ -7,6 +7,7 @@ import {
   type Unlisten,
 } from "./backend";
 import { BridgeError } from "./error";
+import type { FolderReport } from "./generated/FolderReport";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
 import type { ProjectSummary } from "./generated/ProjectSummary";
@@ -41,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   archiveEnabled: true,
   indexingPaused: false,
+  extraFolders: [],
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -78,7 +80,29 @@ type MockOptions = {
   settings?: Partial<Settings>;
   /** Serve this archive size by source id, in bytes, until it is purged. */
   archive?: Record<string, number>;
+  /** The folder the picker returns; null for a cancelled picker. */
+  pickedFolder?: string | null;
 };
+
+/** The folder the mock's picker returns unless a test gives its own. */
+export const MOCK_PICKED_FOLDER = "/Users/you/Backups/codex-rollouts";
+
+/**
+ * What the mock pretends a folder holds, by its name: a "missing" folder is
+ * not there; "claude" and "codex" in its name say whose sessions it holds.
+ */
+function mockFolder(path: string): FolderReport {
+  const name = path.toLowerCase();
+  return {
+    path,
+    state: name.includes("missing") ? "missing" : "found",
+    sources: name.includes("missing")
+      ? []
+      : (["claudeCode", "codex"] as const).filter((source) =>
+          name.includes(source === "claudeCode" ? "claude" : "codex"),
+        ),
+  };
+}
 
 /** The archive the mock serves: a plausible size for the corpus's sources. */
 const MOCK_ARCHIVE: Record<string, number> = {
@@ -376,6 +400,66 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         settingsFile: "/Users/you/.claude/settings.json",
         setting: "cleanupPeriodDays",
       }),
+
+    pickFolder: () =>
+      respond(
+        "pickFolder",
+        options.pickedFolder === undefined
+          ? MOCK_PICKED_FOLDER
+          : options.pickedFolder,
+      ),
+
+    extraFolders: () =>
+      respond("extraFolders", settings.extraFolders.map(mockFolder)),
+
+    async addFolder(path) {
+      if (settings.extraFolders.includes(path)) {
+        throw new BridgeError(
+          COMMANDS.addFolder,
+          `${path} is already in the list.`,
+        );
+      }
+      const added = mockFolder(path);
+      settings = {
+        ...settings,
+        extraFolders: [...settings.extraFolders, path],
+      };
+      emit("settings", settings);
+      // The run that follows reports the stores the folder holds.
+      status = {
+        ...status,
+        stores: [
+          ...status.stores,
+          ...added.sources.map((source) => ({
+            source,
+            name: source === "codex" ? "Codex" : "Claude Code",
+            path,
+            origin: "extraFolder" as const,
+            state: "found" as const,
+            sessions: 3,
+            problem: null,
+          })),
+        ],
+      };
+      emit("indexStatus", status);
+      return respond("addFolder", settings.extraFolders.map(mockFolder));
+    },
+
+    async removeFolder(path) {
+      settings = {
+        ...settings,
+        extraFolders: settings.extraFolders.filter((folder) => folder !== path),
+      };
+      emit("settings", settings);
+      status = {
+        ...status,
+        stores: status.stores.filter(
+          (store) => store.origin !== "extraFolder" || store.path !== path,
+        ),
+      };
+      emit("indexStatus", status);
+      return respond("removeFolder", settings.extraFolders.map(mockFolder));
+    },
 
     settings: () => respond("settings", settings),
 

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Manager, Runtime};
 
+use super::stores::extra_stores;
 use super::{
     Indexing, Memory, RunOptions, Store, UPDATE_INTERVAL, apply, index_run, send, set_status,
 };
@@ -171,9 +172,16 @@ impl<R: Runtime> Service<R> {
             }
             if full {
                 stores = (self.find_stores)();
-                watching.follow(&stores, &self.sender);
             }
-            let outcome = self.run(&mut index, &stores, &mut memory);
+            // The folders the person added are looked at on every run: one
+            // may have been added or removed, or gained its first session.
+            let extra = extra_folders(&index);
+            let all: Vec<&Store> = stores
+                .iter()
+                .chain(extra.iter().flat_map(|(_, stores)| stores))
+                .collect();
+            watching.follow(&all, extra.iter().map(|(folder, _)| folder), &self.sender);
+            let outcome = self.run(&mut index, &all, &mut memory);
             full = outcome.is_none_or(|(_, stopped)| stopped);
             due = outcome.and_then(|(next, _)| next);
         }
@@ -184,7 +192,7 @@ impl<R: Runtime> Service<R> {
     fn run(
         &self,
         index: &mut Index,
-        stores: &[Store],
+        stores: &[&Store],
         memory: &mut Memory,
     ) -> Option<(Option<Instant>, bool)> {
         set_status(&self.app, |status| {
@@ -228,15 +236,29 @@ struct Watching {
 }
 
 impl Watching {
-    /// Watches the session folders of `stores` that are there, telling
-    /// `signals` of each change; a folder that appears later is watched from
-    /// the next time every store is looked at.
-    fn follow(&mut self, stores: &[Store], signals: &Sender<Signal>) {
-        let folders: Vec<PathBuf> = stores
+    /// Watches the session folders of `stores`, and the folders the person
+    /// added in `extra` even while they hold no session, that are there,
+    /// telling `signals` of each change.
+    fn follow<'a>(
+        &mut self,
+        stores: &[&Store],
+        extra: impl Iterator<Item = &'a PathBuf>,
+        signals: &Sender<Signal>,
+    ) {
+        let mut folders: Vec<PathBuf> = stores
             .iter()
             .map(|store| store.reader.watched(&store.location.path))
+            .chain(extra.cloned())
             .filter(|folder| folder.is_dir())
             .collect();
+        folders.sort();
+        folders.dedup();
+        // A folder inside another watched one is watched with it.
+        let all = folders.clone();
+        folders.retain(|folder| {
+            !all.iter()
+                .any(|other| other != folder && folder.starts_with(other))
+        });
         if self.watcher.is_some() && folders == self.folders {
             return;
         }
@@ -266,6 +288,21 @@ impl Watching {
         self.watcher = Some(watcher);
         self.folders = folders;
     }
+}
+
+/// The folders the person added, each with the stores in it (D-67).
+fn extra_folders(index: &Index) -> Vec<(PathBuf, Vec<Store>)> {
+    index
+        .settings()
+        .map(|settings| settings.extra_folders)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|folder| {
+            let folder = PathBuf::from(folder);
+            let stores = extra_stores(&folder);
+            (folder, stores)
+        })
+        .collect()
 }
 
 /// Tells when the Mac slept: the wall clock goes on through sleep, the

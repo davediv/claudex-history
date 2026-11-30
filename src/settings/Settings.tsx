@@ -9,6 +9,7 @@ import { CloseIcon } from "../ui/icons";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { ArchiveSection } from "./ArchiveSection";
+import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
 import { useSettings } from "./useSettings";
 import "./settings.css";
@@ -201,6 +202,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </header>
         <div className="settings__body">
           <AppearanceSection />
+          <FoldersSection />
           <IndexingSection />
           <ArchiveSection />
         </div>

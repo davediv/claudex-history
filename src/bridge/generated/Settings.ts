@@ -18,4 +18,10 @@ archiveEnabled: boolean,
  * Whether indexing is paused: nothing is read until it is resumed
  * (D-94).
  */
-indexingPaused: boolean, };
+indexingPaused: boolean, 
+/**
+ * Folders the person added beside the stores, read and watched like
+ * them: backups, relocated stores, flat folders of session files
+ * (D-67).
+ */
+extraFolders: Array<string>, };

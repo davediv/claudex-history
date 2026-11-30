@@ -38,6 +38,10 @@ pub struct Settings {
     /// Whether indexing is paused: nothing is read until it is resumed
     /// (D-94).
     pub indexing_paused: bool,
+    /// Folders the person added beside the stores, read and watched like
+    /// them: backups, relocated stores, flat folders of session files
+    /// (D-67).
+    pub extra_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -46,6 +50,7 @@ impl Default for Settings {
             theme: Theme::default(),
             archive_enabled: true,
             indexing_paused: false,
+            extra_folders: Vec::new(),
         }
     }
 }
@@ -167,9 +172,15 @@ mod tests {
                 theme: Theme::System,
                 archive_enabled: false,
                 indexing_paused: true,
+                extra_folders: vec!["/backups/codex".into()],
             })
             .unwrap(),
-            json!({ "theme": "system", "archiveEnabled": false, "indexingPaused": true })
+            json!({
+                "theme": "system",
+                "archiveEnabled": false,
+                "indexingPaused": true,
+                "extraFolders": ["/backups/codex"]
+            })
         );
     }
 

@@ -39,6 +39,10 @@ export function createTauriBackend(): Backend {
     storage: () => call("storage"),
     purgeArchive: () => call("purgeArchive"),
     vendorRetention: () => call("vendorRetention"),
+    pickFolder: () => call("pickFolder"),
+    extraFolders: () => call("extraFolders"),
+    addFolder: (path) => call("addFolder", { path }),
+    removeFolder: (path) => call("removeFolder", { path }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     async openUrl(url) {

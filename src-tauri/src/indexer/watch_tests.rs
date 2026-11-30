@@ -236,7 +236,7 @@ fn a_rollout_compressed_or_moved_to_the_archived_folder_while_watched_stays_one_
     let mut run = |index: &mut Index| {
         index_run(
             index,
-            &corpus.stores(),
+            &corpus.stores().iter().collect::<Vec<_>>(),
             options,
             &mut memory,
             &|| false,
@@ -289,7 +289,7 @@ fn a_file_missing_for_less_than_the_grace_is_looked_for_again_before_anything_ch
     let mut run = |index: &mut Index| {
         index_run(
             index,
-            &corpus.stores(),
+            &corpus.stores().iter().collect::<Vec<_>>(),
             options,
             &mut memory,
             &|| false,

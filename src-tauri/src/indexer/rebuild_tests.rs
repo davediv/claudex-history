@@ -131,7 +131,7 @@ fn a_rebuild_cut_short_by_quitting_completes_at_the_next_launch() {
     let read = Cell::new(0);
     let outcome = index_run(
         &mut index,
-        &corpus.stores(),
+        &corpus.stores().iter().collect::<Vec<_>>(),
         RunOptions::IMMEDIATE,
         &mut Memory::default(),
         &|| {

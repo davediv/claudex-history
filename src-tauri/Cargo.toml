@@ -46,3 +46,4 @@ strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+rfd = { version = "0.17", default-features = false }

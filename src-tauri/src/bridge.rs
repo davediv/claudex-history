@@ -13,11 +13,12 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::archive::Archive;
+use crate::db::StoreOrigin;
 use crate::db::{
     DbError, FindHit, Index, Library, ProjectList, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, Theme, TranscriptPage,
 };
-use crate::indexer::stores::{self, Retention};
+use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
@@ -382,6 +383,120 @@ pub fn purge_archive<R: Runtime>(
     storage_in(&library, &data_dir.0)
 }
 
+/// Asks the person for a folder with the system's folder picker (D-67);
+/// `None` when they cancel.
+#[tauri::command(async)]
+pub fn pick_folder<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<String>> {
+    #[cfg(target_os = "macos")]
+    {
+        let (sender, picked) = std::sync::mpsc::channel();
+        // The picker belongs to the main thread.
+        app.run_on_main_thread(move || {
+            let folder = rfd::FileDialog::new()
+                .set_title("Add a folder of sessions")
+                .pick_folder();
+            let _ = sender.send(folder);
+        })
+        .map_err(|error| CommandError::new(format!("The folder picker failed: {error}")))?;
+        let folder = picked
+            .recv()
+            .map_err(|_| CommandError::new("The folder picker closed unexpectedly."))?;
+        Ok(folder.map(|folder| folder.to_string_lossy().into_owned()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err(CommandError::new(
+            "Picking a folder is not supported on this system yet.",
+        ))
+    }
+}
+
+/// The folders the person added (D-67), each with what it holds.
+#[tauri::command(async)]
+pub fn extra_folders(library: State<'_, Library>) -> CommandResult<Vec<FolderReport>> {
+    let settings = read_index(&library, Index::settings)?;
+    Ok(folder_reports(&settings))
+}
+
+fn folder_reports(settings: &Settings) -> Vec<FolderReport> {
+    settings
+        .extra_folders
+        .iter()
+        .map(|folder| stores::folder_report(std::path::Path::new(folder)))
+        .collect()
+}
+
+/// Adds the folder at `path` to those read and watched beside the stores
+/// (US-22, D-67): its sessions are indexed, those already known kept once
+/// (D-75). Returns every folder added. A folder that is not there, is
+/// already listed, or is a store already read is refused.
+#[tauri::command(async)]
+pub fn add_folder<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+    path: String,
+) -> CommandResult<Vec<FolderReport>> {
+    let folder =
+        crate::paths::folder_from(std::ffi::OsStr::new(&path), std::env::home_dir().as_deref())
+            .filter(|folder| folder.is_dir())
+            .ok_or_else(|| CommandError::new(format!("There is no folder at {path}.")))?;
+    let text = folder.to_string_lossy().into_owned();
+    if let Some(store) = indexing
+        .status()
+        .stores
+        .into_iter()
+        .find(|store| store.origin != StoreOrigin::ExtraFolder && store.path == text)
+    {
+        return Err(CommandError::new(format!(
+            "{text} is already read as the {} store.",
+            store.name
+        )));
+    }
+    let settings = write_index(&library, |index| {
+        let mut folders = index.settings()?.extra_folders;
+        if folders.contains(&text) {
+            return Err(DbError::InvalidSetting(format!(
+                "{text} is already in the list."
+            )));
+        }
+        folders.push(text);
+        index.update_settings(
+            serde_json::json!({ "extraFolders": folders })
+                .as_object()
+                .expect("an object"),
+        )
+    })?;
+    announce_settings(&app, &settings);
+    indexing.rescan();
+    Ok(folder_reports(&settings))
+}
+
+/// Takes the folder at `path` out of those read beside the stores. Its
+/// sessions have lost their source: kept, marked source deleted, while the
+/// archive is on (D-22). Returns the folders left.
+#[tauri::command(async)]
+pub fn remove_folder<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+    path: String,
+) -> CommandResult<Vec<FolderReport>> {
+    let settings = write_index(&library, |index| {
+        let mut folders = index.settings()?.extra_folders;
+        folders.retain(|folder| folder != &path);
+        index.update_settings(
+            serde_json::json!({ "extraFolders": folders })
+                .as_object()
+                .expect("an object"),
+        )
+    })?;
+    announce_settings(&app, &settings);
+    indexing.rescan();
+    Ok(folder_reports(&settings))
+}
+
 /// How long Claude Code keeps sessions, read from its settings file and
 /// never written (US-24, D-42, D-56): the file in the Claude Code store
 /// indexing found, or in `~/.claude` before it has.
@@ -616,7 +731,12 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
         assert_eq!(
             payload,
-            serde_json::json!({ "theme": "light", "archiveEnabled": true, "indexingPaused": false })
+            serde_json::json!({
+                "theme": "light",
+                "archiveEnabled": true,
+                "indexingPaused": false,
+                "extraFolders": []
+            })
         );
 
         let refused = update_settings(
@@ -673,6 +793,63 @@ mod tests {
             listed.total, 16,
             "the session only the archive kept is gone"
         );
+    }
+
+    #[test]
+    fn adding_and_removing_extra_folders_keeps_the_list_in_settings() {
+        let (data, index) = crate::test_support::temp_index();
+        let app = app(data.path().to_str().unwrap());
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        app.manage(Indexing::default());
+        let flat = tempfile::tempdir().unwrap();
+        let rollout = crate::test_support::fixtures()
+            .join("codex/sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+        std::fs::copy(&rollout, flat.path().join(rollout.file_name().unwrap())).unwrap();
+        let path = flat.path().to_string_lossy().into_owned();
+        let add = |path: &str| {
+            add_folder(
+                app.handle().clone(),
+                app.state::<Library>(),
+                app.state::<Indexing>(),
+                path.to_owned(),
+            )
+        };
+
+        let added = add(&path).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].sources, [crate::reader::codex::SOURCE]);
+        assert!(
+            add(&path)
+                .unwrap_err()
+                .message
+                .contains("already in the list")
+        );
+        assert!(
+            add("/no/such/folder")
+                .unwrap_err()
+                .message
+                .contains("no folder")
+        );
+        let empty = tempfile::tempdir().unwrap();
+        let reports = add(&empty.path().to_string_lossy()).unwrap();
+        assert!(reports[1].sources.is_empty(), "added, and reported empty");
+        assert_eq!(
+            settings(app.state::<Library>())
+                .unwrap()
+                .extra_folders
+                .len(),
+            2
+        );
+
+        let left = remove_folder(
+            app.handle().clone(),
+            app.state::<Library>(),
+            app.state::<Indexing>(),
+            path,
+        )
+        .unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(extra_folders(app.state::<Library>()).unwrap(), left);
     }
 
     #[test]

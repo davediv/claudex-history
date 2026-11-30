@@ -114,3 +114,39 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+.settings__row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.settings__folders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings__folder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+
+.settings__folder-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings__folder-state {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}

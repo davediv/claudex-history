@@ -210,6 +210,60 @@ fn settings_env(settings: &Path, name: &str) -> Option<String> {
     Some(settings.get("env")?.get(name)?.as_str()?.to_owned())
 }
 
+/// A reader for each source the app knows, as it reads a folder the person
+/// added rather than a store it found.
+fn readers() -> Vec<Box<dyn Reader>> {
+    vec![Box::new(ClaudeReader), Box::new(CodexReader::new(None))]
+}
+
+/// The stores in `folder`, a folder the person added (D-67): one for each
+/// source whose session files it holds, laid out as a store or flat; none
+/// when it holds none, or is not there.
+pub fn extra_stores(folder: &Path) -> Vec<Store> {
+    readers()
+        .into_iter()
+        .filter(|reader| reader.recognises(folder).unwrap_or(false))
+        .map(|reader| Store {
+            location: StoreLocation {
+                source: reader.source(),
+                path: folder.to_owned(),
+                origin: StoreOrigin::ExtraFolder,
+            },
+            reader,
+        })
+        .collect()
+}
+
+/// A folder the person added, as settings show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderReport {
+    /// The folder.
+    pub path: String,
+    /// Whether it is there.
+    pub state: StoreState,
+    /// The sources whose session files it holds; none when it holds none
+    /// that are recognised.
+    pub sources: Vec<Source>,
+}
+
+/// What `folder`, a folder the person added, holds.
+pub fn folder_report(folder: &Path) -> FolderReport {
+    FolderReport {
+        path: folder.to_string_lossy().into_owned(),
+        state: if folder.is_dir() {
+            StoreState::Found
+        } else {
+            StoreState::Missing
+        },
+        sources: extra_stores(folder)
+            .into_iter()
+            .map(|store| store.location.source)
+            .collect(),
+    }
+}
+
 /// How many days Claude Code keeps a session when its settings say nothing
 /// (D-42).
 pub const DEFAULT_RETENTION_DAYS: u32 = 30;
@@ -478,6 +532,48 @@ mod tests {
         assert_eq!(stores[0].origin, StoreOrigin::Default);
         assert_eq!(stores[1].path, home.path().join(".codex"));
         assert_eq!(stores[1].origin, StoreOrigin::Default);
+    }
+
+    #[test]
+    fn extra_folders_are_recognised_as_stores_or_flat_and_labelled_with_their_source() {
+        let codex = tempfile::tempdir().unwrap();
+        let rollouts = fixtures().join("codex/sessions/2026/11/24");
+        for entry in fs::read_dir(&rollouts).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), codex.path().join(entry.file_name())).unwrap();
+        }
+        let flat = folder_report(codex.path());
+        assert_eq!(flat.state, StoreState::Found);
+        assert_eq!(flat.sources, [codex::SOURCE], "a flat folder of rollouts");
+        let stores = extra_stores(codex.path());
+        assert_eq!(stores[0].location.origin, StoreOrigin::ExtraFolder);
+        assert_eq!(surveyed(&stores[0]).sessions, 3);
+
+        let claude = tempfile::tempdir().unwrap();
+        copy_tree(&fixtures().join("claude"), claude.path());
+        assert_eq!(
+            folder_report(claude.path()).sources,
+            [claude::SOURCE],
+            "a store copy"
+        );
+
+        // A flat folder of both sources' session files is both.
+        let project = fixtures().join("claude/projects/-tmp-claudex-fixtures-harbor-cli");
+        for entry in fs::read_dir(project).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), codex.path().join(entry.file_name())).unwrap();
+        }
+        assert_eq!(
+            folder_report(codex.path()).sources,
+            [claude::SOURCE, codex::SOURCE]
+        );
+
+        let empty = tempfile::tempdir().unwrap();
+        fs::write(empty.path().join("notes.txt"), "nothing here").unwrap();
+        let none = folder_report(empty.path());
+        assert_eq!((none.state, none.sources.len()), (StoreState::Found, 0));
+        let gone = folder_report(&empty.path().join("gone"));
+        assert_eq!((gone.state, gone.sources.len()), (StoreState::Missing, 0));
     }
 
     #[test]

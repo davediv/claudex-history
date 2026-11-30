@@ -83,7 +83,11 @@ pub fn run() {
             bridge::rebuild_index,
             bridge::storage,
             bridge::purge_archive,
-            bridge::vendor_retention
+            bridge::vendor_retention,
+            bridge::pick_folder,
+            bridge::extra_folders,
+            bridge::add_folder,
+            bridge::remove_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

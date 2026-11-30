@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BackendContext } from "../bridge";
 import type { Settings } from "../bridge/generated/Settings";
-import { createMockBackend, type MockBackend } from "../bridge/mock";
+import {
+  createMockBackend,
+  DEFAULT_SETTINGS,
+  type MockBackend,
+} from "../bridge/mock";
 import { AppShell } from "../shell/AppShell";
 import { cachedTheme } from "./theme";
 
@@ -136,11 +140,7 @@ describe("the settings screen", () => {
     const backend = renderShell();
     await waitFor(() => expect(theme()).toBe("dark"));
     act(() =>
-      backend.emit("settings", {
-        theme: "light",
-        archiveEnabled: true,
-        indexingPaused: false,
-      }),
+      backend.emit("settings", { ...DEFAULT_SETTINGS, theme: "light" }),
     );
     expect(theme()).toBe("light");
   });

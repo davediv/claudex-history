@@ -1,5 +1,6 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { FindHit } from "./generated/FindHit";
+import type { FolderReport } from "./generated/FolderReport";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
@@ -139,6 +140,25 @@ export interface Backend {
    */
   vendorRetention(): Promise<Retention>;
 
+  /** Asks for a folder with the system's picker; null when cancelled. */
+  pickFolder(): Promise<string | null>;
+
+  /** The folders the person added beside the stores, with what each holds. */
+  extraFolders(): Promise<FolderReport[]>;
+
+  /**
+   * Adds the folder at `path` to those read and watched beside the stores,
+   * and returns every folder added. A missing folder, one already listed, or
+   * a store already read is refused.
+   */
+  addFolder(path: string): Promise<FolderReport[]>;
+
+  /**
+   * Takes the folder at `path` out of those read; its sessions are kept,
+   * marked source deleted, while the archive is on. Returns those left.
+   */
+  removeFolder(path: string): Promise<FolderReport[]>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -181,6 +201,10 @@ export const COMMANDS: Record<Command, string> = {
   storage: "storage",
   purgeArchive: "purge_archive",
   vendorRetention: "vendor_retention",
+  pickFolder: "pick_folder",
+  extraFolders: "extra_folders",
+  addFolder: "add_folder",
+  removeFolder: "remove_folder",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

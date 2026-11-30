@@ -32,6 +32,8 @@
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
+mod folders_tests;
+#[cfg(test)]
 mod rebuild_tests;
 pub mod stores;
 #[cfg(test)]
@@ -184,7 +186,7 @@ pub fn index_stores(
 ) -> Result<IndexSummary, DbError> {
     index_run(
         index,
-        stores,
+        &stores.iter().collect::<Vec<_>>(),
         RunOptions::IMMEDIATE,
         &mut Memory::default(),
         &|| false,
@@ -198,7 +200,7 @@ pub fn index_stores(
 /// stopping between sessions once `stop` says so.
 pub fn index_run(
     index: &mut Index,
-    stores: &[Store],
+    stores: &[&Store],
     options: RunOptions,
     memory: &mut Memory,
     stop: &dyn Fn() -> bool,
@@ -254,7 +256,8 @@ pub fn index_run(
         .filter_map(|(source, sessions)| {
             let store = stores
                 .iter()
-                .find(|store| &store.location.source == source)?;
+                .find(|store| &store.location.source == source)
+                .copied()?;
             Some(
                 sessions
                     .iter()

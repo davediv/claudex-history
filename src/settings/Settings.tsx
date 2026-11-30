@@ -7,8 +7,10 @@ import {
   useState,
 } from "react";
 
+import { useBackend } from "../bridge";
 import type { Theme } from "../bridge/generated/Theme";
-import { IconButton } from "../ui/Button";
+import { useIndexStatus } from "../shell/useIndexStatus";
+import { Button, IconButton } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
 import { Segmented } from "../ui/Segmented";
@@ -109,12 +111,50 @@ function IndexingSection() {
           }}
         />
       </SettingRow>
+      <RebuildRow />
       {problem && (
         <NoticeBanner tone="error" title="Indexing could not be paused">
           {problem}
         </NoticeBanner>
       )}
     </SettingsSection>
+  );
+}
+
+/** Rebuilds the index, and says so while it runs (D-93). */
+function RebuildRow() {
+  const backend = useBackend();
+  const status = useIndexStatus();
+  const [state, setState] = useState<
+    { step: "idle" | "asked" } | { step: "failed"; message: string }
+  >({ step: "idle" });
+  const running = status?.running ?? false;
+  return (
+    <>
+      <SettingRow
+        label="Rebuild index"
+        description="Reads every session again, from its store or its archive copy. The library stays usable meanwhile, and your settings, stars and tags are kept."
+      >
+        <Button
+          disabled={state.step === "asked" && running}
+          onClick={() => {
+            setState({ step: "asked" });
+            backend
+              .rebuildIndex()
+              .catch((error: Error) =>
+                setState({ step: "failed", message: error.message }),
+              );
+          }}
+        >
+          {state.step === "asked" && running ? "Rebuilding…" : "Rebuild index"}
+        </Button>
+      </SettingRow>
+      {state.step === "failed" && (
+        <NoticeBanner tone="error" title="The index could not be rebuilt">
+          {state.message}
+        </NoticeBanner>
+      )}
+    </>
   );
 }
 

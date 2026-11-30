@@ -237,6 +237,9 @@ pub struct ReadState {
     /// The file its archive copy was made from, as it was then; `None`
     /// while it has no copy.
     pub archived: Option<FileStamp>,
+    /// The version of the reader that last read it; `None` once a rebuild
+    /// asked for it to be read again.
+    pub reader_version: Option<u32>,
     /// Where the next read of that file resumes.
     pub position: Position,
     /// The records its reads so far could not read.
@@ -272,6 +275,24 @@ pub struct RecordedRead<'a> {
     /// Whether this read started over, so the messages stored before it are
     /// replaced rather than added to.
     pub replace: bool,
+    /// The version of the reader that read it.
+    pub reader_version: u32,
+}
+
+/// A read of a session whose source was deleted, from its archive copy (see
+/// [`Index::record_archive_read`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ArchiveRead<'a> {
+    /// The session's row.
+    pub row_id: i64,
+    /// The session as the copy shows it.
+    pub session: &'a Session,
+    /// Every message the copy holds.
+    pub messages: &'a [Message],
+    /// The records the read could not read.
+    pub report: ReadReport,
+    /// The version of the reader that read it.
+    pub reader_version: u32,
 }
 
 /// The index as the app holds it: open, or unavailable with the reason the
@@ -337,6 +358,12 @@ impl Index {
         migrations::migrate(&mut conn, now_ms())?;
         let folder = path.parent().map(Path::to_owned).unwrap_or_default();
         Ok(Self { conn, folder })
+    }
+
+    /// The index's connection, for tests that reach past its methods.
+    #[cfg(test)]
+    pub fn conn_for_tests(&self) -> &Connection {
+        &self.conn
     }
 
     /// The folder the index is in: the app's data folder.
@@ -503,7 +530,7 @@ impl Index {
         let mut statement = self.conn.prepare_cached(
             "SELECT session_id, id, file_path, file_size, file_modified, read_offset,
                 next_order, unrecognised_count, malformed_count, state, archived_path,
-                archived_size, archived_modified
+                archived_size, archived_modified, reader_version
             FROM sessions WHERE source = ?1",
         )?;
         let states = statement
@@ -513,6 +540,7 @@ impl Index {
                     state: from_text(row.get(9)?)?,
                     file: file_stamp(row, 2)?,
                     archived: file_stamp(row, 10)?,
+                    reader_version: row.get(13)?,
                     position: Position {
                         offset: row.get(5)?,
                         next_order: row.get(6)?,
@@ -577,7 +605,8 @@ impl Index {
         tx.prepare_cached(
             "UPDATE sessions SET store_id = ?2, file_path = ?3, file_size = ?4,
                 file_modified = ?5, read_offset = ?6, next_order = ?7,
-                unrecognised_count = ?8, malformed_count = ?9
+                unrecognised_count = ?8, malformed_count = ?9, reader_version = ?10,
+                read_problem = NULL
             WHERE id = ?1",
         )?
         .execute(params![
@@ -590,9 +619,63 @@ impl Index {
             read.position.next_order,
             read.report.unrecognised,
             read.report.malformed,
+            read.reader_version,
         ])?;
         tx.commit()?;
         Ok(row_id)
+    }
+
+    /// Records a read of a session whose source was deleted from its archive
+    /// copy, in one transaction: the session and its messages replace what
+    /// was stored, and it stays marked source deleted. Where its file was is
+    /// kept as it was.
+    pub fn record_archive_read(&mut self, read: &ArchiveRead<'_>) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        upsert_session(&tx, read.session, SessionState::SourceDeleted)?;
+        tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
+            .execute([read.row_id])?;
+        insert_messages(&tx, read.row_id, read.messages)?;
+        tx.prepare_cached(
+            "UPDATE sessions SET unrecognised_count = ?2, malformed_count = ?3,
+                reader_version = ?4, read_problem = NULL
+            WHERE id = ?1",
+        )?
+        .execute(params![
+            read.row_id,
+            read.report.unrecognised,
+            read.report.malformed,
+            read.reader_version,
+        ])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records that the session at `row_id` could not be read again by the
+    /// reader at `reader_version`, and why: it keeps what was stored, and
+    /// is not tried again until a newer reader or a rebuild.
+    pub fn record_read_problem(
+        &self,
+        row_id: i64,
+        problem: &str,
+        reader_version: u32,
+    ) -> Result<(), DbError> {
+        self.conn
+            .prepare_cached(
+                "UPDATE sessions SET read_problem = ?2, reader_version = ?3 WHERE id = ?1",
+            )?
+            .execute(params![row_id, problem, reader_version])?;
+        Ok(())
+    }
+
+    /// Asks for every session to be read again from the start, from its
+    /// source or its archive copy: what a rebuild does (NFR-10). The request
+    /// is kept in the index, so a rebuild cut short by quitting goes on at
+    /// the next launch. The person's own data is not touched.
+    pub fn reread_all(&self) -> Result<(), DbError> {
+        self.conn
+            .prepare_cached("UPDATE sessions SET reader_version = NULL")?
+            .execute([])?;
+        Ok(())
     }
 
     /// A session's messages, in order.

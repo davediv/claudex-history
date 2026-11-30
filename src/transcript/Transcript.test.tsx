@@ -80,6 +80,23 @@ async function untilShown(): Promise<HTMLElement[]> {
 }
 
 describe("a transcript", () => {
+  it("says when a session could not be read again, and shows what it held", async () => {
+    const backend = createMockBackend();
+    const detail = backend.sessionDetail.bind(backend);
+    backend.sessionDetail = async (source, id) => ({
+      ...(await detail(source, id)),
+      readProblem: "Its archive copy could not be read: unexpected end.",
+    });
+    renderTranscript(MAIN, backend);
+    expect(
+      await screen.findByText("This session could not be read again"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Its archive copy could not be read: unexpected end\./),
+    ).toBeTruthy();
+    expect((await untilShown()).length).toBeGreaterThan(0);
+  });
+
   it("marks a session whose source was deleted in its header", async () => {
     const library = mockData.library.map((row) =>
       row.id === MAIN ? { ...row, state: "sourceDeleted" as const } : row,

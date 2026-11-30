@@ -67,6 +67,14 @@ pub trait Reader: Send + Sync {
         None
     }
 
+    /// The version of what this reader understands of its format, raised
+    /// whenever a new version reads more of it: a session an older version
+    /// read is read again, from its source or its archive copy, without the
+    /// person asking (D-50, D-93).
+    fn version(&self) -> u32 {
+        1
+    }
+
     /// The folder under the store or extra folder `store` whose changes mean
     /// its sessions changed: the app watches it (D-94). The whole folder by
     /// default.

@@ -36,6 +36,9 @@ pub struct SessionDetail {
     /// Where its original file stands: a session whose source was deleted
     /// is read from the archive, and marked so (D-22).
     pub state: SessionState,
+    /// Why it could not be read again, such as an archive copy that cannot
+    /// be unpacked; what was read before is shown meanwhile.
+    pub read_problem: Option<String>,
 }
 
 /// One message of a transcript page.
@@ -92,15 +95,16 @@ impl Index {
         let Some(stored) = self.session(source, id)? else {
             return Ok(None);
         };
-        let (project, unrecognised, malformed) = self
+        let (project, unrecognised, malformed, read_problem) = self
             .conn
             .prepare_cached(
-                "SELECT projects.name, sessions.unrecognised_count, sessions.malformed_count
+                "SELECT projects.name, sessions.unrecognised_count, sessions.malformed_count,
+                    sessions.read_problem
                 FROM sessions LEFT JOIN projects ON projects.id = sessions.project_id
                 WHERE sessions.id = ?1",
             )?
             .query_row([stored.row_id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })?;
         let (session, state) = (stored.session, stored.state);
         Ok(Some(SessionDetail {
@@ -113,6 +117,7 @@ impl Index {
             unrecognised,
             malformed,
             state,
+            read_problem,
         }))
     }
 

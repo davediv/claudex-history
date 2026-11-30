@@ -79,7 +79,8 @@ pub fn run() {
             bridge::subagents,
             bridge::transcript_find,
             bridge::settings,
-            bridge::update_settings
+            bridge::update_settings,
+            bridge::rebuild_index
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

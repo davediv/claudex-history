@@ -35,6 +35,7 @@ export function createTauriBackend(): Backend {
       call("transcriptFind", { source, id, context, query }),
     transcriptMessage: (source, id, order) =>
       call("transcriptMessage", { source, id, order }),
+    rebuildIndex: () => call("rebuildIndex"),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     async openUrl(url) {

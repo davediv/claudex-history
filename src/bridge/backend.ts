@@ -112,6 +112,13 @@ export interface Backend {
     order: number,
   ): Promise<Message>;
 
+  /**
+   * Rebuilds the index: every session is read again from its store or, once
+   * its source is deleted, its archive copy, while the library stays usable.
+   * The person's own data is kept. Progress shows in `indexStatus`.
+   */
+  rebuildIndex(): Promise<void>;
+
   /** Every setting, each at its stored value or its default. */
   settings(): Promise<Settings>;
 
@@ -150,6 +157,7 @@ export const COMMANDS: Record<Command, string> = {
   unrecognisedRecords: "unrecognised_records",
   subagents: "subagents",
   transcriptFind: "transcript_find",
+  rebuildIndex: "rebuild_index",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

@@ -55,6 +55,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "archive copies",
         sql: include_str!("schema/0008_archive.sql"),
     },
+    Migration {
+        version: 9,
+        name: "reader versions",
+        sql: include_str!("schema/0009_rebuild.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

@@ -213,6 +213,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         unrecognised: records.length - malformed,
         malformed,
         state: row?.state ?? "sourcePresent",
+        readProblem: null,
       });
     },
 
@@ -310,6 +311,23 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         );
       }
       return respond("transcriptMessage", message);
+    },
+
+    async rebuildIndex() {
+      await respond("rebuildIndex", undefined);
+      // Every session is read again: a run from none to all of them.
+      const total = library().length;
+      const progress = { job: "index", done: 0, total };
+      status = { ...status, running: true, progress };
+      emit("indexStatus", status);
+      setTimeout(() => {
+        status = {
+          ...status,
+          running: false,
+          progress: { ...progress, done: total },
+        };
+        emit("indexStatus", status);
+      }, 600);
     },
 
     settings: () => respond("settings", settings),

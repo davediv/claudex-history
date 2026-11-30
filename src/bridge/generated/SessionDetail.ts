@@ -42,4 +42,9 @@ malformed: number,
  * Where its original file stands: a session whose source was deleted
  * is read from the archive, and marked so (D-22).
  */
-state: SessionState, };
+state: SessionState, 
+/**
+ * Why it could not be read again, such as an archive copy that cannot
+ * be unpacked; what was read before is shown meanwhile.
+ */
+readProblem: string | null, };

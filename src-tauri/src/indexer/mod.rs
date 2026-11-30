@@ -11,6 +11,11 @@
 //! - anything else (new, moved, shrunk, a compressed file rewritten): read
 //!   from the start, replacing what was stored.
 //!
+//! A session last read by an older version of its reader than the one at
+//! hand is read again from the start, as is every session after a rebuild
+//! asks for it (`Index::reread_all`): from its file, or, once its source is
+//! deleted, from its archive copy (D-50, D-93, NFR-10).
+//!
 //! As it goes, a run puts each session it reads into its project
 //! (`projects.rs`) when its folder is there, so the sidebar fills with the
 //! list, and the rest once every session is read (D-95).
@@ -26,6 +31,8 @@
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod rebuild_tests;
 pub mod stores;
 #[cfg(test)]
 mod tests;
@@ -44,7 +51,9 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::archive::Archive;
 use crate::bridge::{self, CoreEvent, Progress};
-use crate::db::{DbError, FileStamp, Index, ReadState, RecordedRead, SessionState, Settings};
+use crate::db::{
+    ArchiveRead, DbError, FileStamp, Index, ReadState, RecordedRead, SessionState, Settings,
+};
 use crate::model::{MessageKind, Source};
 use crate::projects::Resolver;
 use crate::reader::{self, Position, ReadError, Reader, SessionFile, SessionRead};
@@ -200,6 +209,8 @@ pub fn index_run(
     if let Err(error) = archive.clean_partials() {
         eprintln!("Claudex History: the archive could not be tidied: {error}");
     }
+    // Copies a run that ended abruptly left unpacked.
+    let _ = std::fs::remove_dir_all(index.data_dir().join(UNPACKED));
     let mut reports = Vec::with_capacity(stores.len());
     let mut store_rows = Vec::with_capacity(stores.len());
     let mut found: Vec<(usize, SessionFile)> = Vec::new();
@@ -236,9 +247,30 @@ pub fn index_run(
         }
     }
 
-    let total = files.len() as u64;
+    // Sessions whose source is gone, to read again from their archive
+    // copies: those an older reader read, or a rebuild asked for.
+    let rereads: Vec<(&Store, &String, &ReadState)> = states
+        .iter()
+        .filter_map(|(source, sessions)| {
+            let store = stores
+                .iter()
+                .find(|store| &store.location.source == source)?;
+            Some(
+                sessions
+                    .iter()
+                    .filter(move |(_, state)| {
+                        state.state == SessionState::SourceDeleted
+                            && !read_by(state, store.reader.as_ref())
+                    })
+                    .map(move |(id, state)| (store, id, state)),
+            )
+        })
+        .flatten()
+        .collect();
+
+    let total = (files.len() + rereads.len()) as u64;
     let mut summary = IndexSummary {
-        sessions: total,
+        sessions: files.len() as u64,
         ..IndexSummary::default()
     };
     update(Update::Progress {
@@ -289,6 +321,22 @@ pub fn index_run(
             && let Some(due) = archive_file(index, &archive, options, store, file, row, state)?
         {
             next = earliest(next, due);
+        }
+        update(Update::Progress {
+            done,
+            total,
+            written: summary.read + summary.resumed,
+        });
+    }
+    for ((store, id, state), done) in rereads.into_iter().zip(files.len() as u64 + 1..) {
+        if stopped || stop() {
+            stopped = true;
+            break;
+        }
+        if reread_from_archive(index, &archive, store.reader.as_ref(), id, state)? {
+            summary.read += 1;
+        } else {
+            summary.failed += 1;
         }
         update(Update::Progress {
             done,
@@ -419,6 +467,9 @@ fn index_file(
     state: Option<&ReadState>,
 ) -> Result<Outcome, DbError> {
     let stamp = FileStamp::of(file);
+    // A session an older reader read, or one a rebuild asked for, is read
+    // again whole.
+    let state = state.filter(|state| read_by(state, store.reader.as_ref()));
     if let Some(state) = state
         && state.file.as_ref() == Some(&stamp)
     {
@@ -457,11 +508,99 @@ fn index_file(
         position: read.position,
         report,
         replace: resume.is_none(),
+        reader_version: store.reader.version(),
     })?;
     Ok(match resume {
         Some(_) => Outcome::Resumed(row),
         None => Outcome::Read(row),
     })
+}
+
+/// Whether the session `state` describes was last read by `reader` as it
+/// is now, so it needs no reading again but for what its file gained.
+fn read_by(state: &ReadState, reader: &dyn Reader) -> bool {
+    state.reader_version == Some(reader.version())
+}
+
+/// Reads the session `id`, whose source is gone, again from its archive
+/// copy with `reader`, keeping the titles its source kept outside its file
+/// when the copy has none. A copy that cannot be read leaves the session as
+/// it was, with the reason recorded for its transcript to show. Whether it
+/// was read.
+fn reread_from_archive(
+    index: &mut Index,
+    archive: &Archive,
+    reader: &dyn Reader,
+    id: &str,
+    state: &ReadState,
+) -> Result<bool, DbError> {
+    let source = reader.source();
+    let unpacked = Unpacked::new(index.data_dir());
+    let read = archive
+        .extract(&source, id, unpacked.path())
+        .map_err(|error| error.to_string())
+        .and_then(|paths| {
+            let transcript = paths
+                .into_iter()
+                .next()
+                .ok_or_else(|| "it holds no file".to_owned())?;
+            let compressed = transcript.extension().is_some_and(|ext| ext == "zst");
+            SessionFile::stat(source.clone(), id, transcript, compressed)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "it holds no transcript".to_owned())
+        })
+        .and_then(|file| {
+            reader::read(reader, &file, Position::START).map_err(|error| error.to_string())
+        });
+    let mut read = match read {
+        Ok(read) => read,
+        Err(problem) => {
+            let problem = format!("Its archive copy could not be read: {problem}");
+            index.record_read_problem(state.row_id, &problem, reader.version())?;
+            return Ok(false);
+        }
+    };
+    if let Some(stored) = index.session(&source, id)? {
+        let titles = &mut read.session.titles;
+        titles.custom = titles.custom.take().or(stored.session.titles.custom);
+        titles.generated = titles.generated.take().or(stored.session.titles.generated);
+    }
+    index.record_archive_read(&ArchiveRead {
+        row_id: state.row_id,
+        session: &read.session,
+        messages: &read.messages,
+        report: read.report,
+        reader_version: reader.version(),
+    })?;
+    Ok(true)
+}
+
+/// A folder in the data folder an archive copy is unpacked into to be read,
+/// deleted with it.
+struct Unpacked(PathBuf);
+
+/// The data folder's folder for unpacked copies.
+const UNPACKED: &str = "unpacked";
+
+impl Unpacked {
+    fn new(data_dir: &std::path::Path) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(data_dir.join(UNPACKED).join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Reads `file` on from where `resume` stopped, or from the start without

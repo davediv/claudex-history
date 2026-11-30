@@ -165,6 +165,23 @@ describe("the settings screen", () => {
     );
   });
 
+  it("rebuilds the index, which the library follows while it runs", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await openSettings();
+    await user.click(screen.getByRole("button", { name: "Rebuild index" }));
+    expect(
+      await screen.findByRole("button", { name: "Rebuilding…" }),
+    ).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(
+      await screen.findByRole("progressbar", { name: /Indexing sessions/ }),
+    ).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull(), {
+      timeout: 2_000,
+    });
+  });
+
   it("says when a choice could not be saved, and keeps the theme", async () => {
     const user = userEvent.setup();
     const backend = renderShell();

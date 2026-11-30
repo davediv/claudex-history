@@ -155,6 +155,16 @@ export function Transcript({ source, id, openedAt }: TranscriptProps) {
           focusRequest={find.focusRequest}
         />
       )}
+      {detail?.readProblem && (
+        <div className="transcript__notice">
+          <NoticeBanner
+            tone="warning"
+            title="This session could not be read again"
+          >
+            {detail.readProblem} It shows what was read before.
+          </NoticeBanner>
+        </div>
+      )}
       {detail && detail.unrecognised + detail.malformed > 0 && (
         <UnreadNotice detail={detail} />
       )}

@@ -242,6 +242,21 @@ pub fn transcript_find(
     .ok_or_else(not_indexed)
 }
 
+/// Rebuilds the index: every session is read again from the start, from its
+/// store or, once its source is deleted, from its archive copy, while the
+/// library stays usable with what it holds (NFR-10, D-93). The person's own
+/// data is kept. It goes on across a relaunch until done, and pauses with
+/// indexing.
+#[tauri::command(async)]
+pub fn rebuild_index(
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+) -> CommandResult<()> {
+    read_index(&library, Index::reread_all)?;
+    indexing.rescan();
+    Ok(())
+}
+
 /// Every setting, each at its stored value or its default (US-43).
 #[tauri::command(async)]
 pub fn settings(library: State<'_, Library>) -> CommandResult<Settings> {

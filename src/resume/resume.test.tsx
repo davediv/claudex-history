@@ -107,6 +107,80 @@ describe("resuming from the transcript header", () => {
   });
 });
 
+describe("opening in the desktop app", () => {
+  it("asks the vendor's desktop app from the menu beside Resume", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    const openInDesktop = vi.spyOn(backend, "openInDesktop");
+    renderShell(backend);
+    const group = await openTranscript(user);
+    await user.click(
+      within(group).getByRole("button", { name: "More ways to resume" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Open in desktop app" }),
+    );
+    expect(openInDesktop).toHaveBeenCalledWith("claudeCode", MAIN);
+    expect(
+      await screen.findByText("Asked the Claude desktop app to open it."),
+    ).toBeTruthy();
+  });
+
+  it("names what is missing when the route is unavailable", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    const missing =
+      "The Claude Code CLI (claude) was not found, and it is what asks the Claude desktop app to open a session. Install Claude Code, or add it to your PATH.";
+    backend.fail("openInDesktop", missing);
+    renderShell(backend);
+    const group = await openTranscript(user);
+    await user.click(
+      within(group).getByRole("button", { name: "More ways to resume" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Open in desktop app" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(missing);
+  });
+
+  it("is off, with the reason, when only the archive copy is left", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ library: withMainDeleted() });
+    const openInDesktop = vi.spyOn(backend, "openInDesktop");
+    renderShell(backend);
+    const group = await openTranscript(user);
+    await user.click(
+      within(group).getByRole("button", { name: "More ways to resume" }),
+    );
+    const item = screen.getByRole("menuitem", { name: "Open in desktop app" });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.getAttribute("title")).toContain("Its source file is gone");
+    await user.click(item);
+    expect(openInDesktop).not.toHaveBeenCalled();
+  });
+
+  it("is in a list row's menu too", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    const openInDesktop = vi.spyOn(backend, "openInDesktop");
+    renderShell(backend);
+    fireEvent.contextMenu(await untilListed("Tune search ranking"), {
+      clientX: 40,
+      clientY: 80,
+    });
+    await user.click(
+      screen.getByRole("menuitem", { name: "Open in desktop app" }),
+    );
+    expect(openInDesktop).toHaveBeenCalledWith(
+      "codex",
+      "c0de0000-0000-7000-8000-000000000001",
+    );
+    expect(
+      await screen.findByText("Asked the Codex desktop app to open it."),
+    ).toBeTruthy();
+  });
+});
+
 describe("resuming from the list", () => {
   it("offers Resume and Copy resume command in a row's menu", async () => {
     const user = userEvent.setup();

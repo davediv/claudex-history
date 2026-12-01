@@ -515,6 +515,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return respond("resumeSession", undefined);
     },
 
+    async openInDesktop(source, id) {
+      resumable("openInDesktop", source, id);
+      return respond("openInDesktop", undefined);
+    },
+
     async resumeCommand(source, id) {
       const row = resumable("resumeCommand", source, id);
       const folder = shellWord(row.folder ?? MOCK_HOME);

@@ -14,8 +14,8 @@ type ResumeButtonProps = {
 
 /**
  * Resume, which opens the chosen terminal on the session (US-27), and the
- * menu beside it, which copies the command that resumes it from anywhere
- * (US-29). A session that cannot be resumed keeps both reachable, so they
+ * menu beside it, which opens it in the vendor's desktop app (US-28) or
+ * copies the command that resumes it from anywhere (US-29). A session that cannot be resumed keeps both reachable, so they
  * say why (D-82).
  */
 export function ResumeButton({ session, actions }: ResumeButtonProps) {
@@ -55,6 +55,11 @@ export function ResumeButton({ session, actions }: ResumeButtonProps) {
           at={menu}
           label="More ways to resume"
           items={[
+            {
+              label: "Open in desktop app",
+              disabled: blocked,
+              onSelect: () => void actions.openInDesktop(session),
+            },
             {
               label: "Copy command",
               disabled: blocked,

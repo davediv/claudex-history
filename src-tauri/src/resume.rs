@@ -112,39 +112,19 @@ impl Plan {
 }
 
 /// How `stored` resumes, its folder looked up under `home`; or why it
-/// cannot: its source file is gone, so only the archive copy is left (D-82),
-/// or it is a Claude Code subagent, which resumes with the session that
-/// started it.
+/// cannot (see [`resumable`]).
 pub fn plan(stored: &StoredSession, home: &Path) -> Result<Plan, String> {
-    let session = &stored.session;
-    let tool = tool_name(&session.source)?;
-    if stored.state != SessionState::SourcePresent {
-        return Err(format!(
-            "Its source file is gone, so {tool} cannot resume it: only the archive copy is left."
-        ));
-    }
-    let folder = session
-        .folder
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_dir())
-        .unwrap_or_else(|| home.to_owned());
-    let words = match session.source.id() {
-        "claudeCode" if session.kind == SessionKind::Subagent => {
-            return Err(
-                "A Claude Code subagent cannot be resumed on its own: resume the session that started it."
-                    .into(),
-            );
-        }
-        "claudeCode" => vec!["claude".to_owned(), "--resume".into(), session.id.clone()],
-        "codex" => vec![
+    let folder = resumable(stored, home)?;
+    let id = stored.session.id.clone();
+    let words = match stored.session.source.id() {
+        "claudeCode" => vec!["claude".to_owned(), "--resume".into(), id],
+        _ => vec![
             "codex".to_owned(),
             "resume".into(),
             "-C".into(),
             folder.to_string_lossy().into_owned(),
-            session.id.clone(),
+            id,
         ],
-        _ => unreachable!("tool_name knows only these sources"),
     };
     Ok(Plan {
         folder,
@@ -154,6 +134,211 @@ pub fn plan(stored: &StoredSession, home: &Path) -> Result<Plan, String> {
             .collect::<Vec<_>>()
             .join(" "),
     })
+}
+
+/// The folder `stored` resumes in — its own, or `home` once that is gone
+/// (D-82) — or why its tool cannot resume it: its source file is gone, so
+/// only the archive copy is left (D-82), or it is a Claude Code subagent,
+/// which resumes with the session that started it.
+fn resumable(stored: &StoredSession, home: &Path) -> Result<PathBuf, String> {
+    let session = &stored.session;
+    let tool = tool_name(&session.source)?;
+    if stored.state != SessionState::SourcePresent {
+        return Err(format!(
+            "Its source file is gone, so {tool} cannot resume it: only the archive copy is left."
+        ));
+    }
+    if session.source.id() == "claudeCode" && session.kind == SessionKind::Subagent {
+        return Err(
+            "A Claude Code subagent cannot be resumed on its own: resume the session that started it."
+                .into(),
+        );
+    }
+    Ok(session
+        .folder
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_dir())
+        .unwrap_or_else(|| home.to_owned()))
+}
+
+/// How the vendor's desktop app is asked to open a session (US-28): each
+/// vendor's own route, the session id always one argument of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopRoute {
+    /// `claude --desktop --resume <id>`, run with the CLI at `cli` from the
+    /// session's folder (D-44).
+    Claude {
+        cli: PathBuf,
+        folder: PathBuf,
+        id: String,
+    },
+    /// The `codex://threads/<id>` link, handed to macOS to open (D-49).
+    Codex { link: String },
+}
+
+impl DesktopRoute {
+    /// The process that takes the route: never a shell.
+    pub fn command(&self) -> Command {
+        match self {
+            Self::Claude { cli, folder, id } => {
+                let mut claude = Command::new(cli);
+                claude
+                    .args(["--desktop", "--resume"])
+                    .arg(id)
+                    .current_dir(folder);
+                claude
+            }
+            Self::Codex { link } => {
+                let mut open = Command::new("open");
+                open.arg(link);
+                open
+            }
+        }
+    }
+
+    /// The desktop app it asks.
+    fn app(&self) -> &'static str {
+        match self {
+            Self::Claude { .. } => "the Claude desktop app",
+            Self::Codex { .. } => "the Codex desktop app",
+        }
+    }
+}
+
+/// How `stored` opens in its vendor's desktop app, the Claude Code CLI found
+/// in `search`; or why it cannot, as for Resume, or because the CLI is
+/// missing.
+pub fn desktop_route(
+    stored: &StoredSession,
+    home: &Path,
+    search: &[PathBuf],
+) -> Result<DesktopRoute, String> {
+    let folder = resumable(stored, home)?;
+    let id = stored.session.id.clone();
+    if stored.session.source.id() == "codex" {
+        return Ok(DesktopRoute::Codex {
+            link: format!("codex://threads/{}", link_segment(&id)),
+        });
+    }
+    let cli = search
+        .iter()
+        .map(|folder| folder.join("claude"))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            "The Claude Code CLI (claude) was not found, and it is what asks the Claude desktop \
+             app to open a session. Install Claude Code, or add it to your PATH."
+                .to_owned()
+        })?;
+    Ok(DesktopRoute::Claude { cli, folder, id })
+}
+
+/// The folders the Claude Code CLI is looked for in: the app's `PATH`, then
+/// where its installers put it, as an app opened from the Finder does not
+/// inherit the login shell's `PATH`.
+pub fn cli_search_path(home: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    folders.extend([
+        home.join(".local/bin"),
+        home.join(".claude/local"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    folders
+}
+
+/// `id` as one segment of a link's path: every byte but letters, digits,
+/// `-`, `.`, `_` and `~` percent-encoded, so it can add nothing to the link.
+fn link_segment(id: &str) -> String {
+    id.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// How long the desktop route is waited for before it is taken to have
+/// handed over: `claude --desktop` returns once the app has the session.
+const DESKTOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Takes `route`, or says what is missing or what failed (US-28).
+pub fn open_in_desktop(route: &DesktopRoute) -> Result<(), String> {
+    let app = route.app();
+    let mut child = route
+        .command()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            format!(
+                "{} could not be asked to open it: {error}.",
+                capitalised(app)
+            )
+        })?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < DESKTOP_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            // Still running: the app has it. It is reaped when it ends.
+            Ok(None) => {
+                std::thread::spawn(move || child.wait());
+                return Ok(());
+            }
+            Err(error) => return Err(format!("Opening it in {app} failed: {error}.")),
+        }
+    };
+    if status.success() {
+        return Ok(());
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        use std::io::Read;
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    Err(desktop_failure(route, stderr.trim()))
+}
+
+/// What the person is told when `route` failed, from what it said
+/// (`stderr`).
+fn desktop_failure(route: &DesktopRoute, stderr: &str) -> String {
+    match route {
+        // -10814: no app handles the link (kLSApplicationNotFoundErr).
+        DesktopRoute::Codex { .. }
+            if stderr.contains("-10814") || stderr.contains("No application knows how to open") =>
+        {
+            "The Codex desktop app is not installed, so it cannot open this session.".into()
+        }
+        DesktopRoute::Claude { .. } if stderr.contains("unknown option") => {
+            "This version of Claude Code cannot open the Claude desktop app: update it to 2.1.285 \
+             or later."
+                .into()
+        }
+        _ if stderr.is_empty() => {
+            format!("{} could not open this session.", capitalised(route.app()))
+        }
+        _ => format!(
+            "{} could not open this session: {stderr}",
+            capitalised(route.app())
+        ),
+    }
+}
+
+/// `text` with its first letter in capitals.
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// The name of the tool that resumes sessions from `source`.
@@ -565,6 +750,127 @@ mod tests {
         let name = |terminal| serde_json::to_value(terminal).unwrap();
         assert_eq!(name(Terminal::ITerm2), "iTerm2");
         assert_eq!(name(Terminal::Terminal), "terminal");
+    }
+
+    /// `script` as an executable stand-in for `claude` in a folder of its own.
+    fn stand_in_cli(script: &str) -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let cli = bin.path().join("claude");
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin, cli)
+    }
+
+    fn args(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_desktop_route_passes_the_id_as_one_argument_never_through_a_shell() {
+        let (bin, cli) = stand_in_cli("#!/bin/sh\nexit 0\n");
+        let folder = tempfile::tempdir().unwrap();
+        let odd = "id-1; rm -rf ~ $(touch x) 'q'";
+        let route = desktop_route(
+            &stored("claudeCode", odd, folder.path().to_str()),
+            Path::new("/"),
+            &[PathBuf::from("/nowhere"), bin.path().to_owned()],
+        )
+        .unwrap();
+        let command = route.command();
+        assert_eq!(command.get_program(), cli.as_os_str());
+        assert_eq!(args(&command), ["--desktop", "--resume", odd]);
+        assert_eq!(command.get_current_dir(), Some(folder.path()));
+    }
+
+    #[test]
+    fn a_codex_session_opens_its_thread_link() {
+        let id = "c0de0000-0000-7000-8000-000000000001";
+        let route = desktop_route(&stored("codex", id, None), Path::new("/"), &[]).unwrap();
+        assert_eq!(
+            route,
+            DesktopRoute::Codex {
+                link: format!("codex://threads/{id}")
+            }
+        );
+        let command = route.command();
+        assert_eq!(command.get_program(), "open");
+        assert_eq!(args(&command), [format!("codex://threads/{id}")]);
+        let odd = desktop_route(&stored("codex", "a b/c?d#e", None), Path::new("/"), &[]);
+        assert_eq!(
+            odd.unwrap(),
+            DesktopRoute::Codex {
+                link: "codex://threads/a%20b%2Fc%3Fd%23e".into()
+            }
+        );
+    }
+
+    #[test]
+    fn what_is_missing_for_the_desktop_app_is_named() {
+        let missing = desktop_route(
+            &stored("claudeCode", "id-1", None),
+            Path::new("/"),
+            &[PathBuf::from("/nowhere")],
+        )
+        .unwrap_err();
+        assert!(
+            missing.contains("The Claude Code CLI (claude) was not found"),
+            "{missing}"
+        );
+        let codex = DesktopRoute::Codex {
+            link: "codex://threads/x".into(),
+        };
+        assert_eq!(
+            desktop_failure(
+                &codex,
+                "LSOpenURLsWithRole() failed with error -10814 for the URL codex://threads/x."
+            ),
+            "The Codex desktop app is not installed, so it cannot open this session."
+        );
+        let claude = DesktopRoute::Claude {
+            cli: "/x/claude".into(),
+            folder: "/".into(),
+            id: "id-1".into(),
+        };
+        assert!(desktop_failure(&claude, "error: unknown option '--desktop'").contains("2.1.285"));
+        assert_eq!(
+            desktop_failure(&claude, "boom"),
+            "The Claude desktop app could not open this session: boom"
+        );
+    }
+
+    #[test]
+    fn the_desktop_app_is_off_when_only_the_archive_copy_is_left() {
+        let mut deleted = stored("codex", "c0de0000-1", None);
+        deleted.state = SessionState::SourceDeleted;
+        let reason = desktop_route(&deleted, Path::new("/"), &[]).unwrap_err();
+        assert!(reason.starts_with("Its source file is gone"), "{reason}");
+    }
+
+    #[test]
+    fn opening_in_the_desktop_app_reports_what_the_cli_said() {
+        let (bin, cli) =
+            stand_in_cli("#!/bin/sh\necho \"error: unknown option '--desktop'\" >&2\nexit 1\n");
+        let route = DesktopRoute::Claude {
+            cli,
+            folder: bin.path().to_owned(),
+            id: "id-1".into(),
+        };
+        assert!(
+            open_in_desktop(&route)
+                .unwrap_err()
+                .contains("update it to 2.1.285")
+        );
+        let (bin, cli) = stand_in_cli("#!/bin/sh\n[ \"$3\" = id-1 ] || exit 2\n");
+        let route = DesktopRoute::Claude {
+            cli,
+            folder: bin.path().to_owned(),
+            id: "id-1".into(),
+        };
+        assert_eq!(open_in_desktop(&route), Ok(()));
     }
 
     #[test]

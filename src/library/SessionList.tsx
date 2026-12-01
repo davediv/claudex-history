@@ -279,6 +279,11 @@ export function SessionList({
               onSelect: () => void resume.resume(menu.row),
             },
             {
+              label: "Open in desktop app",
+              disabled: resumeBlocked(menu.row),
+              onSelect: () => void resume.openInDesktop(menu.row),
+            },
+            {
               label: "Copy resume command",
               disabled: resumeBlocked(menu.row),
               onSelect: () => void resume.copyCommand(menu.row),

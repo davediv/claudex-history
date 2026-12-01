@@ -189,6 +189,12 @@ export interface Backend {
   resumeCommand(source: Source, id: string): Promise<string>;
 
   /**
+   * Opens the session `id` from `source` in its vendor's desktop app, by
+   * the vendor's own route; rejects naming what is missing or what failed.
+   */
+  openInDesktop(source: Source, id: string): Promise<void>;
+
+  /**
    * The session `id` from `source` as Markdown, for Export's Copy: a header
    * with its title, source, project, branch, dates and models, then each
    * message under its author, with the tool calls and thinking `options`
@@ -339,6 +345,7 @@ export const COMMANDS: Record<Command, string> = {
   terminals: "terminals",
   resumeSession: "resume_session",
   resumeCommand: "resume_command",
+  openInDesktop: "open_in_desktop",
   sessionMarkdown: "session_markdown",
   saveSessionMarkdown: "save_session_markdown",
   rebuildIndex: "rebuild_index",

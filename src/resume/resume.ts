@@ -24,6 +24,14 @@ export const TERMINAL_NAMES: Record<Terminal, string> = {
   warp: "Warp",
 };
 
+/** The desktop app that opens sessions from `session`'s source (US-28). */
+export function desktopApp(session: Pick<Resumable, "source">): string {
+  const name = knownSource(session.source)?.name;
+  return name === "Claude Code"
+    ? "the Claude desktop app"
+    : `the ${name ?? session.source} desktop app`;
+}
+
 /**
  * Why `session` cannot be resumed, as the core says it, or null when it can:
  * a session that lives only in the archive cannot be resumed by its tool

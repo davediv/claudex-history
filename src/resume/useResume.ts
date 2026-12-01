@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { BridgeError, useBackend } from "../bridge";
-import { type Resumable, resumeBlocked } from "./resume";
+import { desktopApp, type Resumable, resumeBlocked } from "./resume";
 
 /** What the last Resume action did, said where it was asked for. */
 export type ResumeNotice = { tone: "success" | "error"; text: string };
@@ -28,7 +28,7 @@ export function useResume() {
 
   async function act(
     session: Resumable,
-    command: "resumeSession" | "resumeCommand",
+    command: "resumeSession" | "resumeCommand" | "openInDesktop",
     work: () => Promise<string>,
   ): Promise<boolean> {
     const blocked = resumeBlocked(session);
@@ -60,6 +60,12 @@ export function useResume() {
       act(session, "resumeSession", async () => {
         await backend.resumeSession(session.source, session.id);
         return "Resumed in your terminal.";
+      }),
+    /** Asks the vendor's desktop app to open it (US-28). */
+    openInDesktop: (session: Resumable) =>
+      act(session, "openInDesktop", async () => {
+        await backend.openInDesktop(session.source, session.id);
+        return `Asked ${desktopApp(session)} to open it.`;
       }),
     /** Copies the command that resumes it from any folder. */
     copyCommand: (session: Resumable) =>

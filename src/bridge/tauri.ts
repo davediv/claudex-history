@@ -45,6 +45,7 @@ export function createTauriBackend(): Backend {
     terminals: () => call("terminals"),
     resumeSession: (source, id) => call("resumeSession", { source, id }),
     resumeCommand: (source, id) => call("resumeCommand", { source, id }),
+    openInDesktop: (source, id) => call("openInDesktop", { source, id }),
     sessionMarkdown: (source, id, options) =>
       call("sessionMarkdown", { source, id, options }),
     saveSessionMarkdown: (source, id, options) =>

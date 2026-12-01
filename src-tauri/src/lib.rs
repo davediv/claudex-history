@@ -136,6 +136,7 @@ pub fn run() {
             bridge::terminals,
             bridge::resume_session,
             bridge::resume_command,
+            bridge::open_in_desktop,
             bridge::session_markdown,
             bridge::save_session_markdown,
             bridge::settings,

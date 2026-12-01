@@ -330,6 +330,28 @@ pub fn resume_command<R: Runtime>(
     Ok(resume_plan(&library, &source, &id, &home)?.anywhere())
 }
 
+/// Opens the session `id` from `source` in its vendor's desktop app, by the
+/// vendor's own route (US-28, D-44, D-49); or says what is missing or what
+/// failed.
+#[tauri::command(async)]
+pub fn open_in_desktop<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<()> {
+    let home = home_dir(&app)?;
+    let stored =
+        read_index(&library, |index| index.session(&source, &id))?.ok_or_else(not_indexed)?;
+    let route = resume::desktop_route(&stored, &home, &resume::cli_search_path(&home))
+        .map_err(CommandError::new)?;
+    eprintln!(
+        "Claudex History: opening {id} in the desktop app: {:?}",
+        route.command()
+    );
+    resume::open_in_desktop(&route).map_err(CommandError::new)
+}
+
 /// How the session `id` from `source` resumes, or why it cannot.
 fn resume_plan(
     library: &Library,

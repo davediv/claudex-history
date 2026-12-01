@@ -283,6 +283,7 @@ fn pieces(snippet: &str) -> Vec<SnippetPiece> {
 /// against.
 const LISTED_COLUMNS: ChipColumns = ChipColumns {
     source: "source",
+    session_id: "listed_id",
     project_name: "listed_project",
     branch: "listed_branch",
     models: "listed_models",
@@ -374,7 +375,7 @@ impl Index {
             });
         };
         let kinds = serde_json::to_string(kinds)?;
-        let [a, b, c, d, e, f] = query.chips.params()?;
+        let [a, b, c, d, e, f, g, h] = query.chips.params()?;
         let mut statement = self
             .conn
             .prepare_cached(&matches_query(query.order == SearchOrder::Newest))?;
@@ -388,7 +389,9 @@ impl Index {
             c,
             d,
             e,
-            f
+            f,
+            g,
+            h
         ])?;
         let mut groups: Vec<Gathering> = Vec::new();
         let mut at: HashMap<(String, String), usize> = HashMap::new();
@@ -469,6 +472,7 @@ pub enum SuggestKind {
     Project,
     Branch,
     Model,
+    Tag,
 }
 
 impl Index {
@@ -489,6 +493,11 @@ impl Index {
             SuggestKind::Model => {
                 "SELECT DISTINCT used.value FROM sessions, json_each(sessions.models) AS used
                 WHERE used.value LIKE ?1 || '%' ESCAPE '\\' ORDER BY used.value LIMIT 8"
+            }
+            // The person's own tags, each once whatever its case (US-34).
+            SuggestKind::Tag => {
+                "SELECT min(tag) FROM own_tags WHERE tag LIKE ?1 || '%' ESCAPE '\\'
+                GROUP BY tag ORDER BY tag COLLATE NOCASE LIMIT 8"
             }
         };
         // LIKE's wildcards are escaped, so `fix_` matches only an underscore.

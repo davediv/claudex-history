@@ -19,6 +19,7 @@ import {
   OPERATOR_LABELS,
   OPERATORS,
   pendingOperator,
+  IS_VALUES,
   SOURCE_NAMES,
 } from "./operators";
 import "./search.css";
@@ -70,11 +71,10 @@ export function SearchBar({
     const answer = (values: string[]) => {
       if (live) setSuggested({ for: asking, values });
     };
-    if (pending.kind === "source") {
+    if (pending.kind === "source" || pending.kind === "is") {
+      const names = pending.kind === "source" ? SOURCE_NAMES : IS_VALUES;
       answer(
-        SOURCE_NAMES.filter((name) =>
-          name.startsWith(pending.value.toLowerCase()),
-        ),
+        names.filter((name) => name.startsWith(pending.value.toLowerCase())),
       );
     } else if (isSuggested(pending.kind)) {
       backend
@@ -229,10 +229,17 @@ export function SearchBar({
           items={OPERATORS.map((kind) => ({
             label: OPERATOR_LABELS[kind],
             onSelect: () => {
+              field.current?.focus();
+              // Starred has one value: it is a chip at once.
+              if (kind === "is") {
+                if (!chips.some((chip) => chip.kind === "is")) {
+                  onChipsChange([...chips, { kind, value: "starred" }]);
+                }
+                return;
+              }
               const spaced =
                 text === "" || /\s$/.test(text) ? text : `${text} `;
               onTextChange(`${spaced}${kind}:`);
-              field.current?.focus();
             },
           }))}
           onClose={closeMenu}

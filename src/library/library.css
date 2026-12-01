@@ -68,3 +68,9 @@
 .session-list__resume:empty {
   display: none;
 }
+
+/* A starred session's star, beside its source (US-33). */
+.session-list__star {
+  display: inline-flex;
+  color: var(--color-warning-text);
+}

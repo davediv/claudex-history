@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { sessionKey } from "../bridge";
+import { BridgeError, sessionKey, useBackend } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
@@ -20,6 +20,9 @@ import { ContextMenu } from "../ui/ContextMenu";
 import { resumeBlocked } from "../resume/resume";
 import { ResumeMessage } from "../resume/ResumeButton";
 import { useResume } from "../resume/useResume";
+import { marksChanged, useMarksRevision } from "../tags/marks";
+import { StarIcon } from "../tags/StarButton";
+import { TagsDialog } from "../tags/TagsDialog";
 import { EmptyState } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
@@ -79,7 +82,12 @@ export function SessionList({
 }: SessionListProps) {
   const status = useIndexStatus();
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
+  const backend = useBackend();
   const resume = useResume();
+  const marksRevision = useMarksRevision();
+  // The row whose tags the person is editing, from its menu (US-34).
+  const [tagging, setTagging] = useState<SessionRow | null>(null);
+  const [markProblem, setMarkProblem] = useState<string | null>(null);
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const openMenu = useCallback(
@@ -90,8 +98,20 @@ export function SessionList({
     filter,
     project,
     chipFilters,
-    indexRevision(status),
+    `${indexRevision(status)}:${marksRevision}`,
   );
+
+  /** Stars `row`, or takes its star away (US-33). */
+  function toggleStar(row: SessionRow) {
+    backend.setStarred(row.source, row.id, !row.starred).then(
+      () => {
+        setMarkProblem(null);
+        marksChanged();
+      },
+      (reason: unknown) =>
+        setMarkProblem(BridgeError.from("setStarred", reason).message),
+    );
+  }
   const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(FALLBACK_HEIGHT);
@@ -274,6 +294,11 @@ export function SessionList({
           label={sessionTitle(menu.row)}
           items={[
             {
+              label: menu.row.starred ? "Unstar" : "Star",
+              onSelect: () => toggleStar(menu.row),
+            },
+            { label: "Tags…", onSelect: () => setTagging(menu.row) },
+            {
               label: "Resume",
               disabled: resumeBlocked(menu.row),
               onSelect: () => void resume.resume(menu.row),
@@ -300,7 +325,13 @@ export function SessionList({
           onClose={closeMenu}
         />
       )}
+      {tagging && <TagsDialog row={tagging} onClose={() => setTagging(null)} />}
       <div className="session-list__resume">
+        {markProblem && (
+          <p className="resume-message resume-message--error" role="alert">
+            {markProblem}
+          </p>
+        )}
         <ResumeMessage session={null} actions={resume} />
       </div>
       {pager.error && pager.total === null && (
@@ -345,6 +376,7 @@ const SessionOption = memo(function SessionOption({
     row.project ?? (row.folder && folderName(row.folder)),
     row.branch,
     row.subagents > 0 && plural(row.subagents, "subagent"),
+    ...row.tags.map((tag) => `#${tag}`),
   ].filter(Boolean);
   return (
     <div
@@ -367,6 +399,11 @@ const SessionOption = memo(function SessionOption({
     >
       <span className="list-row__title">{sessionTitle(row)}</span>
       <span className="session-list__trailing">
+        {row.starred && (
+          <span className="session-list__star" role="img" aria-label="Starred">
+            <StarIcon filled />
+          </span>
+        )}
         <SourceBadge source={row.source} />
         {row.lastActive && (
           <time

@@ -8,7 +8,9 @@ import {
 import { type Backend, useCommand } from "../bridge";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
+import type { Collection } from "./collection";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
+import { useMarksRevision } from "../tags/marks";
 import { ContextMenu } from "../ui/ContextMenu";
 
 type SidebarProps = {
@@ -17,6 +19,9 @@ type SidebarProps = {
   /** The project the list is narrowed to, or null for All. */
   project: number | null;
   onSelectProject: (project: number | null) => void;
+  /** The collection the list is narrowed to, if any. */
+  collection?: Collection | null;
+  onSelectCollection?: (collection: Collection) => void;
   /**
    * Asks to keep a project out of the app, from its entry's context menu
    * (US-39).
@@ -44,16 +49,26 @@ function menuPoint(event: MouseEvent | KeyboardEvent): {
 
 /**
  * The sidebar's entries: All, Starred and Stats, then every project, most
- * recently active first, each with how many sessions the filter lists in it
- * (US-08, US-25). Selecting one changes the middle pane.
+ * recently active first, then every tag in use, each with how many sessions
+ * the filter lists in it (US-08, US-25, US-34). Selecting one changes the
+ * middle pane.
  */
 export function Sidebar({
   filter,
   project,
   onSelectProject,
+  collection = null,
+  onSelectCollection,
   onExclude,
 }: SidebarProps) {
   const revision = indexRevision(useIndexStatus());
+  const marksRevision = useMarksRevision();
+  const fetchMarks = useCallback(
+    (backend: Backend) => backend.markCounts(filter),
+    [filter],
+  );
+  const marks = useCommand(fetchMarks, `${revision}:${marksRevision}`);
+  const counts = marks.status === "ready" ? marks.data : null;
   const [menu, setMenu] = useState<ProjectMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const fetchProjects = useCallback(
@@ -71,12 +86,17 @@ export function Sidebar({
           <SidebarItem
             label="All"
             count={list?.all}
-            current={project === null}
+            current={project === null && collection === null}
             onSelect={() => onSelectProject(null)}
           />
         </li>
         <li>
-          <SidebarItem label="Starred" />
+          <SidebarItem
+            label="Starred"
+            count={counts?.starred}
+            current={collection?.kind === "starred"}
+            onSelect={() => onSelectCollection?.({ kind: "starred" })}
+          />
         </li>
         <li>
           <SidebarItem label="Stats" />
@@ -108,8 +128,30 @@ export function Sidebar({
           Projects appear once sessions are indexed.
         </p>
       )}
-      <h2 className="sidebar__heading">Tags</h2>
-      <p className="sidebar__note">No tags yet.</p>
+      <h2 className="sidebar__heading" id="sidebar-tags">
+        Tags
+      </h2>
+      {counts && counts.tags.length > 0 ? (
+        <ul className="sidebar__items" aria-labelledby="sidebar-tags">
+          {counts.tags.map((tag) => (
+            <li key={tag.name}>
+              <SidebarItem
+                label={`#${tag.name}`}
+                count={tag.sessions}
+                current={
+                  collection?.kind === "tag" &&
+                  collection.tag.toLowerCase() === tag.name.toLowerCase()
+                }
+                onSelect={() =>
+                  onSelectCollection?.({ kind: "tag", tag: tag.name })
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sidebar__note">No tags yet.</p>
+      )}
       {menu && onExclude && (
         <ContextMenu
           at={menu}

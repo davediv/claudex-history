@@ -47,4 +47,12 @@ state: SessionState,
  * Why it could not be read again, such as an archive copy that cannot
  * be unpacked; what was read before is shown meanwhile.
  */
-readProblem: string | null, };
+readProblem: string | null, 
+/**
+ * Whether the person starred it (US-33).
+ */
+starred: boolean, 
+/**
+ * The person's tags on it, by name, case aside (US-34).
+ */
+tags: Array<string>, };

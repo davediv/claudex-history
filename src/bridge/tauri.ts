@@ -42,6 +42,11 @@ export function createTauriBackend(): Backend {
     messageMarkdown: (source, id, order) =>
       call("messageMarkdown", { source, id, order }),
     maskSecrets: (text) => call("maskSecrets", { text }),
+    setStarred: (source, id, starred) =>
+      call("setStarred", { source, id, starred }),
+    addTag: (source, id, tag) => call("addTag", { source, id, tag }),
+    removeTag: (source, id, tag) => call("removeTag", { source, id, tag }),
+    markCounts: (filter) => call("markCounts", { filter }),
     terminals: () => call("terminals"),
     resumeSession: (source, id) => call("resumeSession", { source, id }),
     resumeCommand: (source, id) => call("resumeCommand", { source, id }),

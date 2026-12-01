@@ -51,4 +51,12 @@ subagents: number,
  * Where its original file stands: a session whose source was deleted
  * is read from the archive, and marked so (D-22).
  */
-state: SessionState, };
+state: SessionState, 
+/**
+ * Whether the person starred it (US-33).
+ */
+starred: boolean, 
+/**
+ * The person's tags on it, by name, case aside (US-34).
+ */
+tags: Array<string>, };

@@ -187,6 +187,8 @@ describe("a hit chosen in the panel", () => {
         models: [],
         before: null,
         after: null,
+        starred: false,
+        tags: [],
       },
       includeTools: false,
     });

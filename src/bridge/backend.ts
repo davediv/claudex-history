@@ -12,7 +12,9 @@ import type { ProjectList } from "./generated/ProjectList";
 import type { RemovedSession } from "./generated/RemovedSession";
 import type { SearchQuery } from "./generated/SearchQuery";
 import type { SearchResults } from "./generated/SearchResults";
+import type { MarkCounts } from "./generated/MarkCounts";
 import type { SessionDetail } from "./generated/SessionDetail";
+import type { SessionMarks } from "./generated/SessionMarks";
 import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionPage } from "./generated/SessionPage";
 import type { Retention } from "./generated/Retention";
@@ -171,6 +173,28 @@ export interface Backend {
    * copies; the message it came from is unchanged.
    */
   maskSecrets(text: string): Promise<string>;
+
+  /** Stars the session `id` from `source`, or takes its star away. */
+  setStarred(
+    source: Source,
+    id: string,
+    starred: boolean,
+  ): Promise<SessionMarks>;
+
+  /**
+   * Gives the session `id` from `source` the free-form tag `tag`, unless it
+   * holds it already, case aside; rejects with why a tag cannot be one.
+   */
+  addTag(source: Source, id: string, tag: string): Promise<SessionMarks>;
+
+  /** Takes the tag `tag`, case aside, off the session `id` from `source`. */
+  removeTag(source: Source, id: string, tag: string): Promise<SessionMarks>;
+
+  /**
+   * How many sessions the filter lists are starred, and each tag they hold
+   * with how many hold it, for the sidebar.
+   */
+  markCounts(filter: SessionFilter): Promise<MarkCounts>;
 
   /**
    * The terminals Resume can open on this Mac: Terminal, and those of
@@ -342,6 +366,10 @@ export const COMMANDS: Record<Command, string> = {
   transcriptFind: "transcript_find",
   messageMarkdown: "message_markdown",
   maskSecrets: "mask_secrets",
+  setStarred: "set_starred",
+  addTag: "add_tag",
+  removeTag: "remove_tag",
+  markCounts: "mark_counts",
   terminals: "terminals",
   resumeSession: "resume_session",
   resumeCommand: "resume_command",

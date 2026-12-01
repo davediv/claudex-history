@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{DbError, Index, SessionState, from_text, to_time};
+use super::{DbError, Index, SessionState, from_json, from_text, to_time};
 use crate::model::{SessionKind, Source, Timestamp, TitleCandidates};
 
 /// Which sessions the library lists (D-19). The same filter governs the
@@ -54,11 +54,16 @@ pub struct ChipFilters {
     pub before: Option<Timestamp>,
     /// Last active at or after this moment.
     pub after: Option<Timestamp>,
+    /// Starred (`is:starred`, US-33).
+    pub starred: bool,
+    /// Holding each of these tags, case aside (`tag:`, US-34).
+    pub tags: Vec<String>,
 }
 
 /// The columns [`ChipFilters`] are held against, as a query names them.
 pub(super) struct ChipColumns {
     pub source: &'static str,
+    pub session_id: &'static str,
     pub project_name: &'static str,
     pub branch: &'static str,
     pub models: &'static str,
@@ -68,6 +73,7 @@ pub(super) struct ChipColumns {
 /// The sessions' own columns, with their project joined as `projects`.
 pub(super) const SESSION_COLUMNS: ChipColumns = ChipColumns {
     source: "sessions.source",
+    session_id: "sessions.session_id",
     project_name: "projects.name",
     branch: "sessions.branch",
     models: "sessions.models",
@@ -80,14 +86,23 @@ impl ChipFilters {
         *self == Self::default()
     }
 
-    /// The conditions the chips put on `columns`, their values the six
+    /// The conditions the chips put on `columns`, their values the eight
     /// parameters from `?first` on (see [`ChipFilters::params`]). Each holds
     /// when its chips are none.
     pub(super) fn conditions(columns: &ChipColumns, first: usize) -> String {
-        let [sources, projects, branches, models, before, after] =
-            std::array::from_fn(|at| first + at);
+        let [
+            sources,
+            projects,
+            branches,
+            models,
+            before,
+            after,
+            starred,
+            tags,
+        ] = std::array::from_fn(|at| first + at);
         let ChipColumns {
             source,
+            session_id,
             project_name,
             branch,
             models: used,
@@ -104,13 +119,20 @@ impl ChipFilters {
                 WHERE NOT EXISTS (SELECT 1 FROM json_each({used}) AS used
                     WHERE lower(used.value) LIKE lower(chip.value) || '%')))
             AND (?{before} IS NULL OR {last_active} < ?{before})
-            AND (?{after} IS NULL OR {last_active} >= ?{after})"
+            AND (?{after} IS NULL OR {last_active} >= ?{after})
+            AND (NOT ?{starred} OR EXISTS (SELECT 1 FROM own_stars
+                WHERE own_stars.source = {source} AND own_stars.session_id = {session_id}))
+            AND (?{tags} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{tags}) AS chip
+                WHERE NOT EXISTS (SELECT 1 FROM own_tags
+                    WHERE own_tags.source = {source} AND own_tags.session_id = {session_id}
+                        AND own_tags.tag = chip.value)))"
         )
     }
 
     /// The parameters for [`ChipFilters::conditions`]: each kind's chips as
-    /// a JSON list, null when there are none, then the two moments.
-    pub(super) fn params(&self) -> Result<[rusqlite::types::Value; 6], DbError> {
+    /// a JSON list, null when there are none, the two moments, whether only
+    /// starred sessions count, then the tags as a list.
+    pub(super) fn params(&self) -> Result<[rusqlite::types::Value; 8], DbError> {
         use rusqlite::types::Value;
         let list = |values: &[String]| -> Result<Value, DbError> {
             Ok(if values.is_empty() {
@@ -129,6 +151,8 @@ impl ChipFilters {
             list(&self.models)?,
             moment(self.before),
             moment(self.after),
+            Value::Integer(self.starred.into()),
+            list(&self.tags)?,
         ])
     }
 }
@@ -170,6 +194,10 @@ pub struct SessionRow {
     /// Where its original file stands: a session whose source was deleted
     /// is read from the archive, and marked so (D-22).
     pub state: SessionState,
+    /// Whether the person starred it (US-33).
+    pub starred: bool,
+    /// The person's tags on it, by name, case aside (US-34).
+    pub tags: Vec<String>,
 }
 
 /// A run of the library's list.
@@ -193,7 +221,13 @@ macro_rules! row_from {
                 WHERE child.source = sessions.source
                     AND child.parent_session_id = sessions.session_id
                     AND child.kind = 'subagent'),
-            projects.id, projects.name, sessions.state
+            projects.id, projects.name, sessions.state,
+            EXISTS (SELECT 1 FROM own_stars WHERE own_stars.source = sessions.source
+                AND own_stars.session_id = sessions.session_id),
+            (SELECT json_group_array(tag) FROM (SELECT tag FROM own_tags
+                WHERE own_tags.source = sessions.source
+                    AND own_tags.session_id = sessions.session_id
+                ORDER BY tag COLLATE NOCASE))
         FROM sessions
         LEFT JOIN projects ON projects.id = sessions.project_id"
     };
@@ -261,12 +295,12 @@ impl Index {
         chips: &ChipFilters,
     ) -> Result<SessionPage, DbError> {
         let kind = filter.kind();
-        let [a, b, c, d, e, f] = chips.params()?;
+        let [a, b, c, d, e, f, g, h] = chips.params()?;
         let rows = self
             .conn
             .prepare_cached(&rows_query(project.is_some()))?
             .query_map(
-                params![kind, limit, offset, project, a, b, c, d, e, f],
+                params![kind, limit, offset, project, a, b, c, d, e, f, g, h],
                 read_row,
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -301,10 +335,11 @@ impl Index {
         let total = if chips.is_empty() {
             statement.query_row(params![filter.kind(), project], |row| row.get(0))?
         } else {
-            let [a, b, c, d, e, f] = chips.params()?;
-            statement.query_row(params![filter.kind(), project, a, b, c, d, e, f], |row| {
-                row.get(0)
-            })?
+            let [a, b, c, d, e, f, g, h] = chips.params()?;
+            statement.query_row(
+                params![filter.kind(), project, a, b, c, d, e, f, g, h],
+                |row| row.get(0),
+            )?
         };
         Ok(total)
     }
@@ -328,6 +363,8 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         last_active: to_time(row.get(8)?),
         subagents: row.get(9)?,
         state: from_text(row.get(12)?)?,
+        starred: row.get(13)?,
+        tags: from_json(row.get(14)?)?,
     })
 }
 

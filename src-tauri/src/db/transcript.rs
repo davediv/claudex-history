@@ -39,6 +39,10 @@ pub struct SessionDetail {
     /// Why it could not be read again, such as an archive copy that cannot
     /// be unpacked; what was read before is shown meanwhile.
     pub read_problem: Option<String>,
+    /// Whether the person starred it (US-33).
+    pub starred: bool,
+    /// The person's tags on it, by name, case aside (US-34).
+    pub tags: Vec<String>,
 }
 
 /// One message of a transcript page.
@@ -107,6 +111,7 @@ impl Index {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })?;
         let (session, state) = (stored.session, stored.state);
+        let marks = self.marks(&session.source, &session.id)?;
         Ok(Some(SessionDetail {
             title: session.title(),
             source: session.source,
@@ -118,6 +123,8 @@ impl Index {
             malformed,
             state,
             read_problem,
+            starred: marks.starred,
+            tags: marks.tags,
         }))
     }
 

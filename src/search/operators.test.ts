@@ -54,11 +54,35 @@ describe("typed operators", () => {
   });
 
   it("leave an unknown operator as search text", () => {
-    expect(extractChips("http://example.com tag:keep is:starred ")).toEqual({
-      text: "http://example.com tag:keep is:starred ",
+    expect(extractChips("http://example.com lang:rust color:red ")).toEqual({
+      text: "http://example.com lang:rust color:red ",
       chips: [],
       error: null,
     });
+  });
+
+  it("make is:starred and tag: chips, and refuse another is:", () => {
+    expect(extractChips("ranking is:Starred tag:keep ")).toEqual({
+      text: "ranking ",
+      chips: [
+        { kind: "is", value: "starred" },
+        { kind: "tag", value: "keep" },
+      ],
+      error: null,
+    });
+    expect(extractChips('tag:"needs  review" ').chips).toEqual([
+      { kind: "tag", value: "needs review" },
+    ]);
+    const refused = extractChips("is:pinned ");
+    expect(refused.chips).toEqual([]);
+    expect(refused.error).toMatch(/Use is:starred/);
+    expect(
+      toFilters([
+        { kind: "is", value: "starred" },
+        { kind: "tag", value: "keep" },
+        { kind: "tag", value: "ranking" },
+      ]),
+    ).toMatchObject({ starred: true, tags: ["keep", "ranking"] });
   });
 
   it("refuse a date that is not one, with no chip", () => {
@@ -97,7 +121,7 @@ describe("typed operators", () => {
     expect(searchText("redirect source:cod")).toBe("redirect ");
     expect(searchText("source:")).toBe("");
     expect(searchText("redirect loop")).toBe("redirect loop");
-    expect(searchText("tag:keep")).toBe("tag:keep");
+    expect(searchText("lang:rust")).toBe("lang:rust");
   });
 
   it("combine into filters that must all hold", () => {
@@ -116,6 +140,8 @@ describe("typed operators", () => {
       models: [],
       before: "2026-10-01T00:00:00.000Z",
       after: "2027-01-01T00:00:00.000Z",
+      starred: false,
+      tags: [],
     });
     expect(dateBounds("2026-10-15")).toEqual({
       start: new Date("2026-10-15T00:00:00Z"),

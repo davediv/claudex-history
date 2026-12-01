@@ -20,6 +20,8 @@ import type { SessionRow } from "./generated/SessionRow";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { SubagentSummary } from "./generated/SubagentSummary";
+import type { SessionMarks } from "./generated/SessionMarks";
+import type { TagCount } from "./generated/TagCount";
 import type { Terminal } from "./generated/Terminal";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { knownSource } from "../ui/sources";
@@ -195,13 +197,36 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   // Projects the person excluded, by id, with what settings list.
   let excluded: (ExcludedProject & { id: number })[] = [];
   const allProjects = () => options.projects ?? mockData.projects;
+  // The person's stars and tags, by session, as the core keeps them in its
+  // own data (US-33, US-34): starting from the rows' own.
+  const baseRows = options.library ?? mockData.library;
+  const stars = new Set(baseRows.filter((row) => row.starred).map(sessionKey));
+  const tagged = new Map(
+    baseRows
+      .filter((row) => row.tags.length > 0)
+      .map((row) => [sessionKey(row), row.tags]),
+  );
+  // Each tag as it was first written, by its name in lower case.
+  const spellings = new Map<string, string>();
+  for (const tags of tagged.values()) {
+    for (const tag of tags) {
+      if (!spellings.has(tag.toLowerCase()))
+        spellings.set(tag.toLowerCase(), tag);
+    }
+  }
+  const marksOf = (key: string): SessionMarks => ({
+    starred: stars.has(key),
+    tags: tagged.get(key) ?? [],
+  });
   const library = () =>
-    (options.library ?? mockData.library).filter(
-      (row) =>
-        (!purged || row.state !== "sourceDeleted") &&
-        !removed.some((entry) => sessionKey(entry) === sessionKey(row)) &&
-        !excluded.some((project) => project.id === row.projectId),
-    );
+    (options.library ?? mockData.library)
+      .filter(
+        (row) =>
+          (!purged || row.state !== "sourceDeleted") &&
+          !removed.some((entry) => sessionKey(entry) === sessionKey(row)) &&
+          !excluded.some((project) => project.id === row.projectId),
+      )
+      .map((row) => ({ ...row, ...marksOf(sessionKey(row)) }));
 
   /** The models the session a row lists used. */
   function modelsOf(row: SessionRow): string[] {
@@ -314,8 +339,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
   }
 
-  /** The listed session `id` from `source`, if it can be resumed. */
-  function resumable(command: Command, source: string, id: string) {
+  /** The listed session `id` from `source`, which `command` acts on. */
+  function rowOf(command: Command, source: string, id: string) {
     const key = sessionKey({ source, id });
     const row = library().find((row) => sessionKey(row) === key);
     if (!row) {
@@ -324,6 +349,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         "This session is not in the library.",
       );
     }
+    return row;
+  }
+
+  /** The listed session `id` from `source`, if it can be resumed. */
+  function resumable(command: Command, source: string, id: string) {
+    const row = rowOf(command, source, id);
     const blocked = resumeBlocked(row);
     if (blocked) throw new BridgeError(COMMANDS[command], blocked);
     return row;
@@ -420,6 +451,67 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         malformed,
         state: row?.state ?? "sourcePresent",
         readProblem: null,
+        ...marksOf(key),
+      });
+    },
+
+    async setStarred(source, id, starred) {
+      const key = sessionKey(rowOf("setStarred", source, id));
+      if (starred) stars.add(key);
+      else stars.delete(key);
+      return respond("setStarred", marksOf(key));
+    },
+
+    async addTag(source, id, tag) {
+      const key = sessionKey(rowOf("addTag", source, id));
+      const name = tag.trim().split(/\s+/).join(" ");
+      if (!name) throw new BridgeError(COMMANDS.addTag, "A tag needs a name.");
+      if ([...name].length > 64) {
+        throw new BridgeError(
+          COMMANDS.addTag,
+          "A tag can be at most 64 characters long.",
+        );
+      }
+      const held = tagged.get(key) ?? [];
+      if (!held.some((each) => each.toLowerCase() === name.toLowerCase())) {
+        tagged.set(key, [...held, name].sort(caseless));
+      }
+      if (!spellings.has(name.toLowerCase())) {
+        spellings.set(name.toLowerCase(), name);
+      }
+      return respond("addTag", marksOf(key));
+    },
+
+    async removeTag(source, id, tag) {
+      const key = sessionKey({ source, id });
+      const held = tagged.get(key) ?? [];
+      tagged.set(
+        key,
+        held.filter((each) => each.toLowerCase() !== tag.toLowerCase()),
+      );
+      return respond("removeTag", marksOf(key));
+    },
+
+    markCounts(filter) {
+      const listed = library().filter((row) => lists(filter, row));
+      // Each tag once whatever its case, shown as first written.
+      const counts = new Map<string, TagCount>();
+      for (const row of listed) {
+        for (const tag of row.tags) {
+          const lower = tag.toLowerCase();
+          const found = counts.get(lower);
+          if (found) found.sessions += 1;
+          else {
+            counts.set(lower, {
+              name: spellings.get(lower) ?? tag,
+              sessions: 1,
+            });
+          }
+        }
+      }
+      return respond("markCounts", {
+        starred: listed.filter((row) => row.starred).length,
+        tags: [...counts.values()].sort((a, b) => caseless(a.name, b.name)),
       });
     },
 
@@ -760,7 +852,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
           ? allProjects().map((project) => project.name)
           : kind === "branch"
             ? library().flatMap((row) => (row.branch ? [row.branch] : []))
-            : sessions().flatMap((session) => session.models);
+            : kind === "tag"
+              ? [...tagged.values()].flat()
+              : sessions().flatMap((session) => session.models);
       const wanted = prefix.toLowerCase();
       return respond(
         "chipValues",
@@ -829,4 +923,9 @@ function shellWord(word: string): string {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(word)
     ? word
     : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+/** Orders names alphabetically, case aside. */
+function caseless(a: string, b: string): number {
+  return a.localeCompare(b, "en", { sensitivity: "base" });
 }

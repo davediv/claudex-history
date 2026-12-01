@@ -3,4 +3,4 @@
 /**
  * A chip whose values are suggested from the index while it is typed.
  */
-export type SuggestKind = "project" | "branch" | "model";
+export type SuggestKind = "project" | "branch" | "model" | "tag";

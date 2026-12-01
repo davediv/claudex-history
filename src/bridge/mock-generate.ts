@@ -89,6 +89,8 @@ export function generateSession(
       lastActive: transcript.at(-1)?.time ?? null,
       subagents: 0,
       state: "sourcePresent",
+      starred: false,
+      tags: [],
     },
     transcript,
   };

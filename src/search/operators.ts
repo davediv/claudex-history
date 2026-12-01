@@ -7,7 +7,7 @@ import type { SuggestKind } from "../bridge/generated/SuggestKind";
 
 /** What a chip narrows by. */
 export type ChipKind =
-  "source" | "project" | "branch" | "model" | "before" | "after";
+  "source" | "project" | "branch" | "model" | "tag" | "is" | "before" | "after";
 
 /** One filter: what it narrows by, and the value it holds. */
 export type FilterChip = { kind: ChipKind; value: string };
@@ -18,6 +18,8 @@ export const OPERATORS: readonly ChipKind[] = [
   "project",
   "branch",
   "model",
+  "tag",
+  "is",
   "before",
   "after",
 ];
@@ -28,6 +30,8 @@ export const OPERATOR_LABELS: Record<ChipKind, string> = {
   project: "Project",
   branch: "Branch",
   model: "Model",
+  tag: "Tag",
+  is: "Starred",
   before: "Before a date",
   after: "After a date",
 };
@@ -35,9 +39,17 @@ export const OPERATOR_LABELS: Record<ChipKind, string> = {
 /** The names a `source:` operator suggests, one per source. */
 export const SOURCE_NAMES: readonly string[] = ["claude", "codex"];
 
+/** What an `is:` operator can say: only that a session is starred (US-33). */
+export const IS_VALUES: readonly string[] = ["starred"];
+
 /** The chips whose values the index suggests while they are typed. */
 export function isSuggested(kind: ChipKind): kind is SuggestKind {
-  return kind === "project" || kind === "branch" || kind === "model";
+  return (
+    kind === "project" ||
+    kind === "branch" ||
+    kind === "model" ||
+    kind === "tag"
+  );
 }
 
 /** The sources an operator may name, by every name it accepts. */
@@ -141,6 +153,17 @@ export function makeChip(
             error: `“${trimmed}” is not a source. Use ${SOURCE_NAMES.join(" or ")}.`,
           };
     }
+    case "is":
+      return IS_VALUES.includes(trimmed.toLowerCase())
+        ? { kind, value: trimmed.toLowerCase() }
+        : {
+            error: `“${trimmed}” is not something to filter by. Use is:starred.`,
+          };
+    case "tag": {
+      // A tag's spaces are one each, as the core keeps it.
+      const tag = trimmed.split(/\s+/).join(" ");
+      return tag ? { kind, value: tag } : { error: "A filter needs a value." };
+    }
     case "before":
     case "after":
       return isDate(trimmed)
@@ -157,7 +180,8 @@ export function makeChip(
 
 /**
  * Turns each finished operator in `input` — `source:`, `project:`,
- * `branch:`, `model:`, `before:` or `after:` with a value, a value with
+ * `branch:`, `model:`, `tag:`, `is:starred`, `before:` or `after:` with a
+ * value, a value with
  * spaces in quotes — into a chip. An operator is finished once whitespace
  * follows it, or when `finish` says the input is complete (Enter). An
  * unknown operator stays search text; one whose value is not valid stays
@@ -277,5 +301,7 @@ export function toFilters(chips: readonly FilterChip[]): ChipFilters {
     models: of("model"),
     before: earliest ? earliest.toISOString() : null,
     after: latest ? latest.toISOString() : null,
+    starred: of("is").includes("starred"),
+    tags: of("tag"),
   };
 }

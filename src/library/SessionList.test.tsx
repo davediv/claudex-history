@@ -80,6 +80,8 @@ function generated(count: number, from = 0): SessionRow[] {
       lastActive: new Date(Date.UTC(2026, 10, 30) - n * 60_000).toISOString(),
       subagents: 0,
       state: "sourcePresent",
+      starred: false,
+      tags: [],
     };
   });
 }

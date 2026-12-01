@@ -19,6 +19,7 @@ use crate::db::{
     SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
+use crate::db::{MarkCounts, SessionMarks, tag_name};
 use crate::export::{self, ExportOptions};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -286,6 +287,66 @@ pub fn message_markdown(
 #[tauri::command]
 pub fn mask_secrets(text: String) -> String {
     export::outgoing(text, true)
+}
+
+/// Stars the session `id` from `source`, or takes its star away (US-33). It
+/// is kept in the app's own data, never in a vendor's files (D-26).
+#[tauri::command(async)]
+pub fn set_starred(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    starred: bool,
+) -> CommandResult<SessionMarks> {
+    write_index(&library, |index| {
+        if index.session_row(&source, &id)?.is_none() {
+            return Ok(None);
+        }
+        index.set_starred(&source, &id, starred)?;
+        index.marks(&source, &id).map(Some)
+    })?
+    .ok_or_else(not_indexed)
+}
+
+/// Gives the session `id` from `source` the tag `tag`, free-form, unless it
+/// holds it already, case aside (US-34), and returns its marks.
+#[tauri::command(async)]
+pub fn add_tag(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    tag: String,
+) -> CommandResult<SessionMarks> {
+    let name = tag_name(&tag).map_err(CommandError::new)?;
+    write_index(&library, |index| {
+        if index.session_row(&source, &id)?.is_none() {
+            return Ok(None);
+        }
+        index.add_tag(&source, &id, &name).map(Some)
+    })?
+    .ok_or_else(not_indexed)
+}
+
+/// Takes the tag `tag` off the session `id` from `source`, and returns its
+/// marks.
+#[tauri::command(async)]
+pub fn remove_tag(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    tag: String,
+) -> CommandResult<SessionMarks> {
+    write_index(&library, |index| index.remove_tag(&source, &id, &tag))
+}
+
+/// How many sessions the filter lists are starred, and each tag in use with
+/// how many it holds, for the sidebar (US-08).
+#[tauri::command(async)]
+pub fn mark_counts(
+    library: State<'_, Library>,
+    filter: SessionFilter,
+) -> CommandResult<MarkCounts> {
+    read_index(&library, |index| index.mark_counts(filter))
 }
 
 /// The terminals Resume can open on this Mac (D-82): Terminal, and those of

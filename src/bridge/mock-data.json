@@ -794,7 +794,9 @@
       "branch": "main",
       "lastActive": "2026-11-26T12:01:53.932Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -807,7 +809,9 @@
       "branch": "main",
       "lastActive": "2026-11-24T12:12:43.124Z",
       "subagents": 1,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -820,7 +824,9 @@
       "branch": "main",
       "lastActive": "2026-11-24T12:02:16.521Z",
       "subagents": 2,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -833,7 +839,9 @@
       "branch": "main",
       "lastActive": "2026-11-20T12:01:26.877Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -846,7 +854,9 @@
       "branch": "HEAD",
       "lastActive": "2026-11-18T12:30:16.548Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -859,7 +869,9 @@
       "branch": "main",
       "lastActive": "2026-11-18T12:00:16.548Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -872,7 +884,9 @@
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:34:40.781Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -885,7 +899,9 @@
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:31:27.836Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -898,7 +914,9 @@
       "branch": "feature/search",
       "lastActive": "2026-11-16T12:00:37.233Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -911,7 +929,9 @@
       "branch": "main",
       "lastActive": "2026-11-12T12:30:20.685Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -924,7 +944,9 @@
       "branch": "main",
       "lastActive": "2026-11-12T11:30:49.644Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -937,7 +959,9 @@
       "branch": null,
       "lastActive": "2026-11-10T12:30:47.055Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -950,7 +974,9 @@
       "branch": "HEAD",
       "lastActive": "2026-11-10T12:00:16.548Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -963,7 +989,9 @@
       "branch": "main",
       "lastActive": "2026-11-10T11:30:56.466Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -976,7 +1004,9 @@
       "branch": "main",
       "lastActive": "2026-11-02T12:00:43.918Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "claudeCode",
@@ -989,7 +1019,9 @@
       "branch": "main",
       "lastActive": "2026-10-02T12:00:20.685Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     },
     {
       "source": "codex",
@@ -1002,7 +1034,9 @@
       "branch": null,
       "lastActive": "2025-09-14T12:00:00Z",
       "subagents": 0,
-      "state": "sourcePresent"
+      "state": "sourcePresent",
+      "starred": false,
+      "tags": []
     }
   ],
   "projects": [

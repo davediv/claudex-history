@@ -13,6 +13,7 @@ import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { SessionList } from "../library/SessionList";
+import { type Collection, collectionChips } from "../library/collection";
 import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
@@ -76,6 +77,8 @@ export function AppShell() {
   // The filter governs every list of sessions (D-57); it starts at Mine.
   const [filter, setFilter] = useState<SessionFilter>("mine");
   const [project, setProject] = useState<number | null>(null);
+  // Starred or a tag, chosen in the sidebar instead of a project.
+  const [collection, setCollection] = useState<Collection | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The session the person asked to remove, while they confirm (US-38).
   const [removing, setRemoving] = useState<SessionRow | null>(null);
@@ -91,6 +94,11 @@ export function AppShell() {
   // Chips narrow the search, or the list when there is no query (US-17).
   const [chips, setChips] = useState<FilterChip[]>([]);
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
+  // The list is narrowed by the sidebar's collection too.
+  const listChips = useMemo(
+    () => [...chips, ...collectionChips(collection)],
+    [chips, collection],
+  );
   const [order, setOrder] = useState<SearchOrder>("relevance");
   // Off by default; it holds as set while the app runs (US-16).
   const [includeTools, setIncludeTools] = useState(false);
@@ -270,7 +278,15 @@ export function AppShell() {
             <Sidebar
               filter={filter}
               project={project}
-              onSelectProject={setProject}
+              onSelectProject={(chosen) => {
+                setProject(chosen);
+                setCollection(null);
+              }}
+              collection={collection}
+              onSelectCollection={(chosen) => {
+                setCollection(chosen);
+                setProject(null);
+              }}
               onExclude={setExcluding}
             />
           </nav>
@@ -313,7 +329,7 @@ export function AppShell() {
                   filter={filter}
                   onFilterChange={setFilter}
                   project={project}
-                  chips={chips}
+                  chips={listChips}
                   selected={selected && sessionKey(selected.row)}
                   onSelect={select}
                   onRemove={setRemoving}

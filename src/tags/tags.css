@@ -1,0 +1,59 @@
+/* Stars and tags (US-33, US-34). */
+.star--on {
+  color: var(--color-warning-text);
+}
+
+.tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.tag-editor__tags {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-editor__tag {
+  padding-right: 0;
+}
+
+.tag-editor__remove {
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.tag-editor__remove:hover,
+.tag-editor__remove:focus-visible {
+  color: var(--color-text);
+}
+
+.tag-editor__field {
+  width: 9rem;
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+.tag-editor__problem {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-danger-text);
+  font-size: var(--text-xs);
+}
+
+.session-marks {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

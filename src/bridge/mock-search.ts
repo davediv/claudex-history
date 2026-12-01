@@ -126,6 +126,8 @@ export const NO_CHIPS: ChipFilters = {
   models: [],
   before: null,
   after: null,
+  starred: false,
+  tags: [],
 };
 
 /**
@@ -148,7 +150,11 @@ export function holdsChips(
       models.some((used) => used.toLowerCase().startsWith(model.toLowerCase())),
     ) &&
     (chips.before === null || time < Date.parse(chips.before)) &&
-    (chips.after === null || time >= Date.parse(chips.after))
+    (chips.after === null || time >= Date.parse(chips.after)) &&
+    (!chips.starred || row.starred) &&
+    chips.tags.every((tag) =>
+      row.tags.some((held) => held.toLowerCase() === tag.toLowerCase()),
+    )
   );
 }
 

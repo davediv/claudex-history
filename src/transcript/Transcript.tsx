@@ -22,6 +22,7 @@ import { SourceBadge } from "../ui/SourceBadge";
 import { ExportDialog } from "../export/ExportDialog";
 import { ResumeButton, ResumeMessage } from "../resume/ResumeButton";
 import { useResume } from "../resume/useResume";
+import { SessionMarksBar } from "../tags/SessionMarksBar";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
 import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
@@ -380,6 +381,14 @@ function TranscriptHeader({
           </Button>
         )}
       </div>
+      {detail && (
+        <div className="transcript__marks">
+          <SessionMarksBar
+            key={`${detail.source}:${detail.id}`}
+            detail={detail}
+          />
+        </div>
+      )}
       <div className="transcript__resume">
         <ResumeMessage session={detail} actions={resume} />
       </div>

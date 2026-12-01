@@ -28,4 +28,12 @@ before: string | null,
 /**
  * Last active at or after this moment.
  */
-after: string | null, };
+after: string | null, 
+/**
+ * Starred (`is:starred`, US-33).
+ */
+starred: boolean, 
+/**
+ * Holding each of these tags, case aside (`tag:`, US-34).
+ */
+tags: Array<string>, };

@@ -115,8 +115,8 @@ describe("search chips", () => {
     const user = userEvent.setup();
     renderShell();
     await focusSearch(user);
-    await user.keyboard("tag:keep cobalt");
+    await user.keyboard("lang:rust cobalt");
     expect(chips()).toEqual([]);
-    expect(field().value).toBe("tag:keep cobalt");
+    expect(field().value).toBe("lang:rust cobalt");
   });
 });

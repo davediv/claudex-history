@@ -330,8 +330,13 @@
   gap: var(--space-3);
 }
 
+.transcript__marks,
 .transcript__resume {
   grid-column: 1 / -1;
+}
+
+.transcript__marks {
+  margin-top: var(--space-2);
 }
 
 .transcript__resume:empty {

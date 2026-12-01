@@ -41,6 +41,7 @@ export function createTauriBackend(): Backend {
       call("transcriptMessage", { source, id, order }),
     messageMarkdown: (source, id, order) =>
       call("messageMarkdown", { source, id, order }),
+    maskSecrets: (text) => call("maskSecrets", { text }),
     sessionMarkdown: (source, id, options) =>
       call("sessionMarkdown", { source, id, options }),
     saveSessionMarkdown: (source, id, options) =>

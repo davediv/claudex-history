@@ -25,10 +25,12 @@ const CX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 const EVERYTHING: ExportOptions = ExportOptions {
     tool_calls: true,
     thinking: true,
+    mask: true,
 };
 const WITHOUT_TOOLS: ExportOptions = ExportOptions {
     tool_calls: false,
     thinking: true,
+    mask: true,
 };
 
 /// Times shown two hours east of UTC, whatever zone the tests run in.
@@ -165,6 +167,7 @@ fn thinking_is_written_only_when_asked_for() {
         ExportOptions {
             tool_calls: true,
             thinking: false,
+            mask: true,
         },
     )
     .markdown;
@@ -389,8 +392,114 @@ fn the_export_commands_serve_markdown_and_report_a_session_not_held() {
         missing.unwrap_err().message,
         "This session is not in the library."
     );
-    let options: ExportOptions =
-        serde_json::from_value(serde_json::json!({ "toolCalls": false, "thinking": true }))
-            .unwrap();
+    let options: ExportOptions = serde_json::from_value(
+        serde_json::json!({ "toolCalls": false, "thinking": true, "mask": true }),
+    )
+    .unwrap();
     assert_eq!(options, WITHOUT_TOOLS);
+}
+
+/// `cc-secrets`: one planted fake secret of each format in D-87, beside
+/// look-alikes that must stay as they are.
+const CC_SECRETS: &str = "c1a0de00-0000-4000-8000-000000000009";
+
+/// Every planted secret, and the text it can be told by in an unmasked
+/// export: the private key's lines carry the Read tool's line numbers.
+fn planted_secrets() -> Vec<(String, String)> {
+    crate::test_support::expected()["secrets"]["planted"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(format, value)| {
+            let secret = value.as_str().unwrap();
+            let shown = match format.as_str() {
+                "privateKey" => "-----BEGIN PRIVATE KEY-----".to_owned(),
+                _ => secret.to_owned(),
+            };
+            (format.clone(), shown)
+        })
+        .collect()
+}
+
+#[test]
+fn a_masked_export_holds_no_planted_secret_and_an_unmasked_one_holds_them_all() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let masked = export(&index, &CLAUDE, CC_SECRETS, EVERYTHING).markdown;
+    let original = export(
+        &index,
+        &CLAUDE,
+        CC_SECRETS,
+        ExportOptions {
+            mask: false,
+            ..EVERYTHING
+        },
+    )
+    .markdown;
+    for (format, secret) in planted_secrets() {
+        assert!(
+            !masked.contains(&secret),
+            "{format} is in the masked export"
+        );
+        assert!(
+            original.contains(&secret),
+            "{format} is not in the original"
+        );
+    }
+    assert!(masked.contains(mask::placeholder()));
+    assert!(!original.contains(mask::placeholder()));
+    for lookalike in [
+        "3f9c2a7e5b1d4c8a9e0f6b2d7c4a1e8f5b3d9c0a",
+        "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f",
+        "NODE_ENV=production",
+        "PORT=8080",
+        "LOG_LEVEL=debug",
+    ] {
+        assert!(masked.contains(lookalike), "{lookalike} was masked");
+    }
+}
+
+#[test]
+fn a_copied_message_is_masked() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let prompt = message_markdown(&index, &CLAUDE, CC_SECRETS, 0)
+        .unwrap()
+        .unwrap();
+    assert!(prompt.starts_with("These leaked in a CI log."), "{prompt}");
+    assert!(prompt.contains("DB_PASSWORD=[masked secret]"), "{prompt}");
+    assert!(prompt.contains("NODE_ENV=production"), "{prompt}");
+    for (format, secret) in planted_secrets() {
+        assert!(!prompt.contains(&secret), "{format} is in the copy");
+    }
+}
+
+#[test]
+fn masking_leaves_the_stored_messages_and_the_archive_unchanged() {
+    let (_corpus, data, index) = indexed_corpus();
+    let archive = crate::archive::Archive::in_data_dir(data.path());
+    assert!(archive.has(&CLAUDE, CC_SECRETS), "the session is archived");
+    let row = index.session(&CLAUDE, CC_SECRETS).unwrap().unwrap().row_id;
+    let stored = index.messages(row).unwrap();
+    let archived = crate::test_support::snapshot(archive.root());
+
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("secrets.md");
+    let exported = export(&index, &CLAUDE, CC_SECRETS, EVERYTHING);
+    save(&file, &exported.markdown).unwrap();
+    message_markdown(&index, &CLAUDE, CC_SECRETS, 0).unwrap();
+
+    assert_eq!(index.messages(row).unwrap(), stored);
+    assert_eq!(crate::test_support::snapshot(archive.root()), archived);
+    let kept = serde_json::to_string(&stored).unwrap();
+    assert!(kept.contains("DB_PASSWORD=fixture-fake-password-7731"));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("fixture-fake-password-7731"));
+}
+
+#[test]
+fn the_mask_command_masks_what_the_panel_copies() {
+    assert_eq!(
+        crate::bridge::mask_secrets("token: ghp_FAKEfixture0123456789ABCDEF012345678".into()),
+        "token: [masked secret]"
+    );
+    assert_eq!(crate::bridge::mask_secrets("PORT=8080".into()), "PORT=8080");
 }

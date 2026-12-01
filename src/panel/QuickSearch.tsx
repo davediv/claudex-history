@@ -96,7 +96,11 @@ function Panel() {
         row.hit.sessionId,
         row.hit.order,
       );
-      await navigator.clipboard.writeText(messageText(message, row.hit.part));
+      // What leaves the app has its likely secrets masked (NFR-13).
+      const text = await backend.maskSecrets(
+        messageText(message, row.hit.part),
+      );
+      await navigator.clipboard.writeText(text);
       setCopied("Copied the message.");
     } catch {
       setCopied("The message could not be copied.");

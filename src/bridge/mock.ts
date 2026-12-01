@@ -24,6 +24,7 @@ import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { knownSource } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
+import { mockMask } from "./mock-mask";
 import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
@@ -475,6 +476,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         );
       }
       return respond("messageMarkdown", mockMessageMarkdown(message));
+    },
+
+    async maskSecrets(text) {
+      return respond("maskSecrets", mockMask(text));
     },
 
     async sessionMarkdown(source, id, include) {

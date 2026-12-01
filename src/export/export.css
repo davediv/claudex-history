@@ -30,3 +30,9 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+
+/* Masking is best effort (D-87): said in smaller type under the options. */
+.export-dialog__mask {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}

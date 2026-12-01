@@ -478,6 +478,7 @@ dependencies = [
  "notify",
  "objc2",
  "objc2-app-kit",
+ "regex",
  "rfd",
  "rusqlite",
  "serde",

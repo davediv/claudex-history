@@ -13,4 +13,10 @@ toolCalls: boolean,
 /**
  * The agent's thinking.
  */
-thinking: boolean, };
+thinking: boolean, 
+/**
+ * Likely secrets replaced with a placeholder (US-32, D-87): on each
+ * time the dialog opens, and off only for the export it is turned off
+ * for.
+ */
+mask: boolean, };

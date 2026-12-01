@@ -166,10 +166,17 @@ export interface Backend {
   messageMarkdown(source: Source, id: string, order: number): Promise<string>;
 
   /**
+   * `text` with its likely secrets masked, for what the quick-search panel
+   * copies; the message it came from is unchanged.
+   */
+  maskSecrets(text: string): Promise<string>;
+
+  /**
    * The session `id` from `source` as Markdown, for Export's Copy: a header
    * with its title, source, project, branch, dates and models, then each
    * message under its author, with the tool calls and thinking `options`
-   * asks for. Markdown is the only format.
+   * asks for, and its likely secrets masked unless it asks otherwise.
+   * Markdown is the only format.
    */
   sessionMarkdown(
     source: Source,
@@ -311,6 +318,7 @@ export const COMMANDS: Record<Command, string> = {
   subagents: "subagents",
   transcriptFind: "transcript_find",
   messageMarkdown: "message_markdown",
+  maskSecrets: "mask_secrets",
   sessionMarkdown: "session_markdown",
   saveSessionMarkdown: "save_session_markdown",
   rebuildIndex: "rebuild_index",

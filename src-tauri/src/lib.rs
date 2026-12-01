@@ -131,6 +131,7 @@ pub fn run() {
             bridge::subagents,
             bridge::transcript_find,
             bridge::message_markdown,
+            bridge::mask_secrets,
             bridge::session_markdown,
             bridge::save_session_markdown,
             bridge::settings,

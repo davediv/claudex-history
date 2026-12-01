@@ -10,8 +10,15 @@ import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import "./export.css";
 
-/** What an export holds until the person changes it. */
-const DEFAULT_OPTIONS: ExportOptions = { toolCalls: true, thinking: false };
+/**
+ * What an export holds until the person changes it. Masking is on each time
+ * the dialog opens (NFR-13): turning it off holds for that export only.
+ */
+const DEFAULT_OPTIONS: ExportOptions = {
+  toolCalls: true,
+  thinking: false,
+  mask: true,
+};
 
 type ExportDialogProps = {
   source: Source;
@@ -26,9 +33,9 @@ type Done = { action: "copy" } | { action: "save"; path: string };
 
 /**
  * Exports the open session as Markdown, the only format (US-31, D-83): with
- * its tool calls or without, its thinking or without, onto the clipboard or
- * into a file the person picks. It says where a file was saved, or why it
- * could not be.
+ * its tool calls or without, its thinking or without, its likely secrets
+ * masked or not (US-32), onto the clipboard or into a file the person picks.
+ * It says where a file was saved, or why it could not be.
  */
 export function ExportDialog({
   source,
@@ -113,11 +120,22 @@ export function ExportDialog({
               disabled={action.busy}
               onChange={(thinking) => change({ thinking })}
             />
+            <Switch
+              label="Mask secrets"
+              checked={options.mask}
+              disabled={action.busy}
+              onChange={(mask) => change({ mask })}
+            />
           </div>
           <p>
             {options.toolCalls
               ? "Tool calls come with their input and output, file edits as diffs, and the transcripts of the subagents they started."
               : "Only what you and the agent said is exported."}
+          </p>
+          <p className="export-dialog__mask">
+            {options.mask
+              ? "Likely API keys, tokens, private keys and passwords are replaced with a placeholder. Masking may miss some, so check before you share."
+              : "Secrets are exported as they are. Turn masking back on before you share this."}
           </p>
         </div>
         {done && (

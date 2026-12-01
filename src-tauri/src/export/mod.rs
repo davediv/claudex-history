@@ -4,9 +4,11 @@
 //! Markdown is the only format (D-83).
 //!
 //! Everything the app hands out passes through [`outgoing`] last, the one
-//! place that changes what leaves the app. Nothing here changes what the app
-//! keeps: the transcript on screen and the archive are never touched (D-51).
+//! place that changes what leaves the app: there likely secrets are masked
+//! (US-32, [`mask`]). Nothing here changes what the app keeps: the
+//! transcript on screen and the archive are never touched (D-51).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -20,6 +22,7 @@ use crate::model::{
     ToolStatus, Unrecognised, UnrecognisedReason,
 };
 
+pub mod mask;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +37,10 @@ pub struct ExportOptions {
     pub tool_calls: bool,
     /// The agent's thinking.
     pub thinking: bool,
+    /// Likely secrets replaced with a placeholder (US-32, D-87): on each
+    /// time the dialog opens, and off only for the export it is turned off
+    /// for.
+    pub mask: bool,
 }
 
 /// A session as Markdown, with the name its file is proposed under.
@@ -75,17 +82,25 @@ pub fn local(time: &Timestamp) -> FixedOffset {
 }
 
 /// What leaves the app, on its way out: every copied message and every
-/// copied or saved session passes here last, as the Markdown it leaves as.
-/// It is the one place to change what is handed out, such as masking likely
-/// secrets (US-32, D-51); what the app keeps is never changed here.
-pub fn outgoing(markdown: String) -> String {
-    markdown
+/// copied or saved session passes here last, as the Markdown it leaves as,
+/// with likely secrets masked unless `mask` is off (US-32, NFR-13). What the
+/// app keeps is never changed here.
+pub fn outgoing(markdown: String, mask: bool) -> String {
+    if !mask {
+        return markdown;
+    }
+    let masked = match mask::mask(&markdown) {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(masked) => Some(masked),
+    };
+    masked.unwrap_or(markdown)
 }
 
 /// The message at `order` in the session `id` from `source` as Markdown, for
 /// its copy action (US-30): what was said as written, or a tool call with its
 /// input and output; context labelled as what it is, never as the person's
-/// (D-77). `None` when either is not indexed. It has passed [`outgoing`].
+/// (D-77), its likely secrets masked. `None` when either is not indexed. It
+/// has passed [`outgoing`].
 pub fn message_markdown(
     index: &Index,
     source: &Source,
@@ -95,7 +110,7 @@ pub fn message_markdown(
     let Some(message) = index.transcript_message(source, id, order)? else {
         return Ok(None);
     };
-    Ok(Some(outgoing(block(&message).unwrap_or_default())))
+    Ok(Some(outgoing(block(&message).unwrap_or_default(), true)))
 }
 
 /// The session `id` from `source` as Markdown (US-31): a header with its
@@ -136,7 +151,7 @@ pub fn session_markdown(
         .or(session.last_active)
         .map(|time| time.with_timezone(&zone(&time)).date_naive());
     Ok(Some(SessionMarkdown {
-        markdown: outgoing(markdown),
+        markdown: outgoing(markdown, options.mask),
         file_name: file_name(detail.title.as_deref(), day),
     }))
 }

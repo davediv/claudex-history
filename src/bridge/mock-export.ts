@@ -11,6 +11,7 @@ import type { Message } from "./generated/Message";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { ToolCall } from "./generated/ToolCall";
 import type { ToolOutput } from "./generated/ToolOutput";
+import { mockMask } from "./mock-mask";
 
 /** What an export reads of a session and the subagents it started. */
 export type ExportedSession = {
@@ -64,14 +65,19 @@ export function mockSessionMarkdown(
   if (body) markdown += `\n\n${body}`;
   const day = session.started ?? session.lastActive;
   return {
-    markdown: `${markdown}\n`,
+    markdown: outgoing(`${markdown}\n`, options.mask),
     fileName: fileName(session.title, day ? when(day).slice(0, 10) : null),
   };
 }
 
-/** One message as Markdown, alone. */
+/** One message as Markdown, alone, its likely secrets masked. */
 export function mockMessageMarkdown(message: Message): string {
-  return block(message) ?? "";
+  return outgoing(block(message) ?? "", true);
+}
+
+/** What leaves the app, masked unless `mask` is off, as the core's own. */
+function outgoing(markdown: string, mask: boolean): string {
+  return mask ? mockMask(markdown) : markdown;
 }
 
 /** `time` (RFC 3339) in the local zone, such as `2026-11-24 14:00 (UTC+02:00)`. */

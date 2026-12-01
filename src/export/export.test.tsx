@@ -72,7 +72,15 @@ describe("exporting a session", () => {
     const thinking = within(dialog).getByRole("switch", {
       name: "Include thinking",
     }) as HTMLInputElement;
-    expect([tools.checked, thinking.checked]).toEqual([true, false]);
+    const mask = within(dialog).getByRole("switch", {
+      name: "Mask secrets",
+    }) as HTMLInputElement;
+    expect([tools.checked, thinking.checked, mask.checked]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(dialog.textContent).toContain("Masking may miss some");
     expect(within(dialog).getByRole("button", { name: "Copy" })).toBeTruthy();
     expect(
       within(dialog).getByRole("button", { name: "Save to file…" }),
@@ -121,8 +129,8 @@ describe("exporting a session", () => {
     expect(plain).toContain("**Thinking**");
     expect(plain).not.toContain("**Tool call:");
     expect(sessionMarkdown.mock.calls.map((call) => call[2])).toEqual([
-      { toolCalls: true, thinking: false },
-      { toolCalls: false, thinking: true },
+      { toolCalls: true, thinking: false, mask: true },
+      { toolCalls: false, thinking: true, mask: true },
     ] satisfies ExportOptions[]);
   });
 
@@ -142,6 +150,7 @@ describe("exporting a session", () => {
     expect(save).toHaveBeenCalledWith("claudeCode", MAIN, {
       toolCalls: true,
       thinking: false,
+      mask: true,
     });
   });
 
@@ -178,6 +187,72 @@ describe("exporting a session", () => {
     );
     expect(within(dialog).queryByRole("alert")).toBeNull();
     expect(within(dialog).queryByText(/^Saved to/)).toBeNull();
+  });
+});
+
+describe("masking secrets in an export", () => {
+  const SECRETS = "c1a0de00-0000-4000-8000-000000000009";
+  const PASSWORD = "fixture-fake-password-7731";
+  const GITHUB = "ghp_FAKEfixture0123456789ABCDEF012345678";
+
+  it("masks them unless switched off, and is on again each time the dialog opens", async () => {
+    const user = userEvent.setup();
+    renderTranscript(createMockBackend(), SECRETS);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Rotate leaked harbor credentials",
+    });
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "Export…" }));
+      return screen.getByRole("dialog", { name: "Export as Markdown" });
+    };
+    const copy = async (dialog: HTMLElement) => {
+      await user.click(within(dialog).getByRole("button", { name: "Copy" }));
+      await within(dialog).findByText("Copied the session to the clipboard.");
+      return navigator.clipboard.readText();
+    };
+
+    let dialog = await open();
+    const masked = await copy(dialog);
+    expect(masked).toContain("DB_PASSWORD=[masked secret]");
+    expect(masked).not.toContain(PASSWORD);
+    expect(masked).not.toContain(GITHUB);
+    expect(masked).toContain("NODE_ENV=production");
+
+    await user.click(
+      within(dialog).getByRole("switch", { name: "Mask secrets" }),
+    );
+    expect(dialog.textContent).toContain("Secrets are exported as they are.");
+    const original = await copy(dialog);
+    expect(original).toContain(PASSWORD);
+    expect(original).toContain(GITHUB);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    dialog = await open();
+    const mask = within(dialog).getByRole("switch", {
+      name: "Mask secrets",
+    }) as HTMLInputElement;
+    expect(mask.checked).toBe(true);
+  });
+
+  it("masks a copied message", async () => {
+    const user = userEvent.setup();
+    renderTranscript(createMockBackend(), SECRETS);
+    const prompt = await screen.findByText(/These leaked in a CI log/);
+    const message = prompt.closest(".message") ?? document.body;
+    await user.click(
+      within(message as HTMLElement).getByRole("button", {
+        name: "Copy message as Markdown",
+      }),
+    );
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toContain(
+        "DB_PASSWORD=[masked secret]",
+      ),
+    );
+    expect(await navigator.clipboard.readText()).not.toContain(PASSWORD);
+    // The transcript on screen still shows what was said.
+    expect(document.body.textContent).toContain(PASSWORD);
   });
 });
 
@@ -264,6 +339,7 @@ describe("the mock's Markdown", () => {
       const markdown = await backend.sessionMarkdown(source, id, {
         toolCalls,
         thinking: true,
+        mask: true,
       });
       expect(zoneless(markdown)).toBe(zoneless(snapshot));
     }

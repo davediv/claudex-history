@@ -280,6 +280,13 @@ pub fn message_markdown(
     .ok_or_else(|| CommandError::new("This message is not in the library."))
 }
 
+/// `text` with its likely secrets masked (US-32, NFR-13), for what the
+/// quick-search panel copies; the message it came from is unchanged.
+#[tauri::command]
+pub fn mask_secrets(text: String) -> String {
+    export::outgoing(text, true)
+}
+
 /// The session `id` from `source` as Markdown, for Export's Copy (US-31): a
 /// header naming it, then each message under its author, with the tool
 /// calls and thinking `options` asks for. Markdown is the only format (D-83).

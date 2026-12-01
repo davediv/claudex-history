@@ -133,6 +133,28 @@ describe("the quick-search panel", () => {
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });
 
+  it("masks the secrets in the message Cmd+C copies", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const backend = createMockBackend();
+    const maskSecrets = vi.spyOn(backend, "maskSecrets");
+    renderPanel(backend);
+    await user.type(field(), "leaked in a CI log");
+    await results();
+    await user.keyboard("{Meta>}c{/Meta}");
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = String(writeText.mock.calls[0][0]);
+    expect(maskSecrets).toHaveBeenCalledTimes(1);
+    expect(copied).toContain("These leaked in a CI log.");
+    expect(copied).toContain("DB_PASSWORD=[masked secret]");
+    expect(copied).not.toContain("fixture-fake-password-7731");
+    expect(copied).toContain("NODE_ENV=production");
+  });
+
   it("takes the keys and tells the core it is on screen when shown", async () => {
     const backend = createMockBackend();
     const panelShown = vi.spyOn(backend, "panelShown");

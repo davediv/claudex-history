@@ -19,7 +19,7 @@
 
 .stats__title {
   margin: 0;
-  font-size: var(--text-lg, 16px);
+  font-size: var(--text-lg);
 }
 
 .stats__controls,
@@ -175,39 +175,35 @@
 
 .heatmap__label {
   fill: var(--color-text-muted);
-  font-size: 9px;
+  font-size: var(--text-2xs);
 }
 
-.heatmap__cell,
-.heatmap__swatch {
+/* A day's cell, an SVG rect: shaded by its fill. */
+.heatmap__cell {
   fill: var(--color-surface-raised);
-  background: var(--color-surface-raised);
   outline: none;
 }
 
+/* An SVG rect takes no outline: its focus ring is its stroke. */
 .heatmap__cell:focus-visible {
-  stroke: var(--color-text);
-  stroke-width: 2px;
+  stroke: var(--color-focus);
+  stroke-width: var(--focus-width);
 }
 
 .heatmap__cell--1 {
   fill: var(--heat-1);
-  background: var(--heat-1);
 }
 
 .heatmap__cell--2 {
   fill: var(--heat-2);
-  background: var(--heat-2);
 }
 
 .heatmap__cell--3 {
   fill: var(--heat-3);
-  background: var(--heat-3);
 }
 
 .heatmap__cell--4 {
   fill: var(--heat-4);
-  background: var(--heat-4);
 }
 
 .heatmap__readout {
@@ -225,11 +221,29 @@
   font-size: var(--text-xs);
 }
 
+/* A legend's swatch, an HTML span: shaded by its background. */
 .heatmap__swatch {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 2px;
+  background: var(--color-surface-raised);
+}
+
+.heatmap__swatch--1 {
+  background: var(--heat-1);
+}
+
+.heatmap__swatch--2 {
+  background: var(--heat-2);
+}
+
+.heatmap__swatch--3 {
+  background: var(--heat-3);
+}
+
+.heatmap__swatch--4 {
+  background: var(--heat-4);
 }
 
 .busiest {
@@ -243,7 +257,7 @@
 
 .bar-row__bars {
   display: flex;
-  gap: 2px;
+  gap: var(--space-0-5);
   align-items: flex-end;
   height: 72px;
 }

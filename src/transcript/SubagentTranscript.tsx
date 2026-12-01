@@ -20,6 +20,7 @@ import {
   TargetContext,
   useScrollToMatch,
 } from "./target";
+import { SessionContext } from "./session";
 
 /** The messages a nested transcript fetches, and shows, at a time. */
 const NESTED_PAGE = 100;
@@ -40,6 +41,7 @@ export function SubagentTranscript({
   base: ChipBase;
 }) {
   const query = useMemo(() => ({ source, id, context: false }), [source, id]);
+  const session = useMemo(() => ({ source, id }), [source, id]);
   const pager = usePager(fetchTranscript, NESTED_PAGE, query, null);
   const chips = useChips(source, id, base);
   const subagents = useSubagents(source, id);
@@ -80,8 +82,6 @@ export function SubagentTranscript({
         key={index}
         rows={pager}
         index={index}
-        source={source}
-        id={id}
         chips={chips}
         subagents={subagents}
       />,
@@ -90,30 +90,34 @@ export function SubagentTranscript({
 
   return (
     // Find steps through its parent's messages only; a search hit in this
-    // subagent is marked here.
+    // subagent is marked here. Its messages are the subagent's own.
     <FindContext value={mark}>
-      <section
-        ref={section}
-        className="subagent"
-        aria-label="Subagent transcript"
-      >
-        {pager.total === null && !pager.error && (
-          <p className="tool-detail__note">
-            Loading the subagent’s transcript…
-          </p>
-        )}
-        {pager.total === null && pager.error && (
-          <p className="tool-detail__note" role="alert">
-            The subagent’s transcript could not be loaded: {pager.error.message}
-          </p>
-        )}
-        {entries}
-        {total > shown && (
-          <Button onClick={() => setLimit((count) => count + NESTED_PAGE)}>
-            Show {plural(Math.min(NESTED_PAGE, total - shown), "more message")}
-          </Button>
-        )}
-      </section>
+      <SessionContext value={session}>
+        <section
+          ref={section}
+          className="subagent"
+          aria-label="Subagent transcript"
+        >
+          {pager.total === null && !pager.error && (
+            <p className="tool-detail__note">
+              Loading the subagent’s transcript…
+            </p>
+          )}
+          {pager.total === null && pager.error && (
+            <p className="tool-detail__note" role="alert">
+              The subagent’s transcript could not be loaded:{" "}
+              {pager.error.message}
+            </p>
+          )}
+          {entries}
+          {total > shown && (
+            <Button onClick={() => setLimit((count) => count + NESTED_PAGE)}>
+              Show{" "}
+              {plural(Math.min(NESTED_PAGE, total - shown), "more message")}
+            </Button>
+          )}
+        </section>
+      </SessionContext>
     </FindContext>
   );
 }

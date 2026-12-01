@@ -13,7 +13,7 @@ import { Button } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { formatBytes } from "../ui/bytes";
 import { plural } from "../ui/plural";
-import { knownSource } from "../ui/sources";
+import { sourceName } from "../ui/sources";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { SettingRow, SettingsSection } from "./parts";
@@ -28,7 +28,7 @@ type Question = "turnOff" | "purge" | null;
 function describeStorage(storage: Storage): string {
   const archive = storage.archive.map(
     ({ source, bytes }) =>
-      `${knownSource(source)?.name ?? source} archive ${formatBytes(bytes)}`,
+      `${sourceName(source)} archive ${formatBytes(bytes)}`,
   );
   if (archive.length === 0) archive.push("Archive empty");
   return [...archive, `Index ${formatBytes(storage.index)}`].join(" · ");

@@ -12,15 +12,16 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
-use chrono::{FixedOffset, NaiveDate, Offset};
+use chrono::{FixedOffset, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{DbError, Index, SessionDetail, SubagentSummary};
+use crate::db::{DbError, FindPart, Index, SessionDetail, SubagentSummary};
 use crate::model::{
     Author, ContextKind, DiffHunk, DiffLine, FileChange, FileEdit, Image, Marker, MarkerKind,
     Message, MessageKind, Session, Source, Timestamp, ToolCall, ToolName, ToolOutput, ToolResult,
     ToolStatus, Unrecognised, UnrecognisedReason,
 };
+use crate::reader::known;
 
 pub mod mask;
 #[cfg(test)]
@@ -57,28 +58,10 @@ pub struct SessionMarkdown {
 pub type Zone = fn(&Timestamp) -> FixedOffset;
 
 /// The offset of the system's time zone at `time`, summer time included, so
-/// an export reads its times as the transcript shows them; UTC where it
-/// cannot be told.
+/// an export reads its times as the transcript shows them; chrono reads
+/// UTC where the zone cannot be told.
 pub fn local(time: &Timestamp) -> FixedOffset {
-    #[cfg(target_os = "macos")]
-    {
-        let seconds = time.timestamp() as libc::time_t;
-        // SAFETY: `tm` is a plain C struct, for which all zeroes is a value.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        // SAFETY: both pointers are to locals that outlive the call, and
-        // `localtime_r` writes only to `tm`.
-        let converted = unsafe { !libc::localtime_r(&seconds, &mut tm).is_null() };
-        if converted
-            && let Some(offset) = i32::try_from(tm.tm_gmtoff)
-                .ok()
-                .and_then(FixedOffset::east_opt)
-        {
-            return offset;
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = time;
-    chrono::Utc.fix()
+    *time.with_timezone(&Local).offset()
 }
 
 /// What leaves the app, on its way out: every copied message and every
@@ -89,11 +72,10 @@ pub fn outgoing(markdown: String, mask: bool) -> String {
     if !mask {
         return markdown;
     }
-    let masked = match mask::mask(&markdown) {
-        Cow::Borrowed(_) => None,
-        Cow::Owned(masked) => Some(masked),
-    };
-    masked.unwrap_or(markdown)
+    match mask::mask(&markdown) {
+        Cow::Borrowed(_) => markdown,
+        Cow::Owned(masked) => masked,
+    }
 }
 
 /// The message at `order` in the session `id` from `source` as Markdown, for
@@ -107,10 +89,68 @@ pub fn message_markdown(
     id: &str,
     order: u64,
 ) -> Result<Option<String>, DbError> {
-    let Some(message) = index.transcript_message(source, id, order)? else {
-        return Ok(None);
-    };
-    Ok(Some(outgoing(block(&message).unwrap_or_default(), true)))
+    copied(index, source, id, order, |message| {
+        block(message).unwrap_or_default()
+    })
+}
+
+/// The text the quick-search panel copies from the message at `order` in the
+/// session `id` from `source` (US-19): that of the part `part` its hit is in
+/// (see [`message_text`]), its likely secrets masked. `None` when either is
+/// not indexed. It has passed [`outgoing`].
+pub fn panel_copy(
+    index: &Index,
+    source: &Source,
+    id: &str,
+    order: u64,
+    part: FindPart,
+) -> Result<Option<String>, DbError> {
+    copied(index, source, id, order, |message| {
+        message_text(message, part)
+    })
+}
+
+/// The message at `order` in the session `id` from `source` as `write` writes
+/// it, its likely secrets masked; `None` when either is not indexed. It has
+/// passed [`outgoing`].
+fn copied(
+    index: &Index,
+    source: &Source,
+    id: &str,
+    order: u64,
+    write: impl FnOnce(&Message) -> String,
+) -> Result<Option<String>, DbError> {
+    Ok(index
+        .transcript_message(source, id, order)?
+        .map(|message| outgoing(write(&message), true)))
+}
+
+/// The text of `message` that the part `part` shows: what was said or
+/// thought; a tool call's output, command or file edits for those parts and
+/// otherwise its command or input; a result's output; and anything else as
+/// the JSON it crosses the bridge as.
+pub fn message_text(message: &Message, part: FindPart) -> String {
+    match &message.kind {
+        MessageKind::Text { text, .. } | MessageKind::Thinking { text } => text.clone(),
+        MessageKind::ToolCall(call) => match (part, &call.command) {
+            (FindPart::Output, _) => call
+                .output
+                .as_ref()
+                .map(|output| output.text.clone())
+                .unwrap_or_default(),
+            (FindPart::Command, Some(command)) => command.clone(),
+            (FindPart::Diff, _) if !call.edits.is_empty() => pretty_json(&call.edits),
+            (_, Some(command)) => command.clone(),
+            (_, None) => pretty_json(&call.input),
+        },
+        MessageKind::ToolResult(result) => result.output.text.clone(),
+        kind => pretty_json(kind),
+    }
+}
+
+/// `value` as JSON, indented two spaces a level, as the interface writes it.
+fn pretty_json(value: &impl Serialize) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
 /// The session `id` from `source` as Markdown (US-31): a header with its
@@ -136,7 +176,7 @@ pub fn session_markdown(
         index,
         source,
         options,
-        agent: names(source).1,
+        agent: known(source).map_or("Agent", |known| known.agent),
     };
     let mut markdown = header(&detail, &stored.session, zone);
     let body = writer.transcript(stored.row_id, id, 0, &mut vec![id.to_owned()])?;
@@ -199,15 +239,6 @@ pub fn file_name(title: Option<&str>, day: Option<NaiveDate>) -> String {
     name
 }
 
-/// What `source` is called, and what its agent is called in a transcript.
-fn names(source: &Source) -> (&str, &'static str) {
-    match source {
-        source if *source == crate::reader::claude::SOURCE => ("Claude Code", "Claude"),
-        source if *source == crate::reader::codex::SOURCE => ("Codex", "Codex"),
-        source => (source.id(), "Agent"),
-    }
-}
-
 /// The header: the session's title, then what the transcript's header names
 /// and when it ran.
 fn header(detail: &SessionDetail, session: &Session, zone: Zone) -> String {
@@ -221,8 +252,9 @@ fn header(detail: &SessionDetail, session: &Session, zone: Zone) -> String {
         1 => Some(("Model", detail.models[0].clone())),
         _ => Some(("Models", detail.models.join(", "))),
     };
+    let source = known(&detail.source).map_or(detail.source.id(), |known| known.tool);
     let facts = [
-        Some(("Source", names(&detail.source).0.to_owned())),
+        Some(("Source", source.to_owned())),
         detail.project.clone().map(|project| ("Project", project)),
         detail.branch.clone().map(|branch| ("Branch", branch)),
         session.started.as_ref().map(|time| ("Started", when(time))),
@@ -262,9 +294,17 @@ impl Writer<'_> {
         depth: usize,
         path: &mut Vec<String>,
     ) -> Result<String, DbError> {
+        // Context, and the kinds `options` leaves out, are never decoded.
+        let mut left_out = Vec::new();
+        if !self.options.thinking {
+            left_out.push("thinking");
+        }
+        if !self.options.tool_calls {
+            left_out.extend(["toolCall", "toolResult"]);
+        }
         let messages: Vec<Message> = self
             .index
-            .messages(row)?
+            .shown_messages(row, &left_out)?
             .into_iter()
             .filter(|message| self.includes(message))
             .collect();
@@ -471,10 +511,7 @@ fn tool_call(call: &ToolCall) -> String {
         parts.push("Input:".to_owned());
         parts.push(match &call.input {
             serde_json::Value::String(text) => fenced("", text),
-            input => fenced(
-                "json",
-                &serde_json::to_string_pretty(input).unwrap_or_default(),
-            ),
+            input => fenced("json", &pretty_json(input)),
         });
     }
     parts.extend(output(call.output.as_ref()));

@@ -14,23 +14,15 @@ import { BackendContext } from "../bridge";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { QuickSearch } from "../panel/QuickSearch";
-import { renderShell, stubTranscriptLayout } from "../test/shell";
+import {
+  option,
+  renderShell,
+  stubTranscriptLayout,
+  untilListed,
+} from "../test/shell";
 
 const TITLE = "Fix search ranking";
 const MAIN = "c1a0de00-0000-4000-8000-000000000001";
-
-function option(title: string): HTMLElement | undefined {
-  return screen
-    .queryAllByRole("option")
-    .find(
-      (row) => row.querySelector(".list-row__title")?.textContent === title,
-    );
-}
-
-async function untilListed(title: string) {
-  await waitFor(() => expect(option(title)).toBeTruthy());
-  return option(title) as HTMLElement;
-}
 
 /** The fixture library with `cc-main`'s source file gone. */
 function withMainDeleted(): SessionRow[] {
@@ -124,6 +116,33 @@ describe("opening in the desktop app", () => {
     expect(
       await screen.findByText("Asked the Claude desktop app to open it."),
     ).toBeTruthy();
+  });
+
+  it("opens and closes the menu from the button beside Resume, which keeps focus", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const group = await openTranscript(user);
+    const more = within(group).getByRole("button", {
+      name: "More ways to resume",
+    });
+    await user.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    await user.click(more);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(more);
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Open in desktop app" }),
+    );
+    // The arrows move between its items.
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Copy command" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
   });
 
   it("names what is missing when the route is unavailable", async () => {
@@ -286,5 +305,28 @@ describe("choosing the terminal", () => {
     await waitFor(async () =>
       expect((await backend.settings()).terminal).toBe("ghostty"),
     );
+  });
+
+  it("keeps a chosen terminal that is gone, by its name, marked not installed", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      terminals: ["terminal"],
+      settings: { terminal: "warp" },
+    });
+    renderShell(backend);
+    await user.keyboard("{Meta>},{/Meta}");
+    const choice = await screen.findByRole("radiogroup", { name: "Terminal" });
+    await waitFor(() =>
+      expect(
+        within(choice)
+          .getAllByRole("radio")
+          .map((radio) => radio.textContent),
+      ).toEqual(["Terminal", "Warp (not installed)"]),
+    );
+    expect(
+      within(choice)
+        .getByRole("radio", { name: "Warp (not installed)" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
   });
 });

@@ -17,8 +17,12 @@ bucket: Bucket,
  */
 summary: UsageSummary, 
 /**
- * Each day, week or month with usage, earliest first; those with none
- * are left out.
+ * The period's days, weeks or months, earliest first: from the one its
+ * first day is in, or the first usage's when it has no start, to the
+ * one its last day is in, or the last usage's when it has no end. Those
+ * with no usage are there, empty. Past 1,200 of them they start at the
+ * first usage's instead, then end at the last usage's; past 1,200 still,
+ * only those with usage are there.
  */
 points: Array<UsagePoint>, 
 /**

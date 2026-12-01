@@ -149,42 +149,17 @@
   color: var(--color-text-muted);
 }
 
+/* A removable chip in the field (ui/Chip.tsx), as a pill that stands out. */
 .search-chip {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  gap: var(--space-0-5);
-  height: 22px;
-  padding: 0 var(--space-0-5) 0 var(--space-2);
-  border: 1px solid var(--color-border-strong);
+  border-color: var(--color-border-strong);
   border-radius: var(--radius-full);
   background: var(--color-surface-selected);
   color: var(--color-text);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
-.search-chip__remove {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-
-.search-chip__remove .icon {
-  width: 10px;
-  height: 10px;
-}
-
-.search-chip__remove:hover {
+.search-chip .chip__remove:hover {
   background: var(--color-surface-raised);
-  color: var(--color-text);
 }
 
 .search-bar__error {

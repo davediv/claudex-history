@@ -4,4 +4,12 @@ import type { Source } from "./Source";
 /**
  * How many of a project's listed sessions one source holds.
  */
-export type SourceCount = { source: Source, sessions: number, };
+export type SourceCount = { 
+/**
+ * The source.
+ */
+source: Source, 
+/**
+ * How many of the project's listed sessions it holds.
+ */
+sessions: number, };

@@ -18,3 +18,8 @@ const KNOWN: Record<string, Known> = {
 export function knownSource(source: string): Known | undefined {
   return KNOWN[source];
 }
+
+/** What `source` is called: its product's name, or its id for one not known. */
+export function sourceName(source: string): string {
+  return knownSource(source)?.name ?? source;
+}

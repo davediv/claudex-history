@@ -1,6 +1,7 @@
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 
-type MenuItem = {
+/** One choice of a menu. */
+export type MenuItem = {
   label: string;
   onSelect: () => void;
   /** Why the item cannot be chosen now, shown as its tooltip; it stays
@@ -14,25 +15,59 @@ type ContextMenuProps = {
   /** What the menu is for, read out. */
   label: string;
   items: readonly MenuItem[];
+  /**
+   * Kept the same between renders, as with `useCallback`, or the menu
+   * listens for clicks elsewhere anew on every render.
+   */
   onClose: () => void;
+  /**
+   * The button that opens it, if one does: a press on it is left to the
+   * button, so pressing it again closes the menu rather than reopening it.
+   */
+  opener?: RefObject<HTMLElement | null>;
+  /**
+   * Where focus goes once Esc, Tab or a choice closes the menu: the opener
+   * when not given. A click elsewhere leaves focus where it lands.
+   */
+  returnFocus?: HTMLElement | null;
 };
 
 /**
  * A menu at the pointer, such as a list row's context menu: its first item
- * takes focus, arrows move between items, Enter chooses, and Esc, a click
- * elsewhere or a choice closes it.
+ * takes focus as it opens, arrows move between items, Enter chooses, and
+ * Esc, a click elsewhere or a choice closes it.
  */
-export function ContextMenu({ at, label, items, onClose }: ContextMenuProps) {
+export function ContextMenu({
+  at,
+  label,
+  items,
+  onClose,
+  opener,
+  returnFocus,
+}: ContextMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
 
+  // Focus moves in once, as it opens.
   useEffect(() => {
     menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  }, []);
+
+  useEffect(() => {
     function onPointerDown(event: PointerEvent) {
-      if (!menu.current?.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (menu.current?.contains(target)) return;
+      if (opener?.current?.contains(target)) return;
+      onClose();
     }
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [onClose]);
+  }, [onClose, opener]);
+
+  /** Closes it from within, focus going back where it belongs. */
+  function close() {
+    (returnFocus ?? opener?.current)?.focus();
+    onClose();
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
     event.stopPropagation();
@@ -42,7 +77,7 @@ export function ContextMenu({ at, label, items, onClose }: ContextMenuProps) {
     const at = entries.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
-      onClose();
+      close();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -70,7 +105,7 @@ export function ContextMenu({ at, label, items, onClose }: ContextMenuProps) {
             title={item.disabled ?? undefined}
             onClick={() => {
               if (item.disabled) return;
-              onClose();
+              close();
               item.onSelect();
             }}
           >

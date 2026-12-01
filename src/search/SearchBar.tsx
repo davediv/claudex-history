@@ -3,24 +3,24 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
 import { useBackend } from "../bridge";
 import { ContextMenu } from "../ui/ContextMenu";
 import { IconButton } from "../ui/Button";
-import { CloseIcon, FilterIcon, SearchIcon } from "../ui/icons";
+import { Chip } from "../ui/Chip";
+import { FilterIcon, SearchIcon } from "../ui/icons";
 import {
   chipText,
   completeOperator,
   extractChips,
   type FilterChip,
   isSuggested,
-  OPERATOR_LABELS,
+  OPERATOR_KINDS,
   OPERATORS,
   pendingOperator,
-  IS_VALUES,
-  SOURCE_NAMES,
 } from "./operators";
 import "./search.css";
 
@@ -56,6 +56,7 @@ export function SearchBar({
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const addFilter = useRef<HTMLButtonElement>(null);
   const [suggested, setSuggested] = useState<{
     for: string;
     values: string[];
@@ -71,10 +72,10 @@ export function SearchBar({
     const answer = (values: string[]) => {
       if (live) setSuggested({ for: asking, values });
     };
-    if (pending.kind === "source" || pending.kind === "is") {
-      const names = pending.kind === "source" ? SOURCE_NAMES : IS_VALUES;
+    const fixed = OPERATORS[pending.kind].values;
+    if (fixed) {
       answer(
-        names.filter((name) => name.startsWith(pending.value.toLowerCase())),
+        fixed.filter((name) => name.startsWith(pending.value.toLowerCase())),
       );
     } else if (isSuggested(pending.kind)) {
       backend
@@ -150,20 +151,16 @@ export function SearchBar({
       <label className="search-bar__field">
         <SearchIcon />
         {chips.map((chip, at) => (
-          <span key={`${at}:${chipText(chip)}`} className="search-chip">
-            <span className="search-chip__text">{chipText(chip)}</span>
-            <button
-              type="button"
-              className="search-chip__remove"
-              aria-label={`Remove ${chipText(chip)}`}
-              onClick={() => {
-                onChipsChange(chips.filter((_, index) => index !== at));
-                field.current?.focus();
-              }}
-            >
-              <CloseIcon />
-            </button>
-          </span>
+          <Chip
+            key={`${at}:${chipText(chip)}`}
+            className="search-chip"
+            onRemove={() => {
+              onChipsChange(chips.filter((_, index) => index !== at));
+              field.current?.focus();
+            }}
+          >
+            {chipText(chip)}
+          </Chip>
         ))}
         <input
           ref={field}
@@ -186,10 +183,18 @@ export function SearchBar({
         />
       </label>
       <IconButton
+        ref={addFilter}
         label="Add a filter"
         icon={<FilterIcon />}
         aria-haspopup="menu"
+        aria-expanded={menu !== null}
         onClick={(event) => {
+          // A second press closes the menu it opened.
+          if (menu) {
+            event.currentTarget.focus();
+            closeMenu();
+            return;
+          }
           const box = event.currentTarget.getBoundingClientRect();
           setMenu({ x: box.left, y: box.bottom + 4 });
         }}
@@ -226,14 +231,16 @@ export function SearchBar({
         <ContextMenu
           at={menu}
           label="Add a filter"
-          items={OPERATORS.map((kind) => ({
-            label: OPERATOR_LABELS[kind],
+          items={OPERATOR_KINDS.map((kind) => ({
+            label: OPERATORS[kind].label,
             onSelect: () => {
               field.current?.focus();
-              // Starred has one value: it is a chip at once.
-              if (kind === "is") {
-                if (!chips.some((chip) => chip.kind === "is")) {
-                  onChipsChange([...chips, { kind, value: "starred" }]);
+              // An operator of one value, such as Starred, is a chip at once.
+              const only =
+                OPERATORS[kind].single && OPERATORS[kind].values?.[0];
+              if (only) {
+                if (!chips.some((chip) => chip.kind === kind)) {
+                  onChipsChange([...chips, { kind, value: only }]);
                 }
                 return;
               }
@@ -243,6 +250,7 @@ export function SearchBar({
             },
           }))}
           onClose={closeMenu}
+          opener={addFilter}
         />
       )}
     </div>

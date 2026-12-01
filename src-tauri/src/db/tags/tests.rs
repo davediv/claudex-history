@@ -3,8 +3,8 @@ use std::fs;
 use tauri::Manager;
 
 use super::*;
-use crate::db::{ChipFilters, Library, SearchOrder, SearchQuery, SessionState};
-use crate::test_support::{Corpus, indexed_corpus, mock_app, run, snapshot};
+use crate::db::{ChipFilters, SearchOrder, SearchQuery, SessionState};
+use crate::test_support::{Corpus, app_with, indexed_corpus, run, snapshot};
 
 const CLAUDE: Source = Source::new("claudeCode");
 const CODEX: Source = Source::new("codex");
@@ -14,6 +14,10 @@ const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 /// `cc-print`, a Headless run.
 const PRINT: &str = "c1a0de00-0000-4000-8000-000000000006";
+
+fn tag(raw: &str) -> TagName {
+    TagName::parse(raw).unwrap()
+}
 
 fn chips(starred: bool, tags: &[&str]) -> ChipFilters {
     ChipFilters {
@@ -40,13 +44,14 @@ fn a_session_is_starred_and_unstarred() {
     index.set_starred(&CLAUDE, MAIN, true).unwrap();
     index.set_starred(&CLAUDE, MAIN, true).unwrap();
     assert!(index.marks(&CLAUDE, MAIN).unwrap().starred);
-    let row = index.session_row_of(&CLAUDE, MAIN).unwrap().unwrap();
-    assert!(row.starred);
+    let row = index.listed_row(&CLAUDE, MAIN).unwrap().unwrap();
+    assert!(row.marks.starred);
     assert!(
         index
             .session_detail(&CLAUDE, MAIN)
             .unwrap()
             .unwrap()
+            .marks
             .starred
     );
     assert_eq!(
@@ -63,26 +68,48 @@ fn a_session_is_starred_and_unstarred() {
 #[test]
 fn a_session_holds_several_tags_each_once_whatever_its_case() {
     let (_corpus, _data, mut index) = indexed_corpus();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
-    index.add_tag(&CLAUDE, MAIN, "Ranking").unwrap();
-    let marks = index.add_tag(&CLAUDE, MAIN, "KEEP").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("Ranking")).unwrap();
+    let marks = index.add_tag(&CLAUDE, MAIN, &tag("KEEP")).unwrap().unwrap();
     assert_eq!(marks.tags, ["keep", "Ranking"]);
-    let row = index.session_row_of(&CLAUDE, MAIN).unwrap().unwrap();
-    assert_eq!(row.tags, ["keep", "Ranking"]);
+    let row = index.listed_row(&CLAUDE, MAIN).unwrap().unwrap();
+    assert_eq!(row.marks.tags, ["keep", "Ranking"]);
     let detail = index.session_detail(&CLAUDE, MAIN).unwrap().unwrap();
-    assert_eq!(detail.tags, ["keep", "Ranking"]);
+    assert_eq!(detail.marks.tags, ["keep", "Ranking"]);
 
-    let marks = index.remove_tag(&CLAUDE, MAIN, "ranking").unwrap();
-    assert_eq!(marks.tags, ["keep"]);
+    let marks = index.remove_tag(&CLAUDE, MAIN, &tag("ranking")).unwrap();
+    assert_eq!(marks.unwrap().tags, ["keep"]);
+}
+
+#[test]
+fn a_session_that_is_not_indexed_is_not_marked() {
+    let (_corpus, _data, mut index) = indexed_corpus();
+    assert_eq!(index.set_starred(&CLAUDE, "nope", true).unwrap(), None);
+    assert_eq!(index.add_tag(&CLAUDE, "nope", &tag("keep")).unwrap(), None);
+    assert_eq!(
+        index.remove_tag(&CLAUDE, "nope", &tag("keep")).unwrap(),
+        None
+    );
+    assert_eq!(
+        index.marks(&CLAUDE, "nope").unwrap(),
+        SessionMarks::default()
+    );
+    assert!(
+        index
+            .mark_counts(SessionFilter::Everything)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
 }
 
 #[test]
 fn the_sidebar_counts_each_tag_in_use_and_one_no_longer_in_use_disappears() {
     let (_corpus, _data, mut index) = indexed_corpus();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "Keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "ranking").unwrap();
-    index.add_tag(&CLAUDE, PRINT, "scripts").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("Keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("ranking")).unwrap();
+    index.add_tag(&CLAUDE, PRINT, &tag("scripts")).unwrap();
     index.set_starred(&CLAUDE, PRINT, true).unwrap();
     let mine = index.mark_counts(SessionFilter::Mine).unwrap();
     assert_eq!(
@@ -107,7 +134,9 @@ fn the_sidebar_counts_each_tag_in_use_and_one_no_longer_in_use_disappears() {
     assert_eq!(everything.starred, 1);
     assert_eq!(everything.tags.len(), 3);
 
-    index.remove_tag(&CODEX, CODEX_MAIN, "ranking").unwrap();
+    index
+        .remove_tag(&CODEX, CODEX_MAIN, &tag("ranking"))
+        .unwrap();
     let names: Vec<_> = index
         .mark_counts(SessionFilter::Mine)
         .unwrap()
@@ -122,9 +151,9 @@ fn the_sidebar_counts_each_tag_in_use_and_one_no_longer_in_use_disappears() {
 #[test]
 fn starred_and_tag_chips_narrow_the_list_and_the_search() {
     let (_corpus, _data, mut index) = indexed_corpus();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "ranking").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("ranking")).unwrap();
     index.set_starred(&CODEX, CODEX_MAIN, true).unwrap();
 
     let both = listed(&index, SessionFilter::Mine, &chips(false, &["KEEP"]));
@@ -149,6 +178,16 @@ fn starred_and_tag_chips_narrow_the_list_and_the_search() {
             .unwrap()
             .total,
         2
+    );
+    // A chip is spaced as a tag is named.
+    index.add_tag(&CLAUDE, MAIN, &tag("needs review")).unwrap();
+    assert_eq!(
+        listed(
+            &index,
+            SessionFilter::Mine,
+            &chips(false, &["  needs   REVIEW "])
+        ),
+        [MAIN]
     );
 
     let search = |chips: ChipFilters| {
@@ -177,7 +216,7 @@ fn stars_and_tags_survive_the_source_file_being_deleted_and_a_rebuild() {
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
     index.set_starred(&CLAUDE, MAIN, true).unwrap();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
 
     // The vendor deletes the session; the archive keeps it.
     let project = corpus
@@ -186,18 +225,18 @@ fn stars_and_tags_survive_the_source_file_being_deleted_and_a_rebuild() {
     fs::remove_file(project.join(format!("{MAIN}.jsonl"))).unwrap();
     fs::remove_dir_all(project.join(MAIN)).unwrap();
     run(&mut index, &corpus.stores());
-    let row = index.session_row_of(&CLAUDE, MAIN).unwrap().unwrap();
+    let row = index.listed_row(&CLAUDE, MAIN).unwrap().unwrap();
     assert_eq!(row.state, SessionState::SourceDeleted);
-    assert!(row.starred);
-    assert_eq!(row.tags, ["keep"]);
+    assert!(row.marks.starred);
+    assert_eq!(row.marks.tags, ["keep"]);
 
     // Rebuild index reads every session again, the deleted one from its
     // archive copy, as the settings screen's Rebuild does.
     index.reread_all().unwrap();
     run(&mut index, &corpus.stores());
-    let row = index.session_row_of(&CLAUDE, MAIN).unwrap().unwrap();
-    assert!(row.starred, "the star outlives the rebuild");
-    assert_eq!(row.tags, ["keep"]);
+    let row = index.listed_row(&CLAUDE, MAIN).unwrap().unwrap();
+    assert!(row.marks.starred, "the star outlives the rebuild");
+    assert_eq!(row.marks.tags, ["keep"]);
     assert_eq!(
         listed(&index, SessionFilter::Mine, &chips(true, &["keep"])),
         [MAIN]
@@ -216,9 +255,9 @@ fn starring_and_tagging_write_nothing_to_a_vendor_store() {
     let (_data, mut index) = corpus.indexed();
     let before = (snapshot(&corpus.claude()), snapshot(&corpus.codex()));
     index.set_starred(&CLAUDE, MAIN, true).unwrap();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "keep").unwrap();
-    index.remove_tag(&CLAUDE, MAIN, "keep").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("keep")).unwrap();
+    index.remove_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
     index.set_starred(&CLAUDE, MAIN, false).unwrap();
     assert_eq!(
         (snapshot(&corpus.claude()), snapshot(&corpus.codex())),
@@ -228,11 +267,11 @@ fn starring_and_tagging_write_nothing_to_a_vendor_store() {
 
 #[test]
 fn a_tag_is_trimmed_and_needs_a_name_of_a_sensible_length() {
-    assert_eq!(tag_name("  needs   review "), Ok("needs review".into()));
-    assert_eq!(tag_name(" \t "), Err("A tag needs a name.".into()));
-    assert!(tag_name(&"x".repeat(TAG_MAX_CHARS + 1)).is_err());
+    assert_eq!(tag("  needs   review ").as_str(), "needs review");
+    assert_eq!(TagName::parse(" \t "), Err("A tag needs a name.".into()));
+    assert!(TagName::parse(&"x".repeat(TAG_MAX_CHARS + 1)).is_err());
     assert_eq!(
-        tag_name(&"x".repeat(TAG_MAX_CHARS)).unwrap().len(),
+        tag(&"x".repeat(TAG_MAX_CHARS)).as_str().len(),
         TAG_MAX_CHARS
     );
 }
@@ -240,13 +279,24 @@ fn a_tag_is_trimmed_and_needs_a_name_of_a_sensible_length() {
 #[test]
 fn tags_are_suggested_as_they_are_typed() {
     let (_corpus, _data, mut index) = indexed_corpus();
-    index.add_tag(&CLAUDE, MAIN, "keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "Keep").unwrap();
-    index.add_tag(&CODEX, CODEX_MAIN, "kept_for_later").unwrap();
+    index.add_tag(&CLAUDE, MAIN, &tag("keep")).unwrap();
+    index.add_tag(&CODEX, CODEX_MAIN, &tag("Keep")).unwrap();
+    index
+        .add_tag(&CODEX, CODEX_MAIN, &tag("kept_for_later"))
+        .unwrap();
     let suggested = index
         .chip_values(crate::db::SuggestKind::Tag, "KE")
         .unwrap();
-    assert_eq!(suggested.len(), 2, "{suggested:?}");
+    // Each once, spelled as the sidebar spells it: as it was first written.
+    assert_eq!(suggested, ["keep", "kept_for_later"]);
+    let sidebar: Vec<String> = index
+        .mark_counts(SessionFilter::Everything)
+        .unwrap()
+        .tags
+        .into_iter()
+        .map(|tag| tag.name)
+        .collect();
+    assert_eq!(suggested, sidebar);
     assert!(
         index
             .chip_values(crate::db::SuggestKind::Tag, "kept_")
@@ -263,29 +313,79 @@ fn tags_are_suggested_as_they_are_typed() {
 
 #[test]
 fn the_tag_commands_mark_an_indexed_session_and_say_why_otherwise() {
+    use std::sync::mpsc;
+    use tauri::Listener;
+
+    use crate::indexer::Indexing;
+
     let (_corpus, _data, index) = indexed_corpus();
-    let app = mock_app();
-    app.manage(Library::Open(std::sync::Mutex::new(index)));
-    let starred = crate::bridge::set_starred(app.state(), CLAUDE, MAIN.into(), true).unwrap();
+    let app = app_with(index);
+    app.manage(Indexing::default());
+    let (sender, heard) = mpsc::channel();
+    app.listen("indexStatus", move |event| {
+        let status: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+        sender.send(status["marks"].as_u64().unwrap()).unwrap();
+    });
+    let handle = || app.handle().clone();
+    let starred = crate::bridge::set_starred(
+        handle(),
+        app.state(),
+        app.state(),
+        CLAUDE,
+        MAIN.into(),
+        true,
+    )
+    .unwrap();
     assert!(starred.starred);
-    let tagged =
-        crate::bridge::add_tag(app.state(), CLAUDE, MAIN.into(), " keep  this ".into()).unwrap();
+    let tagged = crate::bridge::add_tag(
+        handle(),
+        app.state(),
+        app.state(),
+        CLAUDE,
+        MAIN.into(),
+        " keep  this ".into(),
+    )
+    .unwrap();
     assert_eq!(tagged.tags, ["keep this"]);
     assert_eq!(
-        crate::bridge::add_tag(app.state(), CLAUDE, MAIN.into(), " ".into())
-            .unwrap_err()
-            .message,
+        crate::bridge::add_tag(
+            handle(),
+            app.state(),
+            app.state(),
+            CLAUDE,
+            MAIN.into(),
+            " ".into()
+        )
+        .unwrap_err()
+        .message,
         "A tag needs a name."
     );
     assert_eq!(
-        crate::bridge::set_starred(app.state(), CLAUDE, "nope".into(), true)
-            .unwrap_err()
-            .message,
+        crate::bridge::set_starred(
+            handle(),
+            app.state(),
+            app.state(),
+            CLAUDE,
+            "nope".into(),
+            true
+        )
+        .unwrap_err()
+        .message,
         "This session is not in the library."
     );
     let counts = crate::bridge::mark_counts(app.state(), SessionFilter::Mine).unwrap();
     assert_eq!(counts.starred, 1);
-    let untagged =
-        crate::bridge::remove_tag(app.state(), CLAUDE, MAIN.into(), "KEEP THIS".into()).unwrap();
+    let untagged = crate::bridge::remove_tag(
+        handle(),
+        app.state(),
+        app.state(),
+        CLAUDE,
+        MAIN.into(),
+        "KEEP THIS".into(),
+    )
+    .unwrap();
     assert!(untagged.tags.is_empty());
+    // Each change, and only a change, has the lists fetch again.
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(app.state::<Indexing>().status().marks, 3);
 }

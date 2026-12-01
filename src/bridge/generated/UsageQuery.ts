@@ -11,10 +11,11 @@ export type UsageQuery = {
  */
 bucket: Bucket, 
 /**
- * The period's first day; `None` from the first usage on.
+ * Its first day; `None` for no bound, from the first figure on.
  */
 from: string | null, 
 /**
- * The period's last day, itself included; `None` up to the last usage.
+ * Its last day, itself included; `None` for no bound, up to the last
+ * figure.
  */
 to: string | null, };

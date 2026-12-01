@@ -14,6 +14,7 @@ import type { SearchResults } from "./generated/SearchResults";
 import type { Session } from "./generated/Session";
 import type { SessionRow } from "./generated/SessionRow";
 import type { SnippetPiece } from "./generated/SnippetPiece";
+import { sameTag } from "../tags/names";
 import { sessionKey } from "./keys";
 import { searchable } from "./messages";
 
@@ -152,9 +153,7 @@ export function holdsChips(
     (chips.before === null || time < Date.parse(chips.before)) &&
     (chips.after === null || time >= Date.parse(chips.after)) &&
     (!chips.starred || row.starred) &&
-    chips.tags.every((tag) =>
-      row.tags.some((held) => held.toLowerCase() === tag.toLowerCase()),
-    )
+    chips.tags.every((tag) => row.tags.some((held) => sameTag(held, tag)))
   );
 }
 

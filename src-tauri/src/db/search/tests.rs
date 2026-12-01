@@ -220,19 +220,13 @@ fn a_search_does_not_find_a_removed_session_or_an_excluded_project() {
     assert!(!after.contains(&format!("claudeCode:{MAIN}")));
     assert_eq!(after.len(), before.len() - 1);
 
-    let quartz = index
-        .project_list(SessionFilter::Everything)
-        .unwrap()
-        .projects
-        .into_iter()
-        .find(|project| project.name == "quartz-app")
-        .unwrap();
-    index.exclude_project(quartz.id).unwrap().unwrap();
+    let quartz = crate::test_support::project_id(&index, "quartz-app");
+    index.exclude_project(quartz).unwrap().unwrap();
     let left = search(&index, &text);
     assert!(
         left.groups
             .iter()
-            .all(|group| group.session.project_id != Some(quartz.id))
+            .all(|group| group.session.project_id != Some(quartz))
     );
 }
 
@@ -460,6 +454,44 @@ fn search_chips_narrow_by_source_project_branch_model_and_date_all_at_once() {
             .iter()
             .all(|group| group.session.last_active.unwrap() >= cut)
     );
+}
+
+#[test]
+fn a_star_or_a_tag_chip_holds_only_for_the_session_marked_not_its_namesake_from_the_other_source() {
+    use crate::db::{SessionState, TagName};
+    use crate::model::{Session, SessionKind};
+    use crate::test_support::{temp_index, text_at};
+
+    let (_dir, mut index) = temp_index();
+    const ID: &str = "same-id-in-both";
+    for source in [claude::SOURCE, codex::SOURCE] {
+        let messages = [text_at(
+            "10:00:00",
+            Author::Person,
+            "Where did the quokka go?",
+        )];
+        let mut session = Session::new(source, ID, SessionKind::Mine);
+        session.note_messages(&messages);
+        let row = index
+            .upsert_session(&session, SessionState::SourcePresent)
+            .unwrap();
+        index.append_messages(row, &messages).unwrap();
+    }
+    index.set_starred(&claude::SOURCE, ID, true).unwrap();
+    let keep = TagName::parse("keep").unwrap();
+    index.add_tag(&codex::SOURCE, ID, &keep).unwrap();
+    let chipped = |chips: ChipFilters| found(&with_chips(&index, "quokka", chips));
+    assert_eq!(chipped(ChipFilters::default()).len(), 2);
+    let starred = ChipFilters {
+        starred: true,
+        ..ChipFilters::default()
+    };
+    assert_eq!(chipped(starred), [format!("claudeCode:{ID}")]);
+    let tagged = ChipFilters {
+        tags: vec!["keep".into()],
+        ..ChipFilters::default()
+    };
+    assert_eq!(chipped(tagged), [format!("codex:{ID}")]);
 }
 
 #[test]

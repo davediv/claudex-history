@@ -3,7 +3,11 @@
 /**
  * One local day's sessions and prompts.
  */
-export type ActivityDay = { day: string, 
+export type ActivityDay = { 
+/**
+ * The local day.
+ */
+day: string, 
 /**
  * How many sessions started on it, of every kind.
  */

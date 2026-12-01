@@ -13,7 +13,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackendContext } from "../bridge";
 import { createMockBackend } from "../bridge/mock";
 import { QuickSearch } from "../panel/QuickSearch";
-import { renderShell, stubTranscriptLayout } from "../test/shell";
+import {
+  option,
+  renderShell,
+  sidebar,
+  stubTranscriptLayout,
+  untilListed,
+} from "../test/shell";
 
 const MAIN_TITLE = "Fix search ranking";
 const CODEX_TITLE = "Tune search ranking";
@@ -22,23 +28,6 @@ function titles(): string[] {
   return screen
     .queryAllByRole("option")
     .map((row) => row.querySelector(".list-row__title")?.textContent ?? "");
-}
-
-function option(title: string): HTMLElement | undefined {
-  return screen
-    .queryAllByRole("option")
-    .find(
-      (row) => row.querySelector(".list-row__title")?.textContent === title,
-    );
-}
-
-async function untilListed(title: string) {
-  await waitFor(() => expect(option(title)).toBeTruthy());
-  return option(title) as HTMLElement;
-}
-
-function sidebar() {
-  return within(screen.getByRole("navigation", { name: "Sidebar" }));
 }
 
 async function open(user: ReturnType<typeof userEvent.setup>, title: string) {
@@ -117,6 +106,23 @@ describe("starring a session", () => {
       expect(
         within(option(CODEX_TITLE)!).queryByRole("img", { name: "Starred" }),
       ).toBeNull(),
+    );
+  });
+
+  it("shows a star given from a row's menu in the open transcript's header", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const transcript = await open(user, MAIN_TITLE);
+    const star = transcript.getByRole("button", { name: "Star" });
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.contextMenu(option(MAIN_TITLE)!, { clientX: 40, clientY: 80 });
+    await user.click(screen.getByRole("menuitem", { name: "Star" }));
+    await waitFor(() =>
+      expect(
+        transcript
+          .getByRole("button", { name: "Star" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
     );
   });
 });

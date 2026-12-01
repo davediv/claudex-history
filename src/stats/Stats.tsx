@@ -1,26 +1,31 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { type Backend, useCommand } from "../bridge";
 import type { Bucket } from "../bridge/generated/Bucket";
-import type { UsagePoint } from "../bridge/generated/UsagePoint";
 import type { UsageStats } from "../bridge/generated/UsageStats";
 import {
   runRevision,
   useIndexRunning,
-  useIndexStatus,
+  useRevision,
 } from "../shell/useIndexStatus";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { Segmented } from "../ui/Segmented";
 import { formatCost, formatTokens, tokensOf } from "../ui/spend";
 import {
   BUCKETS,
-  bucketsOf,
+  isPeriodDay,
   type Period,
   periodOf,
   type Preset,
   PRESETS,
 } from "./period";
-import { type Metric, type Split, stack, useSeriesColors } from "./series";
+import {
+  type Metric,
+  type SlotOf,
+  type Split,
+  stack,
+  useSeriesSlots,
+} from "./series";
 import { ActivityView } from "./ActivityView";
 import { SpendChart } from "./SpendChart";
 import "./stats.css";
@@ -43,6 +48,16 @@ const VIEWS: readonly { value: View; label: string }[] = [
   { value: "activity", label: "Activity" },
 ];
 
+/** How the spend view is split and shown, which holds across views. */
+type SpendOptions = {
+  split: Split;
+  onSplitChange: (split: Split) => void;
+  metric: Metric;
+  onMetricChange: (metric: Metric) => void;
+  /** Each series' colour, kept while the screen is open. */
+  slotOf: SlotOf;
+};
+
 /**
  * The stats screen (US-35, US-36, US-37, D-60): what was spent and where —
  * tokens and their API-equivalent estimate per day, week or month, split by
@@ -58,19 +73,9 @@ export function Stats() {
   const [split, setSplit] = useState<Split>("source");
   const [metric, setMetric] = useState<Metric>("tokens");
   // A series keeps its colour while the screen is open, whatever the period.
-  const colorOf = useSeriesColors();
+  const slotOf = useSeriesSlots();
   const period = periodOf(preset, custom);
-  // The figures read again once each indexing run ends.
-  const revision = runRevision(useIndexStatus());
   const partial = useIndexRunning();
-  const stats = useCommand(
-    useCallback(
-      (backend: Backend) =>
-        backend.usageStats({ bucket, from: period.from, to: period.to }),
-      [bucket, period.from, period.to],
-    ),
-    revision,
-  );
 
   return (
     <div className="stats">
@@ -82,7 +87,11 @@ export function Stats() {
           value={view}
           onChange={setView}
         />
-        <div className="stats__controls" role="group" aria-label="Period">
+        <div
+          className="stats__controls"
+          role="group"
+          aria-label={view === "spend" ? "Period and split" : "Period"}
+        >
           <Segmented
             label="Period"
             options={PRESETS}
@@ -91,26 +100,16 @@ export function Stats() {
           />
           {preset === "custom" && (
             <span className="stats__dates">
-              <label>
-                From
-                <input
-                  type="date"
-                  value={custom.from ?? ""}
-                  onChange={(event) =>
-                    setCustom({ ...custom, from: event.target.value || null })
-                  }
-                />
-              </label>
-              <label>
-                To
-                <input
-                  type="date"
-                  value={custom.to ?? ""}
-                  onChange={(event) =>
-                    setCustom({ ...custom, to: event.target.value || null })
-                  }
-                />
-              </label>
+              <DayField
+                label="From"
+                day={custom.from}
+                onChange={(from) => setCustom((held) => ({ ...held, from }))}
+              />
+              <DayField
+                label="To"
+                day={custom.to}
+                onChange={(to) => setCustom((held) => ({ ...held, to }))}
+              />
             </span>
           )}
           {view === "spend" && (
@@ -129,48 +128,105 @@ export function Stats() {
         </NoticeBanner>
       )}
       {view === "activity" && <ActivityView period={period} />}
-      {view === "spend" && stats.status === "loading" && (
-        <ProgressIndicator label="Adding up…" />
-      )}
-      {view === "spend" && stats.status === "failed" && (
-        <NoticeBanner tone="error" title="The stats could not be shown">
-          {stats.error.message}
-        </NoticeBanner>
-      )}
-      {view === "spend" && stats.status === "ready" && (
-        <StatsBody
-          stats={stats.data}
+      {view === "spend" && (
+        <SpendView
+          bucket={bucket}
           period={period}
-          colorOf={colorOf}
           split={split}
           onSplitChange={setSplit}
           metric={metric}
           onMetricChange={setMetric}
+          slotOf={slotOf}
         />
       )}
     </div>
   );
 }
 
+/**
+ * A day the period starts or ends on, typed or picked. It shows what is
+ * typed, and tells `onChange` only of a real day from 1970 on, or of no
+ * day once it is emptied, so a year half typed never reaches the core.
+ */
+function DayField({
+  label,
+  day,
+  onChange,
+}: {
+  label: string;
+  day: string | null;
+  onChange: (day: string | null) => void;
+}) {
+  const [typed, setTyped] = useState(day ?? "");
+  return (
+    <label>
+      {label}
+      <input
+        type="date"
+        min="1970-01-01"
+        value={typed}
+        onChange={(event) => {
+          const value = event.target.value;
+          setTyped(value);
+          if (value === "") onChange(null);
+          else if (isPeriodDay(value)) onChange(value);
+        }}
+      />
+    </label>
+  );
+}
+
+/**
+ * The spend view: the period's usage, fetched while the view shows and
+ * again once each indexing run ends.
+ */
+function SpendView({
+  bucket,
+  period,
+  ...options
+}: SpendOptions & { bucket: Bucket; period: Period }) {
+  const revision = useRevision(runRevision);
+  const stats = useCommand(
+    useCallback(
+      (backend: Backend) =>
+        backend.usageStats({ bucket, from: period.from, to: period.to }),
+      [bucket, period.from, period.to],
+    ),
+    revision,
+  );
+  if (stats.status === "loading")
+    return <ProgressIndicator label="Adding up…" />;
+  if (stats.status === "failed") {
+    return (
+      <NoticeBanner tone="error" title="The stats could not be shown">
+        {stats.error.message}
+      </NoticeBanner>
+    );
+  }
+  return <StatsBody stats={stats.data} {...options} />;
+}
+
+/**
+ * What the period's usage adds up to: its tokens and estimated cost, as
+ * stacked bars over time with their figures as a table, then each
+ * project's share of it (US-35, US-36); or that there was none.
+ */
 function StatsBody({
   stats,
-  period,
-  colorOf,
   split,
   onSplitChange,
   metric,
   onMetricChange,
-}: {
-  stats: UsageStats;
-  period: Period;
-  colorOf: (split: Split, key: string) => string;
-  split: Split;
-  onSplitChange: (split: Split) => void;
-  metric: Metric;
-  onMetricChange: (metric: Metric) => void;
-}) {
-  const { summary } = stats;
+  slotOf,
+}: SpendOptions & { stats: UsageStats }) {
+  const { summary, points } = stats;
   const tokens = tokensOf(summary.spend);
+  // The core gives every day, week or month of the period, the empty ones
+  // too, so each bar stands at its time.
+  const { series, values } = useMemo(
+    () => stack(points, split, metric, slotOf),
+    [points, split, metric, slotOf],
+  );
   if (tokens === 0) {
     return (
       <EmptyState
@@ -179,9 +235,6 @@ function StatsBody({
       />
     );
   }
-  // Each bar stands at its time, the days, weeks or months with none too.
-  const points = withEmpty(stats.points, stats.bucket, period);
-  const { series, values } = stack(points, split, metric, colorOf);
   const unpriced = summary.unpricedModels;
   return (
     <>
@@ -262,34 +315,5 @@ function StatsBody({
         </table>
       </section>
     </>
-  );
-}
-
-/** `points` with an empty point for each bucket of the period without one. */
-function withEmpty(
-  points: readonly UsagePoint[],
-  bucket: Bucket,
-  period: Period,
-): UsagePoint[] {
-  const held = new Map(points.map((point) => [point.start, point]));
-  const starts = points.map((point) => point.start);
-  return bucketsOf(bucket, period, starts).map(
-    (start) =>
-      held.get(start) ?? {
-        start,
-        spend: {
-          tokens: {
-            input: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            output: 0,
-            reasoning: 0,
-          },
-          cost: 0,
-          unpriced: false,
-        },
-        sources: [],
-        models: [],
-      },
   );
 }

@@ -90,6 +90,41 @@ pub trait Reader: Send + Sync {
     }
 }
 
+/// What a source the app has a reader of its own for is called (see
+/// [`known`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Known {
+    /// The tool that writes its sessions, as people know it, such as
+    /// "Claude Code".
+    pub tool: &'static str,
+    /// Its agent, as a transcript names it and as its desktop app is
+    /// called, such as "Claude".
+    pub agent: &'static str,
+}
+
+/// Claude Code's names.
+pub(crate) const CLAUDE_CODE: Known = Known {
+    tool: "Claude Code",
+    agent: "Claude",
+};
+
+/// Codex's names.
+pub(crate) const CODEX: Known = Known {
+    tool: "Codex",
+    agent: "Codex",
+};
+
+/// What `source` and its agent are called: the one table the readers,
+/// resuming and exporting all name a source from. `None` for a source the
+/// app has no reader of its own for.
+pub(crate) fn known(source: &Source) -> Option<Known> {
+    match source {
+        source if *source == claude::SOURCE => Some(CLAUDE_CODE),
+        source if *source == codex::SOURCE => Some(CODEX),
+        _ => None,
+    }
+}
+
 /// What a reader translated from a session file, before the shared rules.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translation {

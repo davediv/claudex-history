@@ -66,6 +66,10 @@ struct Rules {
     patterns: Vec<(Regex, usize)>,
     assignment: Regex,
     names: AssignmentRule,
+    /// What every secret's name holds, case aside: a secret word, the
+    /// second of a secret pair, or `key`. A name holding none of them is
+    /// told apart without splitting it into parts.
+    hints: Vec<String>,
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
@@ -74,15 +78,22 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
     let compile = |name: &str, pattern: &str| {
         Regex::new(pattern).unwrap_or_else(|error| panic!("the {name} pattern: {error}"))
     };
+    let names = file.assignment;
+    let mut hints: Vec<String> = names.words.clone();
+    hints.extend(names.pairs.iter().map(|[_, second]| second.clone()));
+    hints.push("key".to_owned());
+    hints.sort();
+    hints.dedup();
     Rules {
         patterns: file
             .patterns
             .iter()
             .map(|rule| (compile(&rule.name, &rule.pattern), rule.group))
             .collect(),
-        assignment: compile("assignment", &file.assignment.pattern),
+        assignment: compile("assignment", &names.pattern),
         placeholder: file.placeholder,
-        names: file.assignment,
+        names,
+        hints,
     }
 });
 
@@ -97,22 +108,13 @@ pub fn mask(text: &str) -> Cow<'_, str> {
     let rules = &*RULES;
     let mut masked = Cow::Borrowed(text);
     for (regex, group) in &rules.patterns {
-        let changed = match regex.replace_all(&masked, |found: &Captures| {
+        if let Cow::Owned(changed) = regex.replace_all(&masked, |found: &Captures| {
             replace_group(found, *group, &rules.placeholder)
         }) {
-            Cow::Borrowed(_) => None,
-            Cow::Owned(changed) => Some(changed),
-        };
-        if let Some(changed) = changed {
             masked = Cow::Owned(changed);
         }
     }
-    // An assignment that names no secret is written back as it was.
-    let changed = match assignments(&masked, rules) {
-        Cow::Owned(changed) if changed != *masked => Some(changed),
-        _ => None,
-    };
-    match changed {
+    match assignments(&masked, rules) {
         Some(changed) => Cow::Owned(changed),
         None => masked,
     }
@@ -130,31 +132,53 @@ fn replace_group(found: &Captures, group: usize, placeholder: &str) -> String {
     format!("{}{placeholder}{}", &text[..start], &text[end..])
 }
 
-/// `text` with the values of the assignments that name a secret masked. An
-/// assignment that does not is looked into, so `cmd: DB_PASSWORD=…` is
-/// still found.
-fn assignments<'t>(text: &'t str, rules: &Rules) -> Cow<'t, str> {
-    rules.assignment.replace_all(text, |found: &Captures| {
-        let whole = found.get(0).expect("a match has a whole");
+/// `text` with the values of the assignments that name a secret masked;
+/// `None` when none does. An assignment that does not is looked into when
+/// its value could hold one, so `cmd: DB_PASSWORD=…` is still found. Text is
+/// copied only once a secret is found.
+fn assignments(text: &str, rules: &Rules) -> Option<String> {
+    let mut masked: Option<String> = None;
+    // Where the text not yet copied to `masked` starts.
+    let mut kept = 0;
+    for found in rules.assignment.captures_iter(text) {
         let value = found.get(4).expect("the pattern captures a value");
-        let before = &whole.as_str()[..value.start() - whole.start()];
         let name = found.get(1).map_or("", |name| name.as_str());
         let loose = found
             .get(2)
             .is_some_and(|separator| separator.as_str() == ":")
             && found.get(3).is_none_or(|quote| quote.as_str().is_empty());
-        if names_secret(name, &rules.names) && holds_secret(value.as_str(), loose, &rules.names) {
-            format!("{before}{}", rules.placeholder)
-        } else {
-            format!("{before}{}", assignments(value.as_str(), rules))
-        }
-    })
+        let replacement =
+            if names_secret(name, rules) && holds_secret(value.as_str(), loose, &rules.names) {
+                rules.placeholder.clone()
+            } else if value.as_str().contains([':', '='])
+                && let Some(inner) = assignments(value.as_str(), rules)
+            {
+                inner
+            } else {
+                continue;
+            };
+        let out = masked.get_or_insert_with(|| String::with_capacity(text.len()));
+        out.push_str(&text[kept..value.start()]);
+        out.push_str(&replacement);
+        kept = value.end();
+    }
+    let mut out = masked?;
+    out.push_str(&text[kept..]);
+    Some(out)
 }
 
 /// Whether `name` is a secret's name: one of its parts is a secret word, or
 /// two in a row a secret pair, or it is an environment variable ending in
 /// `KEY` — unless its last part says it is only about one (`token_type`).
-fn names_secret(name: &str, rules: &AssignmentRule) -> bool {
+fn names_secret(name: &str, rules: &Rules) -> bool {
+    if !rules
+        .hints
+        .iter()
+        .any(|hint| contains_ignoring_case(name, hint))
+    {
+        return false;
+    }
+    let rules = &rules.names;
     let parts = parts(name);
     let Some(last) = parts.last() else {
         return false;
@@ -184,16 +208,28 @@ fn names_secret(name: &str, rules: &AssignmentRule) -> bool {
 /// word: long enough, not only digits, not a variable or a known word.
 fn holds_secret(value: &str, loose: bool, rules: &AssignmentRule) -> bool {
     let length = value.chars().count();
-    let lower = value.to_ascii_lowercase();
     length >= rules.min_length
         && !value.chars().all(|c| c.is_ascii_digit())
         && !value
             .chars()
             .next()
             .is_some_and(|first| rules.ignored_starts.contains(first))
-        && !rules.ignored_values.contains(&lower)
+        && !rules
+            .ignored_values
+            .iter()
+            .any(|ignored| ignored.eq_ignore_ascii_case(value))
         && (!loose
             || (length >= rules.min_loose_length && value.chars().any(|c| c.is_ascii_digit())))
+}
+
+/// Whether `text` holds `part`, in lower case, ignoring the case of ASCII
+/// letters.
+fn contains_ignoring_case(text: &str, part: &str) -> bool {
+    part.is_empty()
+        || text
+            .as_bytes()
+            .windows(part.len())
+            .any(|window| window.eq_ignore_ascii_case(part.as_bytes()))
 }
 
 /// The parts of a name, in lower case: split at anything but a letter or a
@@ -309,6 +345,28 @@ mod tests {
         assert_eq!(masked(numbered), "    13\t[masked secret]\n    16\t\"\"\"");
         let escaped = r#"{"key": "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"}"#;
         assert_eq!(masked(escaped), r#"{"key": "[masked secret]"}"#);
+        let encrypted = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\
+                         DEK-Info: AES-128-CBC,0A1B2C3D\n\nMIIE+/ab==\n\
+                         -----END RSA PRIVATE KEY-----";
+        assert_eq!(masked(encrypted), "[masked secret]");
+        let quoted =
+            "> ```\n> -----BEGIN PRIVATE KEY-----\n> MIIE\n> -----END PRIVATE KEY-----\n> ```";
+        assert_eq!(masked(quoted), "> ```\n> [masked secret]\n> ```");
+        let arrowed =
+            "    13→-----BEGIN PRIVATE KEY-----\n    14→MIIE\n    15→-----END PRIVATE KEY-----";
+        assert_eq!(masked(arrowed), "    13→[masked secret]");
+    }
+
+    #[test]
+    fn a_key_block_never_reaches_across_a_heading_or_a_code_fence() {
+        for text in [
+            "Its first line is -----BEGIN PRIVATE KEY-----\n\n## Claude\n\nIts last is \
+             -----END PRIVATE KEY-----",
+            "```\n-----BEGIN PRIVATE KEY-----\n```\n\nand later -----END PRIVATE KEY-----",
+            "**Output:** -----BEGIN PRIVATE KEY----- **then** -----END PRIVATE KEY-----",
+        ] {
+            assert_eq!(masked(text), text);
+        }
     }
 
     #[test]

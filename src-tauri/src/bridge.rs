@@ -13,23 +13,20 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::archive::Archive;
-use crate::db::StoreOrigin;
 use crate::db::{
-    Activity, ActivityQuery, MarkCounts, ProjectTimeline, SessionMarks, UsageQuery, UsageStats,
-    tag_name,
+    Activity, ChipFilters, DayRange, DbError, ExcludedProject, FindHit, FindPart, Index, Library,
+    MarkCounts, ProjectList, ProjectTimeline, RemovedSession, SearchGroup, SearchHit, SearchQuery,
+    SearchResults, SessionDetail, SessionFilter, SessionMarks, SessionPage, Settings, StoreOrigin,
+    StoredSession, SubagentSummary, SuggestKind, TagName, Theme, TranscriptPage, UsageQuery,
+    UsageStats,
 };
-use crate::db::{
-    ChipFilters, DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession,
-    SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
-    Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
-};
-use crate::export::{self, ExportOptions};
+use crate::export::{self, ExportOptions, SessionMarkdown};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
 use crate::lock;
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
-use crate::resume::{self, Terminal};
+use crate::resume::{self, TerminalChoice};
 
 /// The error a failing command returns to the interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -183,6 +180,16 @@ fn not_indexed() -> CommandError {
     CommandError::new("This session is not in the library.")
 }
 
+/// The error for a message the library does not hold.
+fn message_not_indexed() -> CommandError {
+    CommandError::new("This message is not in the library.")
+}
+
+/// The error for a project the library does not hold.
+fn project_not_indexed() -> CommandError {
+    CommandError::new("This project is not in the library.")
+}
+
 /// The session `id` from `source` as its transcript's header names it
 /// (US-09).
 #[tauri::command(async)]
@@ -237,7 +244,7 @@ pub fn transcript_message(
     read_index(&library, |index| {
         index.transcript_message(&source, &id, order)
     })?
-    .ok_or_else(|| CommandError::new("This message is not in the library."))
+    .ok_or_else(message_not_indexed)
 }
 
 /// The subagents the session `id` from `source` started, each tied to the
@@ -282,14 +289,25 @@ pub fn message_markdown(
     read_index(&library, |index| {
         export::message_markdown(index, &source, &id, order)
     })?
-    .ok_or_else(|| CommandError::new("This message is not in the library."))
+    .ok_or_else(message_not_indexed)
 }
 
-/// `text` with its likely secrets masked (US-32, NFR-13), for what the
-/// quick-search panel copies; the message it came from is unchanged.
-#[tauri::command]
-pub fn mask_secrets(text: String) -> String {
-    export::outgoing(text, true)
+/// What the quick-search panel copies from the message at `order` in the
+/// session `id` from `source` (US-19): the text of the part `part` its hit
+/// is in, with likely secrets masked (US-32, NFR-13); the message it came
+/// from is unchanged.
+#[tauri::command(async)]
+pub fn panel_copy(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    order: u64,
+    part: FindPart,
+) -> CommandResult<String> {
+    read_index(&library, |index| {
+        export::panel_copy(index, &source, &id, order, part)
+    })?
+    .ok_or_else(message_not_indexed)
 }
 
 /// Tokens and their estimated cost over `query`'s period by day, week or
@@ -300,11 +318,11 @@ pub fn usage_stats(library: State<'_, Library>, query: UsageQuery) -> CommandRes
     read_index(&library, |index| index.usage_stats(&query))
 }
 
-/// When the person worked over `query`'s period (US-37): sessions and
+/// When the person worked over the period `range` (US-37): sessions and
 /// prompts per local day, and the hours and weekdays the prompts fall on.
 #[tauri::command(async)]
-pub fn activity(library: State<'_, Library>, query: ActivityQuery) -> CommandResult<Activity> {
-    read_index(&library, |index| index.activity(&query))
+pub fn activity(library: State<'_, Library>, range: DayRange) -> CommandResult<Activity> {
+    read_index(&library, |index| index.activity(&range))
 }
 
 /// The project at `project` as its timeline's header shows it (US-26): its
@@ -316,57 +334,72 @@ pub fn project_timeline(
     project: i64,
 ) -> CommandResult<ProjectTimeline> {
     read_index(&library, |index| index.project_timeline(filter, project))?
-        .ok_or_else(|| CommandError::new("This project is not in the library."))
+        .ok_or_else(project_not_indexed)
 }
 
-/// Stars the session `id` from `source`, or takes its star away (US-33). It
-/// is kept in the app's own data, never in a vendor's files (D-26).
+/// Stars the session `id` from `source`, or takes its star away (US-33), and
+/// returns its marks. It is kept in the app's own data, never in a vendor's
+/// files (D-26).
 #[tauri::command(async)]
-pub fn set_starred(
+pub fn set_starred<R: Runtime>(
+    app: AppHandle<R>,
     library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
     source: Source,
     id: String,
     starred: bool,
 ) -> CommandResult<SessionMarks> {
-    write_index(&library, |index| {
-        if index.session_row(&source, &id)?.is_none() {
-            return Ok(None);
-        }
-        index.set_starred(&source, &id, starred)?;
-        index.marks(&source, &id).map(Some)
-    })?
-    .ok_or_else(not_indexed)
+    mark(&app, &library, &indexing, |index| {
+        index.set_starred(&source, &id, starred)
+    })
 }
 
 /// Gives the session `id` from `source` the tag `tag`, free-form, unless it
 /// holds it already, case aside (US-34), and returns its marks.
 #[tauri::command(async)]
-pub fn add_tag(
+pub fn add_tag<R: Runtime>(
+    app: AppHandle<R>,
     library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
     source: Source,
     id: String,
     tag: String,
 ) -> CommandResult<SessionMarks> {
-    let name = tag_name(&tag).map_err(CommandError::new)?;
-    write_index(&library, |index| {
-        if index.session_row(&source, &id)?.is_none() {
-            return Ok(None);
-        }
-        index.add_tag(&source, &id, &name).map(Some)
-    })?
-    .ok_or_else(not_indexed)
+    let name = TagName::parse(&tag).map_err(CommandError::new)?;
+    mark(&app, &library, &indexing, |index| {
+        index.add_tag(&source, &id, &name)
+    })
 }
 
-/// Takes the tag `tag` off the session `id` from `source`, and returns its
-/// marks.
+/// Takes the tag `tag`, case aside, off the session `id` from `source`, and
+/// returns its marks.
 #[tauri::command(async)]
-pub fn remove_tag(
+pub fn remove_tag<R: Runtime>(
+    app: AppHandle<R>,
     library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
     source: Source,
     id: String,
     tag: String,
 ) -> CommandResult<SessionMarks> {
-    write_index(&library, |index| index.remove_tag(&source, &id, &tag))
+    let name = TagName::parse(&tag).map_err(CommandError::new)?;
+    mark(&app, &library, &indexing, |index| {
+        index.remove_tag(&source, &id, &name)
+    })
+}
+
+/// Makes `change` to a session's marks, and returns them, or says the
+/// session is not in the library; then has every window showing marks
+/// fetch them again.
+fn mark<R: Runtime>(
+    app: &AppHandle<R>,
+    library: &Library,
+    indexing: &Indexing,
+    change: impl FnOnce(&mut Index) -> Result<Option<SessionMarks>, DbError>,
+) -> CommandResult<SessionMarks> {
+    let marks = write_index(library, change)?.ok_or_else(not_indexed)?;
+    indexing.marks_changed(app);
+    Ok(marks)
 }
 
 /// How many sessions the filter lists are starred, and each tag in use with
@@ -379,11 +412,12 @@ pub fn mark_counts(
     read_index(&library, |index| index.mark_counts(filter))
 }
 
-/// The terminals Resume can open on this Mac (D-82): Terminal, and those of
-/// iTerm2, Ghostty and Warp that are installed.
+/// Every terminal Resume knows (D-82) — Terminal, iTerm2, Ghostty and Warp —
+/// each with its name and whether it is installed on this Mac: Terminal
+/// always is. One since removed can still be named as the one chosen.
 #[tauri::command(async)]
-pub fn terminals<R: Runtime>(app: AppHandle<R>) -> CommandResult<Vec<Terminal>> {
-    Ok(resume::installed_terminals(&home_dir(&app)?))
+pub fn terminals<R: Runtime>(app: AppHandle<R>) -> CommandResult<Vec<TerminalChoice>> {
+    Ok(resume::terminal_choices(&home_dir(&app)?))
 }
 
 /// Resumes the session `id` from `source` in the terminal chosen in settings,
@@ -396,8 +430,7 @@ pub fn resume_session<R: Runtime>(
     source: Source,
     id: String,
 ) -> CommandResult<()> {
-    let home = home_dir(&app)?;
-    let plan = resume_plan(&library, &source, &id, &home)?;
+    let plan = resume_plan(&app, &library, &source, &id)?;
     let terminal = read_index(&library, Index::settings)?.terminal;
     eprintln!(
         "Claudex History: resuming {id} in {} from {}: {}",
@@ -405,7 +438,7 @@ pub fn resume_session<R: Runtime>(
         plan.folder.display(),
         plan.command
     );
-    resume::open(terminal, &plan, &home).map_err(CommandError::new)
+    resume::open(terminal, &plan, &home_dir(&app)?).map_err(CommandError::new)
 }
 
 /// The one command that resumes the session `id` from `source` from any
@@ -417,23 +450,34 @@ pub fn resume_command<R: Runtime>(
     source: Source,
     id: String,
 ) -> CommandResult<String> {
-    let home = home_dir(&app)?;
-    Ok(resume_plan(&library, &source, &id, &home)?.anywhere())
+    Ok(resume_plan(&app, &library, &source, &id)?.anywhere())
+}
+
+/// How the session `id` from `source` resumes, its folder looked up in the
+/// person's home folder once it is gone; or why it cannot, or the error for
+/// one the library does not hold.
+fn resume_plan<R: Runtime>(
+    app: &AppHandle<R>,
+    library: &Library,
+    source: &Source,
+    id: &str,
+) -> CommandResult<resume::Plan> {
+    let stored = stored_session(library, source, id)?;
+    resume::plan(&stored, &home_dir(app)?).map_err(CommandError::new)
 }
 
 /// Opens the session `id` from `source` in its vendor's desktop app, by the
-/// vendor's own route (US-28, D-44, D-49); or says what is missing or what
-/// failed.
+/// vendor's own route (US-28, D-44, D-49), and says it asked, as the
+/// interface shows it; or says what is missing or what failed.
 #[tauri::command(async)]
 pub fn open_in_desktop<R: Runtime>(
     app: AppHandle<R>,
     library: State<'_, Library>,
     source: Source,
     id: String,
-) -> CommandResult<()> {
+) -> CommandResult<String> {
     let home = home_dir(&app)?;
-    let stored =
-        read_index(&library, |index| index.session(&source, &id))?.ok_or_else(not_indexed)?;
+    let stored = stored_session(&library, &source, &id)?;
     let route = resume::desktop_route(&stored, &home, &resume::cli_search_path(&home))
         .map_err(CommandError::new)?;
     eprintln!(
@@ -443,15 +487,10 @@ pub fn open_in_desktop<R: Runtime>(
     resume::open_in_desktop(&route).map_err(CommandError::new)
 }
 
-/// How the session `id` from `source` resumes, or why it cannot.
-fn resume_plan(
-    library: &Library,
-    source: &Source,
-    id: &str,
-    home: &std::path::Path,
-) -> CommandResult<resume::Plan> {
-    let stored = read_index(library, |index| index.session(source, id))?.ok_or_else(not_indexed)?;
-    resume::plan(&stored, home).map_err(CommandError::new)
+/// The session `id` from `source` as the index holds it, or the error for
+/// one it does not.
+fn stored_session(library: &Library, source: &Source, id: &str) -> CommandResult<StoredSession> {
+    read_index(library, |index| index.session(source, id))?.ok_or_else(not_indexed)
 }
 
 /// The person's home folder.
@@ -471,11 +510,7 @@ pub fn session_markdown(
     id: String,
     options: ExportOptions,
 ) -> CommandResult<String> {
-    let export = read_index(&library, |index| {
-        export::session_markdown(index, &source, &id, options, export::local)
-    })?
-    .ok_or_else(not_indexed)?;
-    Ok(export.markdown)
+    Ok(exported(&library, &source, &id, options)?.markdown)
 }
 
 /// Saves the session `id` from `source` as Markdown, as `options` asks, to a
@@ -491,15 +526,26 @@ pub fn save_session_markdown<R: Runtime>(
     options: ExportOptions,
 ) -> CommandResult<Option<String>> {
     // Written before the panel opens, so the index is not held while it is.
-    let export = read_index(&library, |index| {
-        export::session_markdown(index, &source, &id, options, export::local)
-    })?
-    .ok_or_else(not_indexed)?;
+    let export = exported(&library, &source, &id, options)?;
     let Some(path) = pick_save_path(&app, &export.file_name)? else {
         return Ok(None);
     };
     export::save(&path, &export.markdown).map_err(CommandError::new)?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// The session `id` from `source` as Markdown, as `options` asks, its times
+/// in the Mac's time zone; or the error for a session not in the library.
+fn exported(
+    library: &Library,
+    source: &Source,
+    id: &str,
+    options: ExportOptions,
+) -> CommandResult<SessionMarkdown> {
+    read_index(library, |index| {
+        export::session_markdown(index, source, id, options, export::local)
+    })?
+    .ok_or_else(not_indexed)
 }
 
 /// Asks the person where to save a Markdown file with the system's save
@@ -508,30 +554,51 @@ fn pick_save_path<R: Runtime>(
     app: &AppHandle<R>,
     name: &str,
 ) -> CommandResult<Option<std::path::PathBuf>> {
+    // The panel is macOS's: elsewhere there is none to show.
     #[cfg(target_os = "macos")]
-    {
-        let (sender, picked) = std::sync::mpsc::channel();
+    let pick = {
         let name = name.to_owned();
-        // The panel belongs to the main thread.
-        app.run_on_main_thread(move || {
-            let path = rfd::FileDialog::new()
+        move || {
+            rfd::FileDialog::new()
                 .set_title("Save the session as Markdown")
                 .set_file_name(name)
                 .add_filter("Markdown", &["md"])
-                .save_file();
-            let _ = sender.send(path);
+                .save_file()
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let pick = {
+        let _ = name;
+        || None
+    };
+    on_main_thread(app, "The save panel", pick)
+}
+
+/// Runs `pick`, which shows one of the system's panels, on the main thread
+/// the panels belong to, and returns what it picked; `what` names the panel,
+/// such as "The save panel", when it fails. Only macOS has the panels.
+fn on_main_thread<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    what: &str,
+    pick: impl FnOnce() -> T + Send + 'static,
+) -> CommandResult<T> {
+    #[cfg(target_os = "macos")]
+    {
+        let (sender, picked) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = sender.send(pick());
         })
-        .map_err(|error| CommandError::new(format!("The save panel failed: {error}")))?;
+        .map_err(|error| CommandError::new(format!("{what} failed: {error}")))?;
         picked
             .recv()
-            .map_err(|_| CommandError::new("The save panel closed unexpectedly."))
+            .map_err(|_| CommandError::new(format!("{what} closed unexpectedly.")))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, name);
-        Err(CommandError::new(
-            "Saving to a file is not supported on this system yet.",
-        ))
+        let _ = (app, pick);
+        Err(CommandError::new(format!(
+            "{what} is not available on this system yet."
+        )))
     }
 }
 
@@ -777,29 +844,17 @@ pub fn purge_archive<R: Runtime>(
 /// `None` when they cancel.
 #[tauri::command(async)]
 pub fn pick_folder<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<String>> {
+    // The picker is macOS's: elsewhere there is none to show.
     #[cfg(target_os = "macos")]
-    {
-        let (sender, picked) = std::sync::mpsc::channel();
-        // The picker belongs to the main thread.
-        app.run_on_main_thread(move || {
-            let folder = rfd::FileDialog::new()
-                .set_title("Add a folder of sessions")
-                .pick_folder();
-            let _ = sender.send(folder);
-        })
-        .map_err(|error| CommandError::new(format!("The folder picker failed: {error}")))?;
-        let folder = picked
-            .recv()
-            .map_err(|_| CommandError::new("The folder picker closed unexpectedly."))?;
-        Ok(folder.map(|folder| folder.to_string_lossy().into_owned()))
-    }
+    let pick = || {
+        rfd::FileDialog::new()
+            .set_title("Add a folder of sessions")
+            .pick_folder()
+    };
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Err(CommandError::new(
-            "Picking a folder is not supported on this system yet.",
-        ))
-    }
+    let pick = || None::<std::path::PathBuf>;
+    let folder = on_main_thread(&app, "The folder picker", pick)?;
+    Ok(folder.map(|folder| folder.to_string_lossy().into_owned()))
 }
 
 /// The folders the person added (D-67), each with what it holds.
@@ -964,7 +1019,7 @@ pub fn exclude_project<R: Runtime>(
 ) -> CommandResult<()> {
     indexing.change(&app, || {
         let left = write_index(&library, |index| index.exclude_project(project))?
-            .ok_or_else(|| CommandError::new("This project is not in the library."))?;
+            .ok_or_else(project_not_indexed)?;
         Archive::in_data_dir(&data_dir.0)
             .remove_all(left.iter().map(|(source, id)| (source, id.as_str())))
             .map_err(|error| {
@@ -1116,10 +1171,19 @@ mod tests {
     use tauri::{Listener, Manager};
 
     use super::*;
-    use crate::test_support::mock_app;
+    use crate::test_support::{app_with, mock_app};
 
+    /// A mock app with its data folder at `data_dir`, and no library.
     fn app(data_dir: &str) -> tauri::App<MockRuntime> {
         let app = mock_app();
+        app.manage(DataDir(PathBuf::from(data_dir)));
+        app
+    }
+
+    /// A mock app whose library is `index`, with its data folder at
+    /// `data_dir`.
+    fn app_on(index: Index, data_dir: &str) -> tauri::App<MockRuntime> {
+        let app = app_with(index);
         app.manage(DataDir(PathBuf::from(data_dir)));
         app
     }
@@ -1161,8 +1225,7 @@ mod tests {
     #[test]
     fn the_library_page_command_serves_the_index_in_pages() {
         let (_corpus, _data, index) = crate::test_support::indexed_corpus();
-        let app = app("/tmp/claudex-bridge-test");
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, "/tmp/claudex-bridge-test");
         let page = session_page(
             app.state::<Library>(),
             SessionFilter::Mine,
@@ -1202,8 +1265,7 @@ mod tests {
     #[test]
     fn the_projects_command_counts_each_project_under_the_filter() {
         let (_corpus, _data, index) = crate::test_support::indexed_corpus();
-        let app = app("/tmp/claudex-bridge-test");
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, "/tmp/claudex-bridge-test");
         let mine = projects(app.state::<Library>(), SessionFilter::Mine).unwrap();
         let everything = projects(app.state::<Library>(), SessionFilter::Everything).unwrap();
         assert_eq!((mine.all, everything.all), (13, 17));
@@ -1237,8 +1299,7 @@ mod tests {
     #[test]
     fn the_transcript_commands_serve_a_session_header_and_pages() {
         let (_corpus, _data, index) = crate::test_support::indexed_corpus();
-        let app = app("/tmp/claudex-bridge-test");
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, "/tmp/claudex-bridge-test");
         let source = || Source::from("claudeCode".to_owned());
         let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
         let detail = session_detail(app.state::<Library>(), source(), id()).unwrap();
@@ -1271,8 +1332,7 @@ mod tests {
     #[test]
     fn the_settings_commands_read_and_write_settings_and_announce_the_change() {
         let (_data, index) = crate::test_support::temp_index();
-        let app = app("/tmp/claudex-bridge-test");
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, "/tmp/claudex-bridge-test");
         assert_eq!(settings(app.state::<Library>()).unwrap().theme, Theme::Dark);
         let (sender, received) = mpsc::channel();
         app.listen("settings", move |event| {
@@ -1315,8 +1375,7 @@ mod tests {
     #[test]
     fn a_hotkey_that_is_not_one_leaves_the_setting_as_it_was() {
         let (_data, index) = crate::test_support::temp_index();
-        let app = app("/tmp/claudex-bridge-test");
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, "/tmp/claudex-bridge-test");
         let change = |value: serde_json::Value| {
             update_settings(
                 app.handle().clone(),
@@ -1358,8 +1417,7 @@ mod tests {
             .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
         std::fs::remove_file(gone).unwrap();
         crate::test_support::run(&mut index, &corpus.stores());
-        let app = app(data.path().to_str().unwrap());
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, data.path().to_str().unwrap());
 
         let before = storage(app.state::<Library>(), app.state::<DataDir>()).unwrap();
         assert_eq!(before.source_deleted, 1);
@@ -1398,8 +1456,7 @@ mod tests {
     #[test]
     fn adding_and_removing_extra_folders_keeps_the_list_in_settings() {
         let (data, index) = crate::test_support::temp_index();
-        let app = app(data.path().to_str().unwrap());
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, data.path().to_str().unwrap());
         app.manage(Indexing::default());
         let flat = tempfile::tempdir().unwrap();
         let rollout = crate::test_support::fixtures()
@@ -1456,8 +1513,7 @@ mod tests {
     fn the_remove_commands_delete_a_sessions_copies_and_restore_lists_it_no_more() {
         let corpus = crate::test_support::Corpus::new();
         let (data, index) = corpus.indexed();
-        let app = app(data.path().to_str().unwrap());
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, data.path().to_str().unwrap());
         app.manage(Indexing::default());
         let source = || Source::from("claudeCode".to_owned());
         let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
@@ -1515,8 +1571,7 @@ mod tests {
     #[test]
     fn the_search_command_answers_on_a_connection_of_its_own() {
         let (_corpus, data, index) = crate::test_support::indexed_corpus();
-        let app = app(data.path().to_str().unwrap());
-        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let app = app_on(index, data.path().to_str().unwrap());
         app.manage(Searching::default());
         let ask = |text: &str| {
             search(

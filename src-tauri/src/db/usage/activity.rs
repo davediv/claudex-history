@@ -6,32 +6,19 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
-use serde::{Deserialize, Serialize};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
+use rusqlite::{Params, params};
+use serde::Serialize;
 
+use super::DayRange;
 use crate::db::{DbError, Index};
-
-/// The period the activity view reads: local days, both included, `None`
-/// for no bound.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "camelCase")]
-pub struct ActivityQuery {
-    pub from: Option<NaiveDate>,
-    pub to: Option<NaiveDate>,
-}
-
-impl ActivityQuery {
-    fn holds(&self, day: NaiveDate) -> bool {
-        self.from.is_none_or(|from| day >= from) && self.to.is_none_or(|to| day <= to)
-    }
-}
 
 /// One local day's sessions and prompts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityDay {
+    /// The local day.
     pub day: NaiveDate,
     /// How many sessions started on it, of every kind.
     pub sessions: u32,
@@ -56,20 +43,43 @@ pub struct Activity {
     pub prompts: u32,
 }
 
+/// When the sessions started from `?1` on and before `?2`, either null for
+/// no bound.
+const STARTED: &str = "SELECT started FROM sessions
+    WHERE started IS NOT NULL AND (?1 IS NULL OR started >= ?1) AND (?2 IS NULL OR started < ?2)";
+
+/// When the person typed the prompts recorded from `?1` on and before `?2`,
+/// read from the `messages_prompts` index alone.
+const TYPED: &str = "SELECT time FROM messages
+    WHERE author = 'person' AND time >= ?1 AND time < ?2";
+
+/// When the sessions of the prompts their source recorded no time for, as
+/// the 2025 Codex schema does, started: such a prompt counts then.
+const TYPED_UNTIMED: &str = "SELECT coalesce(sessions.started, sessions.last_active)
+    FROM messages JOIN sessions ON sessions.id = messages.session_id
+    WHERE messages.author = 'person' AND messages.time IS NULL";
+
 impl Index {
-    /// When the person worked over `query`'s period, in the Mac's local time
-    /// zone (US-37).
-    pub fn activity(&self, query: &ActivityQuery) -> Result<Activity, DbError> {
-        self.activity_in(query, &Local)
+    /// When the person worked over the period `range`, in the Mac's local
+    /// time zone (US-37).
+    pub fn activity(&self, range: &DayRange) -> Result<Activity, DbError> {
+        self.activity_in(range, &Local)
     }
 
     /// [`Index::activity`], with days and hours in `zone`.
     pub fn activity_in<Tz: TimeZone>(
         &self,
-        query: &ActivityQuery,
+        range: &DayRange,
         zone: &Tz,
     ) -> Result<Activity, DbError> {
-        let local = |ms: i64| zone.timestamp_millis_opt(ms).single();
+        // What can fall in the period in some time zone is read; its days in
+        // `zone` are kept.
+        let (from, until) = range.widened();
+        let local = |ms: i64| {
+            zone.timestamp_millis_opt(ms)
+                .single()
+                .filter(|time| range.holds(time.date_naive()))
+        };
         let mut days = BTreeMap::<NaiveDate, ActivityDay>::new();
         let mut activity = Activity {
             hours: vec![0; 24],
@@ -77,43 +87,45 @@ impl Index {
             ..Activity::default()
         };
 
-        let started = self.times("SELECT started FROM sessions WHERE started IS NOT NULL")?;
-        for time in started.into_iter().filter_map(local) {
-            let day = time.date_naive();
-            if query.holds(day) {
-                day_of(&mut days, day).sessions += 1;
+        self.each_time(STARTED, params![from, until], |ms| {
+            if let Some(time) = local(ms) {
+                day_of(&mut days, time.date_naive()).sessions += 1;
                 activity.sessions += 1;
             }
-        }
-        // A prompt its source recorded no time for, as the 2025 Codex schema
-        // does, counts when its session started.
-        let typed = self.times(
-            "SELECT coalesce(messages.time, sessions.started, sessions.last_active)
-            FROM messages JOIN sessions ON sessions.id = messages.session_id
-            WHERE messages.author = 'person'",
-        )?;
-        for time in typed.into_iter().filter_map(local) {
-            let day = time.date_naive();
-            if !query.holds(day) {
-                continue;
+        })?;
+        let mut typed = |ms| {
+            if let Some(time) = local(ms) {
+                day_of(&mut days, time.date_naive()).prompts += 1;
+                activity.prompts += 1;
+                activity.hours[time.hour() as usize] += 1;
+                activity.weekdays[time.weekday().num_days_from_monday() as usize] += 1;
             }
-            day_of(&mut days, day).prompts += 1;
-            activity.prompts += 1;
-            count(&mut activity, &time);
-        }
+        };
+        // The index is read as a range, so both ends are set: the furthest
+        // moments there are at an end the period has no bound at.
+        let bounds = [from.unwrap_or(i64::MIN), until.unwrap_or(i64::MAX)];
+        self.each_time(TYPED, bounds, &mut typed)?;
+        self.each_time(TYPED_UNTIMED, (), &mut typed)?;
         activity.days = days.into_values().collect();
         Ok(activity)
     }
 
-    /// The times, in milliseconds, one column of `sql` holds; a row without
-    /// one adds none.
-    fn times(&self, sql: &str) -> Result<Vec<i64>, DbError> {
-        let times = self
-            .conn
-            .prepare_cached(sql)?
-            .query_map([], |row| row.get::<_, Option<i64>>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(times.into_iter().flatten().collect())
+    /// Hands each time, in milliseconds, in the one column `sql` selects with
+    /// `params` to `visit`; a row without one hands none.
+    fn each_time(
+        &self,
+        sql: &str,
+        params: impl Params,
+        mut visit: impl FnMut(i64),
+    ) -> Result<(), DbError> {
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let mut rows = statement.query(params)?;
+        while let Some(row) = rows.next()? {
+            if let Some(ms) = row.get::<_, Option<i64>>(0)? {
+                visit(ms);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -126,21 +138,15 @@ fn day_of(days: &mut BTreeMap<NaiveDate, ActivityDay>, day: NaiveDate) -> &mut A
     })
 }
 
-/// Counts a prompt typed at `time` in its hour and its weekday.
-fn count<Tz: TimeZone>(activity: &mut Activity, time: &DateTime<Tz>) {
-    activity.hours[time.hour() as usize] += 1;
-    activity.weekdays[time.weekday().num_days_from_monday() as usize] += 1;
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::{FixedOffset, Utc};
 
     use super::*;
-    use crate::test_support::{expected_sessions, indexed_corpus, mock_app};
+    use crate::test_support::{app_with, expected_sessions, indexed_corpus};
 
-    fn all() -> ActivityQuery {
-        ActivityQuery::default()
+    fn all() -> DayRange {
+        DayRange::default()
     }
 
     #[test]
@@ -170,18 +176,39 @@ mod tests {
 
     #[test]
     fn context_is_never_a_prompt() {
-        let (_corpus, _data, index) = indexed_corpus();
+        use crate::db::SessionState;
+        use crate::model::{Author, Session, SessionKind};
+        use crate::test_support::{TEST, temp_index, text_at};
+
+        let (_dir, mut index) = temp_index();
+        // Injected text, at the hour the person typed too: it adds nothing.
+        let messages: Vec<_> = [
+            (Author::Person, "09:00:00", "Rank fresh notes first."),
+            (
+                Author::Context,
+                "09:00:00",
+                "<system-reminder>Be brief.</system-reminder>",
+            ),
+            (Author::Context, "15:00:00", "<environment_context/>"),
+        ]
+        .into_iter()
+        .zip(0..)
+        .map(|((author, time, text), order)| crate::model::Message {
+            order,
+            ..text_at(time, author, text)
+        })
+        .collect();
+        let mut session = Session::new(TEST, "with-context", SessionKind::Mine);
+        session.note_messages(&messages);
+        let row = index
+            .upsert_session(&session, SessionState::SourcePresent)
+            .unwrap();
+        index.append_messages(row, &messages).unwrap();
         let activity = index.activity_in(&all(), &Utc).unwrap();
-        let context: u64 = expected_sessions(None)
-            .iter()
-            .map(|session| session["messages"]["context"].as_u64().unwrap())
-            .sum();
-        assert!(context > 0);
-        let typed: u64 = expected_sessions(None)
-            .iter()
-            .map(|session| session["messages"]["person"].as_u64().unwrap())
-            .sum();
-        assert_eq!(u64::from(activity.prompts), typed, "context left out");
+        assert_eq!(activity.prompts, 1);
+        assert_eq!(activity.hours[9], 1);
+        assert_eq!(activity.hours[15], 0);
+        assert_eq!(activity.days[0].prompts, 1);
     }
 
     #[test]
@@ -204,7 +231,7 @@ mod tests {
         let day = whole.days.last().unwrap().clone();
         let one = index
             .activity_in(
-                &ActivityQuery {
+                &DayRange {
                     from: Some(day.day),
                     to: Some(day.day),
                 },
@@ -215,7 +242,7 @@ mod tests {
         assert_eq!(one.prompts, day.prompts);
         let none = index
             .activity_in(
-                &ActivityQuery {
+                &DayRange {
                     from: NaiveDate::from_ymd_opt(2020, 1, 1),
                     to: NaiveDate::from_ymd_opt(2020, 1, 31),
                 },
@@ -228,11 +255,58 @@ mod tests {
     }
 
     #[test]
+    fn prompts_are_read_from_the_prompts_index() {
+        let (_dir, index) = crate::test_support::temp_index();
+        for sql in [TYPED, TYPED_UNTIMED] {
+            let mut statement = index
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let values = vec![1_i64; statement.parameter_count()];
+            let plan = statement
+                .query_map(rusqlite::params_from_iter(values), |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join("\n");
+            assert!(plan.contains("INDEX messages_prompts"), "{sql}\n{plan}");
+        }
+    }
+
+    #[test]
+    fn a_period_is_read_for_every_time_zone_and_kept_to_its_local_days() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let utc = index.activity_in(&all(), &Utc).unwrap();
+        let zone = FixedOffset::west_opt(11 * 3600).unwrap();
+        let west = index.activity_in(&all(), &zone).unwrap();
+        // Each local day of the zone, read alone, is that day's figures.
+        for day in west.days.iter().chain(&utc.days) {
+            let one = DayRange {
+                from: Some(day.day),
+                to: Some(day.day),
+            };
+            for (zone_days, whole) in [
+                (index.activity_in(&one, &zone).unwrap(), &west),
+                (index.activity_in(&one, &Utc).unwrap(), &utc),
+            ] {
+                let want: Vec<_> = whole
+                    .days
+                    .iter()
+                    .filter(|d| d.day == day.day)
+                    .cloned()
+                    .collect();
+                assert_eq!(zone_days.days, want, "{}", day.day);
+            }
+        }
+    }
+
+    #[test]
     fn the_activity_command_serves_the_local_view() {
         use tauri::Manager;
         let (_corpus, _data, index) = indexed_corpus();
-        let app = mock_app();
-        app.manage(crate::db::Library::Open(std::sync::Mutex::new(index)));
+        let app = app_with(index);
         let activity = crate::bridge::activity(app.state(), all()).unwrap();
         assert_eq!(activity.sessions as usize, expected_sessions(None).len());
     }

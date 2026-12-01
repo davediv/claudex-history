@@ -13,7 +13,7 @@ function field(): HTMLInputElement {
 }
 
 function chips(): string[] {
-  return [...document.querySelectorAll(".search-chip__text")].map(
+  return [...document.querySelectorAll(".search-chip .chip__label")].map(
     (chip) => chip.textContent ?? "",
   );
 }
@@ -62,6 +62,31 @@ describe("search chips", () => {
     );
     expect(chips()).toEqual(["project:quartz-app"]);
     expect(field().value).toBe("");
+
+    // A chip's own button takes it off, and the field keeps the keys.
+    await user.click(
+      screen.getByRole("button", { name: "Remove project:quartz-app" }),
+    );
+    expect(chips()).toEqual([]);
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("have a menu its button opens and closes, and Esc gives focus back to", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await focusSearch(user);
+    const add = screen.getByRole("button", { name: "Add a filter" });
+    await user.click(add);
+    expect(screen.getByRole("menu", { name: "Add a filter" })).toBeTruthy();
+    expect(add.getAttribute("aria-expanded")).toBe("true");
+    await user.click(add);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(add.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(add);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(add);
   });
 
   it("refuse an invalid date inline, making no chip", async () => {

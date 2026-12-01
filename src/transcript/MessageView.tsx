@@ -1,12 +1,12 @@
 import { memo, useContext, useMemo } from "react";
 
-import type { ContextKind } from "../bridge/generated/ContextKind";
 import type { Marker } from "../bridge/generated/Marker";
 import type { Message } from "../bridge/generated/Message";
 import type { Source } from "../bridge/generated/Source";
 import type { SubagentSummary } from "../bridge/generated/SubagentSummary";
 import type { ToolCall } from "../bridge/generated/ToolCall";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
+import { CONTEXT_LABELS } from "../bridge/messages";
 import { CopyMessage } from "../export/CopyMessage";
 import { formatClock, formatFull } from "../ui/time";
 import { Chip } from "../ui/Chip";
@@ -17,6 +17,7 @@ import { Markdown, SessionImages } from "./Markdown";
 import { FindContext, HitsContext } from "./find";
 import type { ChipBase } from "./hooks";
 import { Marked } from "./Marked";
+import { SessionContext } from "./session";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
   type CutOutput,
@@ -26,16 +27,6 @@ import {
 } from "./ToolDetail";
 import { type ChipNote, chipNote, noteText, recordLabel } from "./tools";
 
-/** How each sort of context is labelled (D-77). */
-const CONTEXT: Record<ContextKind, string> = {
-  systemReminder: "System reminder",
-  hookOutput: "Hook output",
-  commandWrapper: "Command",
-  environment: "Environment",
-  developer: "Developer message",
-  other: "Context",
-};
-
 /**
  * Who a message is from, as its transcript names them. Context is named by
  * its sort, never as the person (D-77).
@@ -44,7 +35,7 @@ function authorName(message: Message, source: Source): string {
   if (message.author === "person") return "You";
   if (message.author === "agent") return knownSource(source)?.agent ?? "Agent";
   if (message.kind.type === "unrecognised") return "Unrecognised record";
-  return message.context ? CONTEXT[message.context] : "Context";
+  return message.context ? CONTEXT_LABELS[message.context] : "Context";
 }
 
 /** Where a message stands in an attempt that was rewound (D-55). */
@@ -57,14 +48,9 @@ type Rewound = {
   onToggle: () => void;
 };
 
-type MessageViewProps = {
+/** What a message's body needs to show it, its chip and what it opens. */
+type MessageBodyProps = {
   entry: TranscriptEntry;
-  /** The session's source, which names its agent. */
-  source: Source;
-  /** The session the message is in: the transcript's, or a subagent's. */
-  sessionId: string;
-  /** Whether it starts a run of messages from its author, so it names them. */
-  leads: boolean;
   /** Whether its chip is open. */
   open: boolean;
   /** Opens or closes the chip of the message at `order`. */
@@ -73,8 +59,6 @@ type MessageViewProps = {
   whole: Whole | undefined;
   /** Asks for the message at `order` whole. */
   onShowAll: (order: number) => void;
-  /** For a message of a rewound attempt, where it stands in it. */
-  rewound: Rewound | null;
   /**
    * For a call that spawned a subagent, the subagent, or null when its
    * transcript is not in the library; undefined for any other message, or
@@ -85,19 +69,26 @@ type MessageViewProps = {
   chipBase: ChipBase;
 };
 
+type MessageViewProps = MessageBodyProps & {
+  /** Whether it starts a run of messages from its author, so it names them. */
+  leads: boolean;
+  /** For a message of a rewound attempt, where it stands in it. */
+  rewound: Rewound | null;
+};
+
 /**
- * One message of a transcript: what was said in full, or a one-line chip for
- * a tool call or thinking that opens in place (D-39), with the time it was
- * recorded and an action that copies it as Markdown (US-30).
+ * One message of a transcript, in the session `SessionContext` names: what
+ * was said in full, or a one-line chip for a tool call or thinking that
+ * opens in place (D-39), with the time it was recorded and an action that
+ * copies it as Markdown (US-30).
  */
 export const MessageView = memo(function MessageView({
   entry,
   leads,
   rewound,
-  sessionId,
   ...chip
 }: MessageViewProps) {
-  const { source } = chip;
+  const { source } = useContext(SessionContext);
   const { message } = entry;
   const kind = message.kind;
   const { needle, active } = useContext(FindContext);
@@ -147,9 +138,7 @@ export const MessageView = memo(function MessageView({
         </div>
       )}
       <div className="message__aside">
-        {shown && (
-          <CopyMessage source={source} id={sessionId} order={message.order} />
-        )}
+        {shown && <CopyMessage order={message.order} />}
         {message.time && (
           <time
             className="message__time"
@@ -164,14 +153,8 @@ export const MessageView = memo(function MessageView({
   );
 });
 
-type MessageBodyProps = Omit<
-  MessageViewProps,
-  "leads" | "rewound" | "sessionId"
->;
-
 function MessageBody({
   entry,
-  source,
   open,
   onToggle,
   whole,
@@ -223,7 +206,6 @@ function MessageBody({
           <AgentCall
             call={kind}
             subagent={subagent}
-            source={source}
             base={chipBase}
             open={open}
             onToggle={toggle}
@@ -284,7 +266,6 @@ function MessageBody({
 type AgentCallProps = {
   call: ToolCall;
   subagent: SubagentSummary | null;
-  source: Source;
   base: ChipBase;
   open: boolean;
   onToggle: () => void;
@@ -300,12 +281,12 @@ type AgentCallProps = {
 function AgentCall({
   call,
   subagent,
-  source,
   base,
   open,
   onToggle,
   output,
 }: AgentCallProps) {
+  const { source } = useContext(SessionContext);
   const name = subagent
     ? [subagent.agentType, subagent.description].filter(Boolean).join(": ") ||
       "Subagent"

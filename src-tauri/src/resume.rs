@@ -3,9 +3,10 @@
 //! source's own resume command, or that command is copied to run anywhere.
 //!
 //! Claude Code resumes with `claude --resume <id>` from the session's folder
-//! (D-44); Codex with `codex resume -C <folder> <id>`, the folder passed so
+//! (D-44); Codex with `codex resume -C <folder> -- <id>`, the folder passed so
 //! it does not ask (D-49). Every value is quoted for the shell, so a folder
-//! named with spaces, quotes, `$` or `;` runs nothing else.
+//! named with spaces, quotes, `$` or `;` runs nothing else; and only a session
+//! whose id has a plain shape is resumed, so no id is read as an option.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{SessionState, StoredSession};
 use crate::model::{SessionKind, Source};
+use crate::reader::{CLAUDE_CODE, CODEX, claude, codex, known};
 
 /// A terminal Resume can open (D-82).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +36,7 @@ pub enum Terminal {
 
 impl Terminal {
     /// Every terminal Resume knows, in the order settings list them.
-    pub const ALL: [Self; 4] = [Self::Terminal, Self::ITerm2, Self::Ghostty, Self::Warp];
+    const ALL: [Self; 4] = [Self::Terminal, Self::ITerm2, Self::Ghostty, Self::Warp];
 
     /// The name the person knows it by.
     pub fn name(self) -> &'static str {
@@ -56,36 +58,48 @@ impl Terminal {
         }
     }
 
-    /// The name AppleScript addresses it by, for the terminals driven that
-    /// way.
-    fn scripted(self) -> Option<&'static str> {
-        match self {
-            Self::Terminal => Some("Terminal"),
-            Self::ITerm2 => Some("iTerm"),
-            Self::Ghostty | Self::Warp => None,
-        }
-    }
-
-    /// Whether it is installed: its bundle is in one of the folders apps are
-    /// installed in, under `home`.
-    pub fn installed_in(self, home: &Path) -> bool {
+    /// Whether it is installed: Terminal always, as macOS comes with it;
+    /// another when its bundle is in one of the folders apps are installed
+    /// in, under `home`.
+    fn installed_in(self, home: &Path) -> bool {
         let folders = [
             PathBuf::from("/Applications"),
             PathBuf::from("/Applications/Utilities"),
             PathBuf::from("/System/Applications/Utilities"),
             home.join("Applications"),
         ];
-        folders
-            .iter()
-            .any(|folder| folder.join(self.bundle()).is_dir())
+        self == Self::Terminal
+            || folders
+                .iter()
+                .any(|folder| folder.join(self.bundle()).is_dir())
     }
 }
 
-/// The terminals installed on this Mac, Terminal always among them.
-pub fn installed_terminals(home: &Path) -> Vec<Terminal> {
+/// A terminal Resume can open, with the name the person knows it by and
+/// whether it is installed, for the settings screen's choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalChoice {
+    /// The terminal, as settings store it.
+    pub terminal: Terminal,
+    /// Its name, such as "iTerm2".
+    pub name: String,
+    /// Whether it is installed on this Mac: Terminal always is. One that is
+    /// not can still be the one settings hold, chosen before it was removed.
+    pub installed: bool,
+}
+
+/// Every terminal Resume knows, in the order settings list them, each saying
+/// whether it is installed, its bundle looked for under `home` too (D-82).
+pub fn terminal_choices(home: &Path) -> Vec<TerminalChoice> {
     Terminal::ALL
         .into_iter()
-        .filter(|terminal| *terminal == Terminal::Terminal || terminal.installed_in(home))
+        .map(|terminal| TerminalChoice {
+            terminal,
+            name: terminal.name().to_owned(),
+            installed: terminal.installed_in(home),
+        })
         .collect()
 }
 
@@ -112,17 +126,19 @@ impl Plan {
 }
 
 /// How `stored` resumes, its folder looked up under `home`; or why it
-/// cannot (see [`resumable`]).
+/// cannot (see [`blocked`]).
 pub fn plan(stored: &StoredSession, home: &Path) -> Result<Plan, String> {
     let folder = resumable(stored, home)?;
     let id = stored.session.id.clone();
-    let words = match stored.session.source.id() {
-        "claudeCode" => vec!["claude".to_owned(), "--resume".into(), id],
+    let words = match &stored.session.source {
+        source if *source == claude::SOURCE => vec!["claude".to_owned(), "--resume".into(), id],
+        // `--` ends Codex's options, so the id is only ever the session's.
         _ => vec![
             "codex".to_owned(),
             "resume".into(),
             "-C".into(),
             folder.to_string_lossy().into_owned(),
+            "--".into(),
             id,
         ],
     };
@@ -136,23 +152,59 @@ pub fn plan(stored: &StoredSession, home: &Path) -> Result<Plan, String> {
     })
 }
 
-/// The folder `stored` resumes in — its own, or `home` once that is gone
-/// (D-82) — or why its tool cannot resume it: its source file is gone, so
-/// only the archive copy is left (D-82), or it is a Claude Code subagent,
-/// which resumes with the session that started it.
-fn resumable(stored: &StoredSession, home: &Path) -> Result<PathBuf, String> {
-    let session = &stored.session;
-    let tool = tool_name(&session.source)?;
-    if stored.state != SessionState::SourcePresent {
-        return Err(format!(
+/// Why the session `id` from `source` of `kind`, its file in `state`, cannot
+/// be resumed or opened in its desktop app; `None` when it can. Its tool may
+/// not be one the app knows; its id, which can come from a file's name, may
+/// not be a plain one (see [`is_plain_id`]), so its tool could read it as an
+/// option; its source file may be gone, so only the archive copy is left
+/// (D-82); or it may be a Claude Code subagent, which resumes with the session
+/// that started it. The library's rows and the transcript's header carry it,
+/// so the interface reads this rule rather than its own.
+pub fn blocked(
+    source: &Source,
+    id: &str,
+    kind: SessionKind,
+    state: SessionState,
+) -> Option<String> {
+    let Some(tool) = known(source).map(|known| known.tool) else {
+        return Some(format!("Sessions from {} cannot be resumed.", source.id()));
+    };
+    if !is_plain_id(id) {
+        return Some(format!(
+            "Its id is not a plain session id, so {tool} cannot be asked to resume it safely."
+        ));
+    }
+    if state != SessionState::SourcePresent {
+        return Some(format!(
             "Its source file is gone, so {tool} cannot resume it: only the archive copy is left."
         ));
     }
-    if session.source.id() == "claudeCode" && session.kind == SessionKind::Subagent {
-        return Err(
+    if *source == claude::SOURCE && kind == SessionKind::Subagent {
+        return Some(
             "A Claude Code subagent cannot be resumed on its own: resume the session that started it."
                 .into(),
         );
+    }
+    None
+}
+
+/// Whether `id` has the shape of an id a source gives a session: an ASCII
+/// letter or digit, then only those, `.`, `_` and `-`. Such an id is one word
+/// to a shell and never an option to the tool given it, as `--last` would be.
+fn is_plain_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The folder `stored` resumes in — its own, or `home` once that is gone
+/// (D-82) — or why it cannot be resumed (see [`blocked`]).
+fn resumable(stored: &StoredSession, home: &Path) -> Result<PathBuf, String> {
+    let session = &stored.session;
+    if let Some(reason) = blocked(&session.source, &session.id, session.kind, stored.state) {
+        return Err(reason);
     }
     Ok(session
         .folder
@@ -197,12 +249,13 @@ impl DesktopRoute {
         }
     }
 
-    /// The desktop app it asks.
-    fn app(&self) -> &'static str {
-        match self {
-            Self::Claude { .. } => "the Claude desktop app",
-            Self::Codex { .. } => "the Codex desktop app",
-        }
+    /// The desktop app it asks, named after its agent.
+    fn app(&self) -> String {
+        let vendor = match self {
+            Self::Claude { .. } => CLAUDE_CODE,
+            Self::Codex { .. } => CODEX,
+        };
+        format!("the {} desktop app", vendor.agent)
     }
 }
 
@@ -216,7 +269,7 @@ pub fn desktop_route(
 ) -> Result<DesktopRoute, String> {
     let folder = resumable(stored, home)?;
     let id = stored.session.id.clone();
-    if stored.session.source.id() == "codex" {
+    if stored.session.source == codex::SOURCE {
         return Ok(DesktopRoute::Codex {
             link: format!("codex://threads/{}", link_segment(&id)),
         });
@@ -266,9 +319,11 @@ fn link_segment(id: &str) -> String {
 /// handed over: `claude --desktop` returns once the app has the session.
 const DESKTOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Takes `route`, or says what is missing or what failed (US-28).
-pub fn open_in_desktop(route: &DesktopRoute) -> Result<(), String> {
+/// Takes `route`, and says what it did, as the interface shows it; or says
+/// what is missing or what failed (US-28).
+pub fn open_in_desktop(route: &DesktopRoute) -> Result<String, String> {
     let app = route.app();
+    let asked = format!("Asked {app} to open it.");
     let mut child = route
         .command()
         .stdin(std::process::Stdio::null())
@@ -278,7 +333,7 @@ pub fn open_in_desktop(route: &DesktopRoute) -> Result<(), String> {
         .map_err(|error| {
             format!(
                 "{} could not be asked to open it: {error}.",
-                capitalised(app)
+                capitalised(&app)
             )
         })?;
     let started = std::time::Instant::now();
@@ -291,13 +346,13 @@ pub fn open_in_desktop(route: &DesktopRoute) -> Result<(), String> {
             // Still running: the app has it. It is reaped when it ends.
             Ok(None) => {
                 std::thread::spawn(move || child.wait());
-                return Ok(());
+                return Ok(asked);
             }
             Err(error) => return Err(format!("Opening it in {app} failed: {error}.")),
         }
     };
     if status.success() {
-        return Ok(());
+        return Ok(asked);
     }
     let mut stderr = String::new();
     if let Some(mut pipe) = child.stderr.take() {
@@ -323,11 +378,11 @@ fn desktop_failure(route: &DesktopRoute, stderr: &str) -> String {
                 .into()
         }
         _ if stderr.is_empty() => {
-            format!("{} could not open this session.", capitalised(route.app()))
+            format!("{} could not open this session.", capitalised(&route.app()))
         }
         _ => format!(
             "{} could not open this session: {stderr}",
-            capitalised(route.app())
+            capitalised(&route.app())
         ),
     }
 }
@@ -341,19 +396,10 @@ fn capitalised(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The name of the tool that resumes sessions from `source`.
-pub fn tool_name(source: &Source) -> Result<&'static str, String> {
-    match source.id() {
-        "claudeCode" => Ok("Claude Code"),
-        "codex" => Ok("Codex"),
-        other => Err(format!("Sessions from {other} cannot be resumed.")),
-    }
-}
-
 /// `word` as one word for a POSIX shell: as it is when it holds only
 /// characters the shell never reads specially, otherwise in single quotes,
 /// with each single quote written as `'\''`.
-pub fn quote(word: &str) -> String {
+fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .chars()
@@ -368,7 +414,7 @@ pub fn quote(word: &str) -> String {
 /// Opens `terminal` in the plan's folder, running its command, or says why it
 /// could not, and how to allow it when macOS refused the automation it needs.
 pub fn open(terminal: Terminal, plan: &Plan, home: &Path) -> Result<(), String> {
-    if !(terminal == Terminal::Terminal || terminal.installed_in(home)) {
+    if !terminal.installed_in(home) {
         return Err(format!(
             "{} is not installed. Choose another terminal in Settings.",
             terminal.name()
@@ -389,17 +435,21 @@ pub fn open(terminal: Terminal, plan: &Plan, home: &Path) -> Result<(), String> 
 
 /// The command that opens `terminal` on `plan`.
 fn launch(terminal: Terminal, plan: &Plan, home: &Path) -> Result<Command, String> {
-    let line = plan.anywhere();
-    if let Some(script) = applescript(terminal) {
-        // The command is the script's argument, never part of its text.
-        let mut osascript = Command::new("osascript");
-        for statement in script {
-            osascript.arg("-e").arg(statement);
-        }
-        osascript.arg(line);
-        return Ok(osascript);
-    }
     match terminal {
+        Terminal::Terminal => Ok(osascript(
+            "Terminal",
+            &["activate", "do script (item 1 of argv)"],
+            &plan.anywhere(),
+        )),
+        Terminal::ITerm2 => Ok(osascript(
+            "iTerm",
+            &[
+                "activate",
+                "set resumed to (create window with default profile)",
+                "tell current session of resumed to write text (item 1 of argv)",
+            ],
+            &plan.anywhere(),
+        )),
         Terminal::Ghostty => {
             let shell = login_shell();
             let mut open = Command::new("open");
@@ -427,29 +477,24 @@ fn launch(terminal: Terminal, plan: &Plan, home: &Path) -> Result<Command, Strin
             open.arg(format!("warp://launch/{WARP_LAUNCH_NAME}"));
             Ok(open)
         }
-        Terminal::Terminal | Terminal::ITerm2 => unreachable!("scripted terminals return above"),
     }
 }
 
-/// The AppleScript that opens a new window of `terminal` running its
-/// argument, for the terminals driven by AppleScript.
-fn applescript(terminal: Terminal) -> Option<Vec<String>> {
-    let app = terminal.scripted()?;
-    let body: &[&str] = match terminal {
-        Terminal::Terminal => &["activate", "do script (item 1 of argv)"],
-        _ => &[
-            "activate",
-            "set resumed to (create window with default profile)",
-            "tell current session of resumed to write text (item 1 of argv)",
-        ],
-    };
-    let mut script = vec![
-        "on run argv".to_owned(),
-        format!("tell application \"{app}\""),
-    ];
-    script.extend(body.iter().map(|line| (*line).to_owned()));
-    script.extend(["end tell".to_owned(), "end run".to_owned()]);
-    Some(script)
+/// `osascript` running an AppleScript that tells the application AppleScript
+/// calls `app` to do `body`, with `line` its one argument: the command is
+/// the script's argument, never part of its text.
+fn osascript(app: &str, body: &[&str], line: &str) -> Command {
+    let tell = format!("tell application \"{app}\"");
+    let script = ["on run argv", &tell]
+        .into_iter()
+        .chain(body.iter().copied())
+        .chain(["end tell", "end run"]);
+    let mut osascript = Command::new("osascript");
+    for statement in script {
+        osascript.arg("-e").arg(statement);
+    }
+    osascript.arg(line);
+    osascript
 }
 
 /// What the person is told when `terminal` would not open, from what the
@@ -558,7 +603,76 @@ mod tests {
         assert_eq!(claude.folder, folder.path());
         assert_eq!(claude.command, "claude --resume c1a0de00-1");
         let codex = plan(&stored("codex", "c0de0000-1", Some(path)), Path::new("/")).unwrap();
-        assert_eq!(codex.command, format!("codex resume -C {path} c0de0000-1"));
+        assert_eq!(
+            codex.command,
+            format!("codex resume -C {path} -- c0de0000-1")
+        );
+    }
+
+    #[test]
+    fn an_id_that_could_be_read_as_an_option_is_never_resumed_or_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str();
+        let (bin, _cli) = stand_in_cli("#!/bin/sh\nexit 0\n");
+        let search = [bin.path().to_owned()];
+        for (source, tool) in [("claudeCode", "Claude Code"), ("codex", "Codex")] {
+            let reason = format!(
+                "Its id is not a plain session id, so {tool} cannot be asked to resume it safely."
+            );
+            for id in [
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--last",
+                "-C",
+                "",
+                ".hidden",
+                "_x",
+                " c0de0000-1",
+                "c0de 0000",
+                "c0de;rm",
+                "c0de/../x",
+            ] {
+                let session = stored(source, id, path);
+                // Resume and Copy command both follow the plan.
+                assert_eq!(plan(&session, Path::new("/")), Err(reason.clone()), "{id}");
+                assert_eq!(
+                    desktop_route(&session, Path::new("/"), &search),
+                    Err(reason.clone()),
+                    "{id}"
+                );
+                assert_eq!(
+                    blocked(
+                        &session.session.source,
+                        id,
+                        SessionKind::Mine,
+                        session.state
+                    ),
+                    Some(reason.clone()),
+                    "the row says so too: {id}"
+                );
+            }
+        }
+        // A UUID resumes as it is, after the `--` that ends Codex's options.
+        let uuid = "c0de0000-0000-7000-8000-000000000001";
+        let codex = plan(&stored("codex", uuid, path), Path::new("/")).unwrap();
+        assert_eq!(
+            codex.command,
+            format!("codex resume -C {} -- {uuid}", quote(path.unwrap()))
+        );
+        let claude_uuid = "c1a0de00-0000-4000-8000-000000000001";
+        let claude = plan(&stored("claudeCode", claude_uuid, path), Path::new("/")).unwrap();
+        assert_eq!(claude.command, format!("claude --resume {claude_uuid}"));
+        assert!(desktop_route(&stored("codex", uuid, path), Path::new("/"), &[]).is_ok());
+        assert!(
+            desktop_route(
+                &stored("claudeCode", claude_uuid, path),
+                Path::new("/"),
+                &search
+            )
+            .is_ok()
+        );
+        // Names with dots and underscores after the first character are ids too.
+        assert!(is_plain_id("agent-a1b2.c3_d4"));
+        assert!(is_plain_id("7"));
     }
 
     #[test]
@@ -574,7 +688,7 @@ mod tests {
         assert_eq!(
             run(&line),
             format!(
-                "codex in {path}\n[resume]\n[-C]\n[{path}]\n[c0de0000-1]\n",
+                "codex in {path}\n[resume]\n[-C]\n[{path}]\n[--]\n[c0de0000-1]\n",
                 path = path.display()
             )
         );
@@ -675,7 +789,22 @@ mod tests {
         let mut codex_subagent = stored("codex", "c0de0000-2", None);
         codex_subagent.session.kind = SessionKind::Subagent;
         assert!(plan(&codex_subagent, Path::new("/")).is_ok());
-        assert!(plan(&stored("cursor", "x", None), Path::new("/")).is_err());
+        assert_eq!(
+            plan(&stored("cursor", "x", None), Path::new("/")).unwrap_err(),
+            "Sessions from cursor cannot be resumed."
+        );
+        // The rule the library's rows carry is the one Resume follows.
+        let reason = |stored: &StoredSession| {
+            blocked(
+                &stored.session.source,
+                &stored.session.id,
+                stored.session.kind,
+                stored.state,
+            )
+        };
+        assert_eq!(reason(&deleted), plan(&deleted, Path::new("/")).err());
+        assert_eq!(reason(&subagent), plan(&subagent, Path::new("/")).err());
+        assert_eq!(reason(&codex_subagent), None);
     }
 
     #[test]
@@ -738,18 +867,33 @@ mod tests {
     }
 
     #[test]
-    fn terminal_is_always_offered_and_first() {
+    fn every_terminal_is_offered_terminal_first_and_always_installed() {
         let home = tempfile::tempdir().unwrap();
-        assert_eq!(
-            installed_terminals(home.path()).first(),
-            Some(&Terminal::Terminal)
-        );
+        let choices = terminal_choices(home.path());
+        let terminals: Vec<Terminal> = choices.iter().map(|choice| choice.terminal).collect();
+        assert_eq!(terminals, Terminal::ALL);
+        assert!(choices[0].installed, "Terminal is always installed");
         std::fs::create_dir_all(home.path().join("Applications/Warp.app")).unwrap();
         assert!(Terminal::Warp.installed_in(home.path()));
-        assert!(installed_terminals(home.path()).contains(&Terminal::Warp));
+        let warp = terminal_choices(home.path())
+            .into_iter()
+            .find(|choice| choice.terminal == Terminal::Warp)
+            .unwrap();
+        assert!(warp.installed);
         let name = |terminal| serde_json::to_value(terminal).unwrap();
         assert_eq!(name(Terminal::ITerm2), "iTerm2");
         assert_eq!(name(Terminal::Terminal), "terminal");
+        // Each is offered with the name the person knows it by, and one that
+        // is not installed says so rather than being left out.
+        let removed = TerminalChoice {
+            terminal: Terminal::ITerm2,
+            name: Terminal::ITerm2.name().to_owned(),
+            installed: false,
+        };
+        assert_eq!(
+            serde_json::to_value(removed).unwrap(),
+            serde_json::json!({ "terminal": "iTerm2", "name": "iTerm2", "installed": false })
+        );
     }
 
     /// `script` as an executable stand-in for `claude` in a folder of its own.
@@ -773,17 +917,24 @@ mod tests {
     fn the_desktop_route_passes_the_id_as_one_argument_never_through_a_shell() {
         let (bin, cli) = stand_in_cli("#!/bin/sh\nexit 0\n");
         let folder = tempfile::tempdir().unwrap();
-        let odd = "id-1; rm -rf ~ $(touch x) 'q'";
         let route = desktop_route(
-            &stored("claudeCode", odd, folder.path().to_str()),
+            &stored("claudeCode", "id-1", folder.path().to_str()),
             Path::new("/"),
             &[PathBuf::from("/nowhere"), bin.path().to_owned()],
         )
         .unwrap();
         let command = route.command();
         assert_eq!(command.get_program(), cli.as_os_str());
-        assert_eq!(args(&command), ["--desktop", "--resume", odd]);
+        assert_eq!(args(&command), ["--desktop", "--resume", "id-1"]);
         assert_eq!(command.get_current_dir(), Some(folder.path()));
+        // Whatever the id, it would be one argument, never read by a shell.
+        let odd = "id-1; rm -rf ~ $(touch x) 'q'";
+        let route = DesktopRoute::Claude {
+            cli,
+            folder: folder.path().to_owned(),
+            id: odd.into(),
+        };
+        assert_eq!(args(&route.command()), ["--desktop", "--resume", odd]);
     }
 
     #[test]
@@ -799,13 +950,8 @@ mod tests {
         let command = route.command();
         assert_eq!(command.get_program(), "open");
         assert_eq!(args(&command), [format!("codex://threads/{id}")]);
-        let odd = desktop_route(&stored("codex", "a b/c?d#e", None), Path::new("/"), &[]);
-        assert_eq!(
-            odd.unwrap(),
-            DesktopRoute::Codex {
-                link: "codex://threads/a%20b%2Fc%3Fd%23e".into()
-            }
-        );
+        // Whatever the id, it would add nothing to the link.
+        assert_eq!(link_segment("a b/c?d#e"), "a%20b%2Fc%3Fd%23e");
     }
 
     #[test]
@@ -870,15 +1016,23 @@ mod tests {
             folder: bin.path().to_owned(),
             id: "id-1".into(),
         };
-        assert_eq!(open_in_desktop(&route), Ok(()));
+        assert_eq!(
+            open_in_desktop(&route),
+            Ok("Asked the Claude desktop app to open it.".to_owned())
+        );
     }
 
     #[test]
     fn the_resume_command_comes_from_the_session_in_the_library() {
         use tauri::Manager;
         let (_corpus, _data, index) = crate::test_support::indexed_corpus();
-        let app = crate::test_support::mock_app();
-        app.manage(crate::db::Library::Open(std::sync::Mutex::new(index)));
+        // A rollout whose name holds an option where its id would be.
+        let mut odd = Session::new(codex::SOURCE, "--last", SessionKind::Mine);
+        odd.folder = Some("/tmp/claudex-fixtures/quartz-app".into());
+        index
+            .upsert_session(&odd, SessionState::SourcePresent)
+            .unwrap();
+        let app = crate::test_support::app_with(index);
         let command = |source: &'static str, id: &str| {
             crate::bridge::resume_command(
                 app.handle().clone(),
@@ -894,7 +1048,11 @@ mod tests {
         assert_eq!(
             command("codex", "c0de0000-0000-7000-8000-000000000001").unwrap(),
             "cd /tmp/claudex-fixtures/quartz-app && codex resume -C /tmp/claudex-fixtures/quartz-app \
-             c0de0000-0000-7000-8000-000000000001"
+             -- c0de0000-0000-7000-8000-000000000001"
+        );
+        assert_eq!(
+            command("codex", "--last").unwrap_err().message,
+            "Its id is not a plain session id, so Codex cannot be asked to resume it safely."
         );
         // cc-robust worked in a folder that no longer exists.
         let home = app.path().home_dir().unwrap();

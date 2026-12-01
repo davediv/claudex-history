@@ -9,25 +9,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMockBackend, mockData } from "../bridge/mock";
-import { renderShell } from "../test/shell";
+import { option, renderShell, untilListed } from "../test/shell";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 const TITLE = "Fix search ranking";
-
-function option(title: string): HTMLElement | undefined {
-  return screen
-    .queryAllByRole("option")
-    .find(
-      (row) => row.querySelector(".list-row__title")?.textContent === title,
-    );
-}
-
-async function untilListed(title: string) {
-  await waitFor(() => expect(option(title)).toBeTruthy());
-  return option(title) as HTMLElement;
-}
 
 async function openRemovedSessions(user: ReturnType<typeof userEvent.setup>) {
   await user.keyboard("{Meta>},{/Meta}");

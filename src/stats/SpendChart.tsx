@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Bucket } from "../bridge/generated/Bucket";
 import type { UsagePoint } from "../bridge/generated/UsagePoint";
 import { formatCost, formatTokensShort } from "../ui/spend";
-import { bucketLabel } from "./period";
+import { BUCKETS, bucketLabel } from "./period";
 import { formatValue, type Metric, type Series } from "./series";
 
 /** The chart's height, in pixels. */
@@ -63,16 +63,20 @@ export function SpendChart({
     return () => observer.disconnect();
   }, []);
 
+  // Each bar's height, and the tallest's.
   const totals = values.map((row) =>
     row.reduce((sum, value) => sum + value, 0),
   );
-  const top = niceMax(Math.max(0, ...totals));
+  // Folded, not spread: a long period has more bars than a call takes
+  // arguments.
+  const peak = totals.reduce((most, total) => Math.max(most, total), 0);
+  const top = niceMax(peak);
   const slot = width / Math.max(points.length, 1);
   const bar = Math.max(2, Math.min(slot * 0.7, 40));
   const scale = (value: number) => (value / top) * HEIGHT;
   const what = metric === "tokens" ? "Tokens" : "Estimated cost";
-  const per = bucket === "day" ? "day" : bucket;
-  const peak = Math.max(0, ...totals);
+  // Its figures fill the table's body only while the table is open.
+  const [figuresOpen, setFiguresOpen] = useState(false);
 
   return (
     <figure className="spend-chart">
@@ -88,7 +92,7 @@ export function SpendChart({
           height={HEIGHT}
           viewBox={`0 0 ${width} ${HEIGHT}`}
           role="img"
-          aria-label={`${what} per ${per}, ${points.length} ${per}s, the most ${formatValue(metric, peak)}. The figures are in the table below.`}
+          aria-label={`${what} per ${bucket}, ${points.length} ${bucket}s, the most ${formatValue(metric, peak)}. The figures are in the table below.`}
         >
           {[0, 0.5, 1].map((share) => (
             <line
@@ -157,20 +161,19 @@ export function SpendChart({
           ))}
         </ul>
       </figcaption>
-      <details className="spend-chart__figures">
+      <details
+        className="spend-chart__figures"
+        onToggle={(event) => setFiguresOpen(event.currentTarget.open)}
+      >
         <summary>Figures as a table</summary>
         <table>
           <caption className="visually-hidden">
-            {what} per {per}, by series
+            {what} per {bucket}, by series
           </caption>
           <thead>
             <tr>
               <th scope="col">
-                {bucket === "day"
-                  ? "Day"
-                  : bucket === "week"
-                    ? "Week"
-                    : "Month"}
+                {BUCKETS.find((each) => each.value === bucket)?.label}
               </th>
               {series.map((each) => (
                 <th key={each.key} scope="col">
@@ -180,19 +183,21 @@ export function SpendChart({
               <th scope="col">Total</th>
             </tr>
           </thead>
-          <tbody>
-            {points.map((point, at) => (
-              <tr key={point.start}>
-                <th scope="row">{bucketLabel(bucket, point.start)}</th>
-                {series.map((each, index) => (
-                  <td key={each.key}>
-                    {formatValue(metric, values[at][index])}
-                  </td>
-                ))}
-                <td>{formatValue(metric, totals[at])}</td>
-              </tr>
-            ))}
-          </tbody>
+          {figuresOpen && (
+            <tbody>
+              {points.map((point, at) => (
+                <tr key={point.start}>
+                  <th scope="row">{bucketLabel(bucket, point.start)}</th>
+                  {series.map((each, index) => (
+                    <td key={each.key}>
+                      {formatValue(metric, values[at][index])}
+                    </td>
+                  ))}
+                  <td>{formatValue(metric, totals[at])}</td>
+                </tr>
+              ))}
+            </tbody>
+          )}
         </table>
       </details>
     </figure>

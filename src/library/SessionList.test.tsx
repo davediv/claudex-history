@@ -34,7 +34,6 @@ function Harness() {
     <SessionList
       filter={filter}
       onFilterChange={setFilter}
-      project={null}
       selected={selected && sessionKey(selected)}
       onSelect={setSelected}
     />
@@ -80,6 +79,7 @@ function generated(count: number, from = 0): SessionRow[] {
       lastActive: new Date(Date.UTC(2026, 10, 30) - n * 60_000).toISOString(),
       subagents: 0,
       state: "sourcePresent",
+      resumeBlocked: null,
       starred: false,
       tags: [],
     };
@@ -93,6 +93,7 @@ function status(overrides: Partial<IndexStatus> = {}): IndexStatus {
     progress: null,
     written: 0,
     revision: 0,
+    marks: 0,
     paused: false,
     lastRun: null,
     problem: null,
@@ -336,6 +337,28 @@ describe("the library list", () => {
     await user.keyboard("{Home}");
     expect(selected().textContent).toContain("Generated session 0");
     expect(listbox.scrollTop).toBe(0);
+  });
+
+  it("gives focus back to the list once a row's menu and what it opened close", async () => {
+    const user = userEvent.setup();
+    renderList(createMockBackend({ library: generated(3) }));
+    await untilListed(3);
+    const listbox = screen.getByRole("listbox", { name: "Sessions" });
+    const selected = () => screen.getByRole("option", { selected: true });
+
+    fireEvent.contextMenu(options()[1], { clientX: 40, clientY: 80 });
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(listbox);
+
+    fireEvent.contextMenu(options()[1], { clientX: 40, clientY: 80 });
+    await user.click(screen.getByRole("menuitem", { name: "Tags…" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }),
+    );
+    expect(document.activeElement).toBe(listbox);
+    // The list's keys work from the row the menu was for.
+    await user.keyboard("{ArrowDown}");
+    expect(selected().textContent).toContain("Generated session 2");
   });
 });
 

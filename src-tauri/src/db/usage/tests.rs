@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::db::{SessionFilter, SessionState};
-use crate::model::{Author, Message, MessageKind, Session, SessionKind};
+use crate::model::{Author, Message, MessageKind, Session, SessionKind, Timestamp};
 use crate::test_support::{TEST, expected, expected_sessions, indexed_corpus, temp_index};
 
 const OPUS: &str = "claude-opus-4-5-20251101";
@@ -48,8 +48,19 @@ fn models_of(models: &[ModelSpend]) -> BTreeMap<String, TokenCounts> {
 fn whole(bucket: Bucket) -> UsageQuery {
     UsageQuery {
         bucket,
-        from: None,
-        to: None,
+        range: DayRange::default(),
+    }
+}
+
+/// Every day, week or month from the one `from` is in, or the first usage's
+/// when that is later, to the one `to` is in.
+fn between(bucket: Bucket, from: Option<&str>, to: Option<&str>) -> UsageQuery {
+    UsageQuery {
+        bucket,
+        range: DayRange {
+            from: from.map(day),
+            to: to.map(day),
+        },
     }
 }
 
@@ -361,11 +372,7 @@ fn usage_over_a_period_counts_only_its_local_days() {
             reply(2, "2026-12-01T12:00:00Z", Some(OPUS), input(100)),
         ],
     );
-    let query = UsageQuery {
-        bucket: Bucket::Day,
-        from: Some(day("2026-11-30")),
-        to: Some(day("2026-11-30")),
-    };
+    let query = between(Bucket::Day, Some("2026-11-30"), Some("2026-11-30"));
     let stats = index.usage_stats_in(&query, &Utc).unwrap();
     assert_eq!(inputs(&stats), [(day("2026-11-30"), 10)]);
     assert_eq!(stats.summary.spend.tokens, input(10));
@@ -377,11 +384,7 @@ fn usage_over_a_period_counts_only_its_local_days() {
     assert_eq!(stats.projects[0].spend.tokens, input(10));
     assert_eq!(stats.projects[0].sessions, 1);
 
-    let later = UsageQuery {
-        from: Some(day("2026-12-02")),
-        to: None,
-        ..query
-    };
+    let later = between(Bucket::Day, Some("2026-12-02"), None);
     let stats = index.usage_stats_in(&later, &Utc).unwrap();
     assert!(stats.points.is_empty() && stats.projects.is_empty());
     assert_eq!(stats.summary, UsageSummary::default());
@@ -410,6 +413,12 @@ fn usage_a_session_records_beyond_its_messages_counts_once_at_its_last_activity(
         inputs(&stats),
         [(day("2026-11-29"), 100), (day("2026-11-30"), 40)]
     );
+    // A period of its last day alone counts that, its message before the
+    // period still subtracted.
+    let last_day = between(Bucket::Day, Some("2026-11-30"), Some("2026-11-30"));
+    let stats = index.usage_stats_in(&last_day, &Utc).unwrap();
+    assert_eq!(inputs(&stats), [(day("2026-11-30"), 40)]);
+    assert_eq!(stats.summary.spend.tokens, input(40));
     let summary = index.session_usage(&TEST, "grown").unwrap().unwrap();
     assert_eq!(summary.spend.tokens, input(140));
 }
@@ -495,24 +504,228 @@ fn usage_of_a_removed_session_does_not_count() {
 #[test]
 fn usage_is_read_from_the_usage_index_alone() {
     let (_dir, index) = temp_index();
-    for scope in [Scope::All, Scope::Session(1), Scope::Project(1)] {
-        let sql = scope.messages();
+    for sql in [
+        TIMED_USAGE,
+        CARRIED_BY_ACTIVE,
+        Scope::Session(1).carried(),
+        Scope::Project(1).carried(),
+    ] {
         let mut statement = index
             .conn
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
         let values = vec![1_i64; statement.parameter_count()];
         let plan = statement
-            .query_map(params_from_iter(values), |row| row.get::<_, String>(3))
+            .query_map(rusqlite::params_from_iter(values), |row| {
+                row.get::<_, String>(3)
+            })
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
             .join("\n");
         assert!(
             plan.contains("COVERING INDEX messages_usage"),
-            "{scope:?}\n{plan}"
+            "{sql}\n{plan}"
         );
     }
+}
+
+#[test]
+fn a_period_is_read_with_the_usage_of_every_time_zone_and_kept_to_its_days() {
+    let (_dir, mut index) = temp_index();
+    add_session(
+        &mut index,
+        "long",
+        SessionState::SourcePresent,
+        &[
+            reply(0, "2026-11-01T12:00:00Z", Some(OPUS), input(1)),
+            reply(1, "2026-11-29T23:30:00Z", Some(OPUS), input(10)),
+            reply(2, "2026-12-15T12:00:00Z", Some(OPUS), input(100)),
+        ],
+    );
+    let range = DayRange {
+        from: Some(day("2026-11-30")),
+        to: Some(day("2026-11-30")),
+    };
+    let (from, until) = range.widened();
+    // 14 hours either side of the day in UTC: every zone's 30 November.
+    assert_eq!(
+        (from, until),
+        (
+            Some(
+                "2026-11-29T10:00:00Z"
+                    .parse::<Timestamp>()
+                    .unwrap()
+                    .timestamp_millis()
+            ),
+            Some(
+                "2026-12-01T14:00:00Z"
+                    .parse::<Timestamp>()
+                    .unwrap()
+                    .timestamp_millis()
+            )
+        )
+    );
+    let query = UsageQuery {
+        bucket: Bucket::Day,
+        range,
+    };
+    // Half past eleven on the 29th in UTC is the 30th an hour east.
+    let east = FixedOffset::east_opt(3600).unwrap();
+    let stats = index.usage_stats_in(&query, &east).unwrap();
+    assert_eq!(inputs(&stats), [(day("2026-11-30"), 10)]);
+    assert_eq!(stats.summary.spend.tokens, input(10));
+    assert_eq!(
+        inputs(&index.usage_stats_in(&query, &Utc).unwrap()),
+        [(day("2026-11-30"), 0)]
+    );
+}
+
+#[test]
+fn every_bucket_of_the_period_is_a_point_those_without_usage_empty() {
+    let (_dir, mut index) = temp_index();
+    add_session(
+        &mut index,
+        "gap",
+        SessionState::SourcePresent,
+        &[
+            reply(0, "2026-11-02T12:00:00Z", Some(OPUS), input(1)),
+            reply(1, "2026-11-17T12:00:00Z", Some(OPUS), input(10)),
+        ],
+    );
+    // The week of 9 November has no usage, between two that have.
+    let weeks = index.usage_stats_in(&whole(Bucket::Week), &Utc).unwrap();
+    assert_eq!(
+        inputs(&weeks),
+        [
+            (day("2026-11-02"), 1),
+            (day("2026-11-09"), 0),
+            (day("2026-11-16"), 10)
+        ]
+    );
+    let empty = &weeks.points[1];
+    assert_eq!(empty.spend, Spend::default());
+    assert!(empty.sources.is_empty() && empty.models.is_empty());
+    // A bounded period runs from the bucket of its first day to that of its
+    // last day, usage or not.
+    let bounded = between(Bucket::Week, Some("2026-10-28"), Some("2026-11-24"));
+    assert_eq!(
+        inputs(&index.usage_stats_in(&bounded, &Utc).unwrap()),
+        [
+            (day("2026-10-26"), 0),
+            (day("2026-11-02"), 1),
+            (day("2026-11-09"), 0),
+            (day("2026-11-16"), 10),
+            (day("2026-11-23"), 0)
+        ]
+    );
+    // Its first day is in the week of 9 November, which shows though empty.
+    let later = between(Bucket::Week, Some("2026-11-10"), Some("2026-11-24"));
+    assert_eq!(
+        inputs(&index.usage_stats_in(&later, &Utc).unwrap()),
+        [
+            (day("2026-11-09"), 0),
+            (day("2026-11-16"), 10),
+            (day("2026-11-23"), 0)
+        ]
+    );
+    let months = between(Bucket::Month, Some("2026-11-15"), None);
+    assert_eq!(
+        inputs(&index.usage_stats_in(&months, &Utc).unwrap()),
+        [(day("2026-11-01"), 10)]
+    );
+    assert_eq!(
+        Bucket::Month.next(day("2026-12-01")),
+        Some(day("2027-01-01"))
+    );
+}
+
+#[test]
+fn a_period_from_the_far_past_starts_at_the_first_usage() {
+    let (_dir, mut index) = temp_index();
+    add_session(
+        &mut index,
+        "two-days",
+        SessionState::SourcePresent,
+        &[
+            reply(0, "2026-11-29T12:00:00Z", Some(OPUS), input(1)),
+            reply(1, "2026-11-30T12:00:00Z", Some(OPUS), input(10)),
+        ],
+    );
+    let far = between(Bucket::Day, Some("0002-11-01"), Some("2026-12-02"));
+    assert_eq!(
+        inputs(&index.usage_stats_in(&far, &Utc).unwrap()),
+        [
+            (day("2026-11-29"), 1),
+            (day("2026-11-30"), 10),
+            (day("2026-12-01"), 0),
+            (day("2026-12-02"), 0)
+        ]
+    );
+    // With no usage at all in it, nothing is laid out over two thousand years.
+    let before = between(Bucket::Day, Some("0002-11-01"), Some("2026-11-28"));
+    assert!(
+        index
+            .usage_stats_in(&before, &Utc)
+            .unwrap()
+            .points
+            .is_empty()
+    );
+}
+
+#[test]
+fn past_the_cap_points_end_at_the_last_usage_and_then_are_only_those_with_usage() {
+    let (_dir, mut index) = temp_index();
+    add_session(
+        &mut index,
+        "years-apart",
+        SessionState::SourcePresent,
+        &[
+            reply(0, "2020-01-01T12:00:00Z", Some(OPUS), input(1)),
+            reply(1, "2026-11-27T12:00:00Z", Some(OPUS), input(100)),
+            reply(2, "2026-11-30T12:00:00Z", Some(OPUS), input(10)),
+        ],
+    );
+    // A far end is not laid out to: past the cap, the last usage's day is.
+    let far_end = between(Bucket::Day, Some("2026-11-01"), Some("9999-12-31"));
+    assert_eq!(
+        inputs(&index.usage_stats_in(&far_end, &Utc).unwrap()),
+        [
+            (day("2026-11-27"), 100),
+            (day("2026-11-28"), 0),
+            (day("2026-11-29"), 0),
+            (day("2026-11-30"), 10)
+        ]
+    );
+    // Nearly seven years of days are past the cap even so: only those with
+    // usage are there.
+    let days = index.usage_stats_in(&whole(Bucket::Day), &Utc).unwrap();
+    assert_eq!(
+        inputs(&days),
+        [
+            (day("2020-01-01"), 1),
+            (day("2026-11-27"), 100),
+            (day("2026-11-30"), 10)
+        ]
+    );
+    // Their weeks are within it, every one of them.
+    let weeks = index.usage_stats_in(&whole(Bucket::Week), &Utc).unwrap();
+    assert!(weeks.points.len() > 300 && weeks.points.len() <= MAX_POINTS);
+    assert_eq!(weeks.points.first().unwrap().start, day("2019-12-30"));
+    assert_eq!(weeks.points.last().unwrap().start, day("2026-11-30"));
+    // A period of exactly the cap is laid out whole.
+    let capped = between(Bucket::Day, Some("2026-11-30"), None);
+    let to = day("2026-11-30") + Days::new(MAX_POINTS as u64 - 1);
+    let capped = UsageQuery {
+        range: DayRange {
+            to: Some(to),
+            ..capped.range
+        },
+        ..capped
+    };
+    let points = index.usage_stats_in(&capped, &Utc).unwrap().points;
+    assert_eq!(points.len(), MAX_POINTS);
+    assert_eq!(points.last().unwrap().start, to);
 }
 
 #[test]
@@ -532,14 +745,12 @@ fn usage_stats_cross_the_bridge_in_camel_case_with_local_days() {
     let query: UsageQuery =
         serde_json::from_value(json!({ "bucket": "day", "from": "2026-11-01", "to": null }))
             .unwrap();
+    assert_eq!(query, between(Bucket::Day, Some("2026-11-01"), None));
     assert_eq!(
-        query,
-        UsageQuery {
-            bucket: Bucket::Day,
-            from: Some(day("2026-11-01")),
-            to: None,
-        }
+        serde_json::to_value(query).unwrap(),
+        json!({ "bucket": "day", "from": "2026-11-01", "to": null })
     );
+    let query = between(Bucket::Day, Some("2026-11-29"), None);
     let stats = index.usage_stats_in(&query, &Utc).unwrap();
     let spend = json!({
         "tokens": { "input": 1_000_000, "cacheRead": 0, "cacheWrite": 0, "output": 0, "reasoning": 0 },
@@ -571,17 +782,8 @@ fn usage_stats_cross_the_bridge_in_camel_case_with_local_days() {
 fn the_stats_command_serves_the_usage_of_every_session() {
     use tauri::Manager;
     let (_corpus, _data, index) = crate::test_support::indexed_corpus();
-    let app = crate::test_support::mock_app();
-    app.manage(crate::db::Library::Open(std::sync::Mutex::new(index)));
-    let stats = crate::bridge::usage_stats(
-        app.state(),
-        UsageQuery {
-            bucket: Bucket::Month,
-            from: None,
-            to: None,
-        },
-    )
-    .unwrap();
+    let app = crate::test_support::app_with(index);
+    let stats = crate::bridge::usage_stats(app.state(), whole(Bucket::Month)).unwrap();
     // Every session of the corpus, Headless and Subagent ones included.
     assert_eq!(stats.summary.spend.tokens.total(), 678_813);
     assert_eq!(stats.summary.unpriced_models, ["fixture-unpriced-model"]);

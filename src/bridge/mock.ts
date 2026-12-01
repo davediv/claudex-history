@@ -16,7 +16,9 @@ import type { ProjectSummary } from "./generated/ProjectSummary";
 import type { RemovedSession } from "./generated/RemovedSession";
 import type { Session } from "./generated/Session";
 import type { SessionFilter } from "./generated/SessionFilter";
+import type { SessionKind } from "./generated/SessionKind";
 import type { SessionRow } from "./generated/SessionRow";
+import type { SessionState } from "./generated/SessionState";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { SubagentSummary } from "./generated/SubagentSummary";
@@ -24,9 +26,10 @@ import type { SessionMarks } from "./generated/SessionMarks";
 import type { TagCount } from "./generated/TagCount";
 import type { Terminal } from "./generated/Terminal";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
-import { knownSource } from "../ui/sources";
-import { resumeBlocked } from "../resume/resume";
+import { sameTag, TAG_MAX_CHARS, tagKey, tagName } from "../tags/names";
+import { knownSource, sourceName } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
+import { messageText } from "./mock-copy";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
 import {
@@ -112,6 +115,14 @@ type MockOptions = {
 /** The terminals the mock finds installed unless a test gives its own. */
 export const MOCK_TERMINALS: Terminal[] = ["terminal", "iTerm2"];
 
+/** What each terminal is called, as the core names it, in the core's order. */
+const TERMINAL_NAMES: Record<Terminal, string> = {
+  terminal: "Terminal",
+  iTerm2: "iTerm2",
+  ghostty: "Ghostty",
+  warp: "Warp",
+};
+
 /** The folder a session whose folder is not known resumes in, as home. */
 const MOCK_HOME = "/Users/you";
 
@@ -133,7 +144,7 @@ function mockFolder(path: string): FolderReport {
     sources: name.includes("missing")
       ? []
       : (["claudeCode", "codex"] as const).filter((source) =>
-          name.includes(source === "claudeCode" ? "claude" : "codex"),
+          name.includes(knownSource(source)?.agent.toLowerCase() ?? source),
         ),
   };
 }
@@ -148,6 +159,49 @@ const MOCK_ARCHIVE: Record<string, number> = {
 function lists(filter: SessionFilter, row: SessionRow): boolean {
   if (row.kind === "subagent") return false;
   return filter === "everything" || row.kind === filter;
+}
+
+/**
+ * Why the session `id` from `source` of `kind`, its file in `state`, cannot be
+ * resumed or opened in its desktop app, by the core's rule
+ * (src-tauri/src/resume.rs); null when it can. The mock works it out as it
+ * serves a row or a header, so a test that changes a row's state sees it.
+ */
+function resumeBlocked(
+  source: string,
+  id: string,
+  kind: SessionKind,
+  state: SessionState,
+): string | null {
+  const tool = knownSource(source)?.name;
+  if (!tool) return `Sessions from ${source} cannot be resumed.`;
+  // An id that could read as an option is never handed to a tool.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
+    return `Its id is not a plain session id, so ${tool} cannot be asked to resume it safely.`;
+  }
+  if (state !== "sourcePresent") {
+    return `Its source file is gone, so ${tool} cannot resume it: only the archive copy is left.`;
+  }
+  if (source === "claudeCode" && kind === "subagent") {
+    return "A Claude Code subagent cannot be resumed on its own: resume the session that started it.";
+  }
+  return null;
+}
+
+/**
+ * `raw` as a tag's name, or the error `command` rejects with when it cannot
+ * be one, as the core's `TagName` says it.
+ */
+function tagOrThrow(command: Command, raw: string): string {
+  const name = tagName(raw);
+  if (!name) throw new BridgeError(COMMANDS[command], "A tag needs a name.");
+  if ([...name].length > TAG_MAX_CHARS) {
+    throw new BridgeError(
+      COMMANDS[command],
+      `A tag can be at most ${TAG_MAX_CHARS} characters long.`,
+    );
+  }
+  return name;
 }
 
 /**
@@ -212,27 +266,32 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       .filter((row) => row.tags.length > 0)
       .map((row) => [sessionKey(row), row.tags]),
   );
-  // Each tag as it was first written, by its name in lower case.
+  // Each tag as it was first written, by its name case aside.
   const spellings = new Map<string, string>();
   for (const tags of tagged.values()) {
     for (const tag of tags) {
-      if (!spellings.has(tag.toLowerCase()))
-        spellings.set(tag.toLowerCase(), tag);
+      if (!spellings.has(tagKey(tag))) spellings.set(tagKey(tag), tag);
     }
   }
   const marksOf = (key: string): SessionMarks => ({
     starred: stars.has(key),
     tags: tagged.get(key) ?? [],
   });
+  // The rows as the core serves them: with the person's marks, and why
+  // Resume is off for each, by the state the row is in now.
   const library = () =>
-    (options.library ?? mockData.library)
+    baseRows
       .filter(
         (row) =>
           (!purged || row.state !== "sourceDeleted") &&
           !removed.some((entry) => sessionKey(entry) === sessionKey(row)) &&
           !excluded.some((project) => project.id === row.projectId),
       )
-      .map((row) => ({ ...row, ...marksOf(sessionKey(row)) }));
+      .map((row) => ({
+        ...row,
+        ...marksOf(sessionKey(row)),
+        resumeBlocked: resumeBlocked(row.source, row.id, row.kind, row.state),
+      }));
 
   /** The models the session a row lists used. */
   function modelsOf(row: SessionRow): string[] {
@@ -246,6 +305,16 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   function changed() {
     status = { ...status, revision: status.revision + 1 };
     emit("indexStatus", status);
+  }
+
+  /**
+   * Tells every view showing marks that a star or a tag changed, as the
+   * core's mark commands do, and returns the session's marks.
+   */
+  function marked(key: string): SessionMarks {
+    status = { ...status, marks: status.marks + 1 };
+    emit("indexStatus", status);
+    return marksOf(key);
   }
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
@@ -290,6 +359,25 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       );
     }
     return transcript;
+  }
+
+  /** The message at `order` in the session `id` from `source`, for `command`. */
+  function messageOf(
+    command: Command,
+    source: string,
+    id: string,
+    order: number,
+  ): Message {
+    const message = transcriptOf(command, source, id).find(
+      (message) => message.order === order,
+    );
+    if (!message) {
+      throw new BridgeError(
+        COMMANDS[command],
+        "This message is not in the library.",
+      );
+    }
+    return message;
   }
 
   /**
@@ -345,6 +433,16 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
   }
 
+  /** The session a subagent's session was started by, if it is one. */
+  function parentOf(session: Session): Session | undefined {
+    const parent = session.subagent?.parentId;
+    return parent === undefined
+      ? undefined
+      : sessions().find(
+          (each) => each.source === session.source && each.id === parent,
+        );
+  }
+
   /** What the stats add up: every session still in the app, and more. */
   function usageCorpus(): UsageCorpus {
     const gone = (session: Session): boolean => {
@@ -352,12 +450,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       if (removed.some((entry) => sessionKey(entry) === key)) return true;
       const project = projectOf(session);
       if (excluded.some((entry) => entry.id === project)) return true;
-      const parent = session.subagent?.parentId;
-      const above =
-        parent &&
-        sessions().find(
-          (each) => each.source === session.source && each.id === parent,
-        );
+      const above = parentOf(session);
       return above ? gone(above) : false;
     };
     return {
@@ -374,13 +467,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     const key = sessionKey(session);
     const row = baseRows.find((row) => sessionKey(row) === key);
     if (row) return row.projectId;
-    const parent = session.subagent?.parentId;
-    const above =
-      parent &&
-      sessions().find(
-        (each) => each.source === session.source && each.id === parent,
-      );
+    const above = parentOf(session);
     return above ? projectOf(above) : null;
+  }
+
+  /** The project `id`, unless it is not in the library, for `command`. */
+  function projectOrThrow(command: Command, id: number): ProjectSummary {
+    const project = allProjects().find((entry) => entry.id === id);
+    if (!project || excluded.some((gone) => gone.id === id)) {
+      throw new BridgeError(
+        COMMANDS[command],
+        "This project is not in the library.",
+      );
+    }
+    return project;
   }
 
   /** The listed session `id` from `source`, which `command` acts on. */
@@ -399,8 +499,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   /** The listed session `id` from `source`, if it can be resumed. */
   function resumable(command: Command, source: string, id: string) {
     const row = rowOf(command, source, id);
-    const blocked = resumeBlocked(row);
-    if (blocked) throw new BridgeError(COMMANDS[command], blocked);
+    if (row.resumeBlocked) {
+      throw new BridgeError(COMMANDS[command], row.resumeBlocked);
+    }
     return row;
   }
 
@@ -412,20 +513,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     options: ExportOptions,
   ) {
     transcriptOf(command, source, id);
-    const key = sessionKey({ source, id });
-    const row = library().find((row) => sessionKey(row) === key);
-    const session = sessions().find((session) => sessionKey(session) === key);
-    const known = knownSource(source);
+    const row = rowOf(command, source, id);
+    const session = sessions().find(
+      (session) => sessionKey(session) === sessionKey(row),
+    );
     return mockSessionMarkdown(
       {
         id,
-        title: row?.title ?? null,
-        sourceName: known?.name ?? source,
-        agent: known?.agent ?? "Agent",
-        project: row?.project ?? null,
-        branch: row?.branch ?? session?.branch ?? null,
+        title: row.title,
+        sourceName: sourceName(source),
+        agent: knownSource(source)?.agent ?? "Agent",
+        project: row.project,
+        branch: row.branch ?? session?.branch ?? null,
         started: session?.started ?? null,
-        lastActive: session?.lastActive ?? row?.lastActive ?? null,
+        lastActive: session?.lastActive ?? row.lastActive,
         models: session?.models ?? [],
         messages: (child) =>
           transcripts()[sessionKey({ source, id: child })] ?? [],
@@ -481,6 +582,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       const records = transcript.flatMap((message) =>
         message.kind.type === "unrecognised" ? [message.kind] : [],
       );
+      const state = row?.state ?? "sourcePresent";
       const malformed = records.filter(
         (record) => record.reason === "malformed",
       ).length;
@@ -493,8 +595,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         models: session?.models ?? [],
         unrecognised: records.length - malformed,
         malformed,
-        state: row?.state ?? "sourcePresent",
+        state,
         readProblem: null,
+        resumeBlocked: resumeBlocked(
+          source,
+          id,
+          row?.kind ?? session?.kind ?? "mine",
+          state,
+        ),
         ...marksOf(key),
       });
     },
@@ -503,18 +611,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return respond("usageStats", mockUsageStats(query, usageCorpus()));
     },
 
-    async activity(query) {
-      return respond("activity", mockActivity(query, usageCorpus()));
+    async activity(range) {
+      return respond("activity", mockActivity(range, usageCorpus()));
     },
 
     async projectTimeline(filter, id) {
-      const project = allProjects().find((entry) => entry.id === id);
-      if (!project || excluded.some((gone) => gone.id === id)) {
-        throw new BridgeError(
-          COMMANDS.projectTimeline,
-          "This project is not in the library.",
-        );
-      }
+      const project = projectOrThrow("projectTimeline", id);
       const listed = library().filter(
         (row) => lists(filter, row) && row.projectId === id,
       );
@@ -550,39 +652,34 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     async setStarred(source, id, starred) {
       const key = sessionKey(rowOf("setStarred", source, id));
+      await respond("setStarred", undefined);
       if (starred) stars.add(key);
       else stars.delete(key);
-      return respond("setStarred", marksOf(key));
+      return marked(key);
     },
 
     async addTag(source, id, tag) {
+      const name = tagOrThrow("addTag", tag);
       const key = sessionKey(rowOf("addTag", source, id));
-      const name = tag.trim().split(/\s+/).join(" ");
-      if (!name) throw new BridgeError(COMMANDS.addTag, "A tag needs a name.");
-      if ([...name].length > 64) {
-        throw new BridgeError(
-          COMMANDS.addTag,
-          "A tag can be at most 64 characters long.",
-        );
-      }
+      await respond("addTag", undefined);
       const held = tagged.get(key) ?? [];
-      if (!held.some((each) => each.toLowerCase() === name.toLowerCase())) {
+      if (!held.some((each) => sameTag(each, name))) {
         tagged.set(key, [...held, name].sort(caseless));
       }
-      if (!spellings.has(name.toLowerCase())) {
-        spellings.set(name.toLowerCase(), name);
-      }
-      return respond("addTag", marksOf(key));
+      if (!spellings.has(tagKey(name))) spellings.set(tagKey(name), name);
+      return marked(key);
     },
 
     async removeTag(source, id, tag) {
-      const key = sessionKey({ source, id });
+      const name = tagOrThrow("removeTag", tag);
+      const key = sessionKey(rowOf("removeTag", source, id));
+      await respond("removeTag", undefined);
       const held = tagged.get(key) ?? [];
       tagged.set(
         key,
-        held.filter((each) => each.toLowerCase() !== tag.toLowerCase()),
+        held.filter((each) => !sameTag(each, name)),
       );
-      return respond("removeTag", marksOf(key));
+      return marked(key);
     },
 
     markCounts(filter) {
@@ -591,12 +688,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       const counts = new Map<string, TagCount>();
       for (const row of listed) {
         for (const tag of row.tags) {
-          const lower = tag.toLowerCase();
-          const found = counts.get(lower);
+          const found = counts.get(tagKey(tag));
           if (found) found.sessions += 1;
           else {
-            counts.set(lower, {
-              name: spellings.get(lower) ?? tag,
+            counts.set(tagKey(tag), {
+              name: spellings.get(tagKey(tag)) ?? tag,
               sessions: 1,
             });
           }
@@ -664,36 +760,33 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async transcriptMessage(source, id, order) {
-      const message = transcriptOf("transcriptMessage", source, id).find(
-        (message) => message.order === order,
-      );
-      if (!message) {
-        throw new BridgeError(
-          COMMANDS.transcriptMessage,
-          "This message is not in the library.",
-        );
-      }
+      const message = messageOf("transcriptMessage", source, id, order);
       return respond("transcriptMessage", message);
     },
 
     async messageMarkdown(source, id, order) {
-      const message = transcriptOf("messageMarkdown", source, id).find(
-        (message) => message.order === order,
-      );
-      if (!message) {
-        throw new BridgeError(
-          COMMANDS.messageMarkdown,
-          "This message is not in the library.",
-        );
-      }
+      const message = messageOf("messageMarkdown", source, id, order);
       return respond("messageMarkdown", mockMessageMarkdown(message));
     },
 
-    async maskSecrets(text) {
-      return respond("maskSecrets", mockMask(text));
+    async panelCopy(source, id, order, part) {
+      const message = messageOf("panelCopy", source, id, order);
+      // What leaves the app has its likely secrets masked (NFR-13).
+      return respond("panelCopy", mockMask(messageText(message, part)));
     },
 
-    terminals: () => respond("terminals", options.terminals ?? MOCK_TERMINALS),
+    terminals: () => {
+      const installed = options.terminals ?? MOCK_TERMINALS;
+      return respond(
+        "terminals",
+        (Object.keys(TERMINAL_NAMES) as Terminal[]).map((terminal) => ({
+          terminal,
+          name: TERMINAL_NAMES[terminal],
+          // macOS always has Terminal.
+          installed: terminal === "terminal" || installed.includes(terminal),
+        })),
+      );
+    },
 
     async resumeSession(source, id) {
       resumable("resumeSession", source, id);
@@ -702,7 +795,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     async openInDesktop(source, id) {
       resumable("openInDesktop", source, id);
-      return respond("openInDesktop", undefined);
+      // Each session opens in its agent's app: Claude's or Codex's.
+      const app = knownSource(source)?.agent ?? source;
+      return respond(
+        "openInDesktop",
+        `Asked the ${app} desktop app to open it.`,
+      );
     },
 
     async resumeCommand(source, id) {
@@ -710,7 +808,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       const folder = shellWord(row.folder ?? MOCK_HOME);
       const command =
         source === "codex"
-          ? `codex resume -C ${folder} ${shellWord(id)}`
+          ? `codex resume -C ${folder} -- ${shellWord(id)}`
           : `claude --resume ${shellWord(id)}`;
       return respond("resumeCommand", `cd ${folder} && ${command}`);
     },
@@ -799,7 +897,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
           ...status.stores,
           ...added.sources.map((source) => ({
             source,
-            name: source === "codex" ? "Codex" : "Claude Code",
+            name: sourceName(source),
             path,
             origin: "extraFolder" as const,
             state: "found" as const,
@@ -829,14 +927,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async removeSession(source, id) {
-      const key = sessionKey({ source, id });
-      const row = library().find((row) => sessionKey(row) === key);
-      if (!row) {
-        throw new BridgeError(
-          COMMANDS.removeSession,
-          "This session is not in the library.",
-        );
-      }
+      const row = rowOf("removeSession", source, id);
       await respond("removeSession", undefined);
       removed = [
         {
@@ -870,19 +961,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     projectSessionCount: (project) =>
       respond(
         "projectSessionCount",
-        (options.library ?? mockData.library).filter(
-          (row) => row.projectId === project,
-        ).length,
+        baseRows.filter((row) => row.projectId === project).length,
       ),
 
     async excludeProject(project) {
-      const found = allProjects().find((entry) => entry.id === project);
-      if (!found || excluded.some((entry) => entry.id === project)) {
-        throw new BridgeError(
-          COMMANDS.excludeProject,
-          "This project is not in the library.",
-        );
-      }
+      const found = projectOrThrow("excludeProject", project);
       await respond("excludeProject", undefined);
       excluded = [
         {

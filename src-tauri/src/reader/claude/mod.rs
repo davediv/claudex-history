@@ -85,7 +85,7 @@ impl Reader for ClaudeReader {
     }
 
     fn name(&self) -> &str {
-        "Claude Code"
+        super::CLAUDE_CODE.tool
     }
 
     /// Whether `folder` holds a Claude Code transcript, as a store or as an

@@ -9,11 +9,12 @@ import {
 } from "react";
 
 import { type Backend, BridgeError, useBackend, useCommand } from "../bridge";
+import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
 import { usePager } from "../bridge/pager";
-import { runRevision, useIndexStatus } from "../shell/useIndexStatus";
+import { runRevision, useRevision } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
@@ -43,6 +44,7 @@ import {
   useScrollToMatch,
 } from "./target";
 import { useFind } from "./useFind";
+import { SessionContext } from "./session";
 import { recordLabel } from "./tools";
 import "./transcript.css";
 import { useLatest } from "../ui/useLatest";
@@ -78,15 +80,18 @@ export function Transcript({
   target = null,
 }: TranscriptProps) {
   const backend = useBackend();
-  // The open transcript reads again once each indexing run ends.
-  const revision = runRevision(useIndexStatus());
+  // The open transcript reads again once each indexing run ends; its
+  // header also when a star or a tag changes, wherever it was changed.
+  const revision = useRevision(runRevision);
+  const detailRevision = useRevision(headerRevision);
   // Injected text stays hidden until asked for (D-77).
   const [context, setContext] = useState(false);
   // Export opens its dialog over the transcript (US-31).
   const [exporting, setExporting] = useState(false);
   const query = useMemo(() => ({ source, id, context }), [source, id, context]);
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
-  const detail = useSessionDetail(source, id, revision);
+  const detail = useSessionDetail(source, id, detailRevision);
+  const session = useMemo(() => ({ source, id }), [source, id]);
   const chips = useChips(source, id);
   const subagents = useSubagents(source, id);
   const scroller = useRef<HTMLDivElement>(null);
@@ -261,43 +266,43 @@ export function Transcript({
         aria-label="Messages"
         hidden={!pager.total}
       >
-        <FindContext value={marked}>
-          <TargetContext
-            value={target && target.sessionId !== id ? target : null}
-          >
-            <div
-              className="transcript__rows"
-              style={{ height: virtualizer.getTotalSize() }}
+        <SessionContext value={session}>
+          <FindContext value={marked}>
+            <TargetContext
+              value={target && target.sessionId !== id ? target : null}
             >
-              {items.map((item) => (
-                <div
-                  key={item.key}
-                  ref={virtualizer.measureElement}
-                  data-index={item.index}
-                  className="transcript__row"
-                  style={{ transform: `translateY(${item.start}px)` }}
-                >
-                  {pager.rowAt(item.index) ? (
-                    <Entry
-                      rows={pager}
-                      index={item.index}
-                      source={source}
-                      id={id}
-                      chips={chips}
-                      subagents={subagents}
-                    />
-                  ) : (
-                    <div
-                      className="transcript__pending"
-                      style={{ height: ESTIMATE }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </TargetContext>
-        </FindContext>
+              <div
+                className="transcript__rows"
+                style={{ height: virtualizer.getTotalSize() }}
+              >
+                {items.map((item) => (
+                  <div
+                    key={item.key}
+                    ref={virtualizer.measureElement}
+                    data-index={item.index}
+                    className="transcript__row"
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    {pager.rowAt(item.index) ? (
+                      <Entry
+                        rows={pager}
+                        index={item.index}
+                        chips={chips}
+                        subagents={subagents}
+                      />
+                    ) : (
+                      <div
+                        className="transcript__pending"
+                        style={{ height: ESTIMATE }}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </TargetContext>
+          </FindContext>
+        </SessionContext>
       </div>
     </div>
   );
@@ -321,7 +326,8 @@ type TranscriptHeaderProps = {
 /**
  * The session's title, source, project, branch and models, the one switch
  * that opens or closes every chip (D-39), and what can be done with the
- * session: export it, or take it out of the app.
+ * session: resume it (US-27, US-28, US-29), export it, or take it out of
+ * the app; then its star and tags (US-33, US-34), and what Resume last did.
  */
 function TranscriptHeader({
   detail,
@@ -456,6 +462,14 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
       )}
     </div>
   );
+}
+
+/**
+ * What the header refreshes by: each indexing run's end, and each change to
+ * a star or a tag, which it shows.
+ */
+function headerRevision(status: IndexStatus | null): string {
+  return status ? `${runRevision(status)}:${status.marks}` : "";
 }
 
 /** The header's facts about the session `id` from `source`, once fetched. */

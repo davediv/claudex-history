@@ -53,6 +53,11 @@ subagents: number,
  */
 state: SessionState, 
 /**
+ * Why Resume and Open in desktop app are off for it, by the rule they
+ * follow; `None` when they are on.
+ */
+resumeBlocked: string | null, 
+/**
  * Whether the person starred it (US-33).
  */
 starred: boolean, 

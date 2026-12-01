@@ -8,23 +8,17 @@ import {
 import { type Backend, useCommand } from "../bridge";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
-import type { Collection } from "./collection";
-import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
-import { useMarksRevision } from "../tags/marks";
+import { ALL, type Place, samePlace } from "./collection";
+import { indexRevision, useRevision } from "../shell/useIndexStatus";
 import { ContextMenu } from "../ui/ContextMenu";
+import { isMenuKey, menuPoint } from "../ui/menu";
 
 type SidebarProps = {
   /** The library filter, which the counts follow (D-57). */
   filter: SessionFilter;
-  /** The project the list is narrowed to, or null for All. */
-  project: number | null;
-  onSelectProject: (project: number | null) => void;
-  /** The collection the list is narrowed to, if any. */
-  collection?: Collection | null;
-  onSelectCollection?: (collection: Collection) => void;
-  /** Whether the stats screen is open in the main area (D-109). */
-  statsOpen?: boolean;
-  onOpenStats?: () => void;
+  /** Where the main area is, which its entry shows as current. */
+  place: Place;
+  onSelect: (place: Place) => void;
   /**
    * Asks to keep a project out of the app, from its entry's context menu
    * (US-39).
@@ -32,23 +26,19 @@ type SidebarProps = {
   onExclude?: (project: ProjectSummary) => void;
 };
 
-/** A project's context menu, open where it was asked for. */
-type ProjectMenu = { project: ProjectSummary; x: number; y: number };
+const STARRED: Place = { kind: "starred" };
+const STATS: Place = { kind: "stats" };
 
 /**
- * Where a context menu opens: at the pointer for a click, under the entry
- * for the keyboard's menu key or Shift+F10.
+ * A project's context menu, open where it was asked for, and its entry,
+ * which focus goes back to once it closes.
  */
-function menuPoint(event: MouseEvent | KeyboardEvent): {
+type ProjectMenu = {
+  project: ProjectSummary;
   x: number;
   y: number;
-} {
-  if ("clientX" in event && (event.clientX || event.clientY)) {
-    return { x: event.clientX, y: event.clientY };
-  }
-  const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  return { x: box.left + 16, y: box.bottom };
-}
+  entry: HTMLElement;
+};
 
 /**
  * The sidebar's entries: All, Starred and Stats, then every project, most
@@ -56,23 +46,14 @@ function menuPoint(event: MouseEvent | KeyboardEvent): {
  * the filter lists in it (US-08, US-25, US-34). Selecting one changes the
  * middle pane.
  */
-export function Sidebar({
-  filter,
-  project,
-  onSelectProject,
-  collection = null,
-  onSelectCollection,
-  statsOpen = false,
-  onOpenStats,
-  onExclude,
-}: SidebarProps) {
-  const revision = indexRevision(useIndexStatus());
-  const marksRevision = useMarksRevision();
+export function Sidebar({ filter, place, onSelect, onExclude }: SidebarProps) {
+  // A star or a tag changes the counts too.
+  const revision = useRevision(indexRevision);
   const fetchMarks = useCallback(
     (backend: Backend) => backend.markCounts(filter),
     [filter],
   );
-  const marks = useCommand(fetchMarks, `${revision}:${marksRevision}`);
+  const marks = useCommand(fetchMarks, revision);
   const counts = marks.status === "ready" ? marks.data : null;
   const [menu, setMenu] = useState<ProjectMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -91,23 +72,23 @@ export function Sidebar({
           <SidebarItem
             label="All"
             count={list?.all}
-            current={!statsOpen && project === null && collection === null}
-            onSelect={() => onSelectProject(null)}
+            current={samePlace(place, ALL)}
+            onSelect={() => onSelect(ALL)}
           />
         </li>
         <li>
           <SidebarItem
             label="Starred"
             count={counts?.starred}
-            current={!statsOpen && collection?.kind === "starred"}
-            onSelect={() => onSelectCollection?.({ kind: "starred" })}
+            current={samePlace(place, STARRED)}
+            onSelect={() => onSelect(STARRED)}
           />
         </li>
         <li>
           <SidebarItem
             label="Stats"
-            current={statsOpen}
-            onSelect={onOpenStats}
+            current={samePlace(place, STATS)}
+            onSelect={() => onSelect(STATS)}
           />
         </li>
       </ul>
@@ -122,11 +103,16 @@ export function Sidebar({
                 label={entry.name}
                 count={entry.sessions}
                 title={[entry.root, entry.remote].filter(Boolean).join("\n")}
-                current={!statsOpen && project === entry.id}
-                onSelect={() => onSelectProject(entry.id)}
+                current={samePlace(place, { kind: "project", id: entry.id })}
+                onSelect={() => onSelect({ kind: "project", id: entry.id })}
                 onMenu={
                   onExclude &&
-                  ((event) => setMenu({ project: entry, ...menuPoint(event) }))
+                  ((event) =>
+                    setMenu({
+                      project: entry,
+                      ...menuPoint(event),
+                      entry: event.currentTarget as HTMLElement,
+                    }))
                 }
               />
             </li>
@@ -147,14 +133,8 @@ export function Sidebar({
               <SidebarItem
                 label={`#${tag.name}`}
                 count={tag.sessions}
-                current={
-                  !statsOpen &&
-                  collection?.kind === "tag" &&
-                  collection.tag.toLowerCase() === tag.name.toLowerCase()
-                }
-                onSelect={() =>
-                  onSelectCollection?.({ kind: "tag", tag: tag.name })
-                }
+                current={samePlace(place, { kind: "tag", tag: tag.name })}
+                onSelect={() => onSelect({ kind: "tag", tag: tag.name })}
               />
             </li>
           ))}
@@ -173,6 +153,7 @@ export function Sidebar({
             },
           ]}
           onClose={closeMenu}
+          returnFocus={menu.entry}
         />
       )}
     </>
@@ -216,10 +197,7 @@ function SidebarItem({
       onKeyDown={
         onMenu &&
         ((event) => {
-          if (
-            event.key === "ContextMenu" ||
-            (event.shiftKey && event.key === "F10")
-          ) {
+          if (isMenuKey(event)) {
             event.preventDefault();
             onMenu(event);
           }

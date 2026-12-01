@@ -2,10 +2,12 @@
 //! first, one page at a time (US-06, US-07), narrowed by the chips a search
 //! field holds (US-17, D-59).
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::types::Value;
+use rusqlite::{OptionalExtension, Params, Row, ToSql, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::{DbError, Index, SessionState, from_json, from_text, to_time};
+use super::tags::spaced;
+use super::{DbError, Index, SessionMarks, SessionState, from_json, from_text, to_time};
 use crate::model::{SessionKind, Source, Timestamp, TitleCandidates};
 
 /// Which sessions the library lists (D-19). The same filter governs the
@@ -129,11 +131,11 @@ impl ChipFilters {
         )
     }
 
-    /// The parameters for [`ChipFilters::conditions`]: each kind's chips as
-    /// a JSON list, null when there are none, the two moments, whether only
-    /// starred sessions count, then the tags as a list.
-    pub(super) fn params(&self) -> Result<[rusqlite::types::Value; 8], DbError> {
-        use rusqlite::types::Value;
+    /// The parameters for [`ChipFilters::conditions`], in its order: each
+    /// kind's chips as a JSON list, null when there are none, the two
+    /// moments, whether only starred sessions count, then the tags as a
+    /// list, each spaced as a tag is named.
+    pub(super) fn params(&self) -> Result<Vec<Value>, DbError> {
         let list = |values: &[String]| -> Result<Value, DbError> {
             Ok(if values.is_empty() {
                 Value::Null
@@ -144,7 +146,8 @@ impl ChipFilters {
         let moment = |time: Option<Timestamp>| {
             time.map_or(Value::Null, |time| Value::Integer(time.timestamp_millis()))
         };
-        Ok([
+        let tags: Vec<String> = self.tags.iter().map(|tag| spaced(tag)).collect();
+        Ok(vec![
             list(&self.sources)?,
             list(&self.projects)?,
             list(&self.branches)?,
@@ -152,9 +155,21 @@ impl ChipFilters {
             moment(self.before),
             moment(self.after),
             Value::Integer(self.starred.into()),
-            list(&self.tags)?,
+            list(&tags)?,
         ])
     }
+}
+
+/// A query's own parameters, `own`, then those of its chips, `chips` (see
+/// [`ChipFilters::params`]).
+pub(super) fn with_chips<'a, const N: usize>(
+    own: [&'a dyn ToSql; N],
+    chips: &'a [Value],
+) -> impl Params + 'a {
+    params_from_iter(
+        own.into_iter()
+            .chain(chips.iter().map(|chip| chip as &dyn ToSql)),
+    )
 }
 
 /// The sessions a filter lists: its kind (`?1`, or every kind when null),
@@ -194,10 +209,12 @@ pub struct SessionRow {
     /// Where its original file stands: a session whose source was deleted
     /// is read from the archive, and marked so (D-22).
     pub state: SessionState,
-    /// Whether the person starred it (US-33).
-    pub starred: bool,
-    /// The person's tags on it, by name, case aside (US-34).
-    pub tags: Vec<String>,
+    /// The person's star and tags on it (US-33, US-34).
+    #[serde(flatten)]
+    pub marks: SessionMarks,
+    /// Why Resume and Open in desktop app are off for it, by the rule they
+    /// follow; `None` when they are on.
+    pub resume_blocked: Option<String>,
 }
 
 /// A run of the library's list.
@@ -295,12 +312,12 @@ impl Index {
         chips: &ChipFilters,
     ) -> Result<SessionPage, DbError> {
         let kind = filter.kind();
-        let [a, b, c, d, e, f, g, h] = chips.params()?;
+        let chipped = chips.params()?;
         let rows = self
             .conn
             .prepare_cached(&rows_query(project.is_some()))?
             .query_map(
-                params![kind, limit, offset, project, a, b, c, d, e, f, g, h],
+                with_chips([&kind, &limit, &offset, &project], &chipped),
                 read_row,
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -312,7 +329,7 @@ impl Index {
 
     /// The session `id` from `source` as the library lists it, whatever its
     /// kind; `None` when it is not indexed.
-    pub fn session_row_of(&self, source: &Source, id: &str) -> Result<Option<SessionRow>, DbError> {
+    pub fn listed_row(&self, source: &Source, id: &str) -> Result<Option<SessionRow>, DbError> {
         let row = self
             .conn
             .prepare_cached(ROW_BY_ID)?
@@ -332,14 +349,12 @@ impl Index {
         let mut statement = self
             .conn
             .prepare_cached(&total_query(project.is_some(), !chips.is_empty()))?;
+        let kind = filter.kind();
         let total = if chips.is_empty() {
-            statement.query_row(params![filter.kind(), project], |row| row.get(0))?
+            statement.query_row(params![kind, project], |row| row.get(0))?
         } else {
-            let [a, b, c, d, e, f, g, h] = chips.params()?;
-            statement.query_row(
-                params![filter.kind(), project, a, b, c, d, e, f, g, h],
-                |row| row.get(0),
-            )?
+            let chipped = chips.params()?;
+            statement.query_row(with_chips([&kind, &project], &chipped), |row| row.get(0))?
         };
         Ok(total)
     }
@@ -351,10 +366,15 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         generated: row.get(4)?,
         first_prompt: row.get(5)?,
     };
+    let source = Source::from(row.get::<_, String>(0)?);
+    let id: String = row.get(1)?;
+    let kind = from_text(row.get(2)?)?;
+    let state = from_text(row.get(12)?)?;
     Ok(SessionRow {
-        source: Source::from(row.get::<_, String>(0)?),
-        id: row.get(1)?,
-        kind: from_text(row.get(2)?)?,
+        resume_blocked: crate::resume::blocked(&source, &id, kind, state),
+        source,
+        id,
+        kind,
         title: titles.title(),
         folder: row.get(6)?,
         project_id: row.get(10)?,
@@ -362,9 +382,11 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         branch: row.get(7)?,
         last_active: to_time(row.get(8)?),
         subagents: row.get(9)?,
-        state: from_text(row.get(12)?)?,
-        starred: row.get(13)?,
-        tags: from_json(row.get(14)?)?,
+        state,
+        marks: SessionMarks {
+            starred: row.get(13)?,
+            tags: from_json(row.get(14)?)?,
+        },
     })
 }
 
@@ -434,6 +456,49 @@ mod tests {
         assert_eq!(new.title.as_deref(), Some("prompt of new"));
         assert_eq!(new.last_active, Some(at("11:00:00")));
         assert_eq!(mine.rows[1].subagents, 0);
+    }
+
+    #[test]
+    fn a_row_and_a_header_carry_the_marks_and_say_why_resume_is_off() {
+        let (_dir, mut index) = temp_index();
+        let claude = crate::reader::claude::SOURCE;
+        for (source, id, state) in [
+            (claude.clone(), "present", SessionState::SourcePresent),
+            (claude.clone(), "gone", SessionState::SourceDeleted),
+            (TEST, "other", SessionState::SourcePresent),
+        ] {
+            let mut session = Session::new(source, id, SessionKind::Mine);
+            session.see_time(at("10:00:00"));
+            index.upsert_session(&session, state).unwrap();
+        }
+        index.set_starred(&claude, "present", true).unwrap();
+        let blocked = |source: &Source, id: &str| {
+            let row = index.listed_row(source, id).unwrap().unwrap();
+            let detail = index.session_detail(source, id).unwrap().unwrap();
+            assert_eq!(row.resume_blocked, detail.resume_blocked, "{id}");
+            assert_eq!(row.marks, detail.marks, "{id}");
+            row.resume_blocked
+        };
+        assert_eq!(blocked(&claude, "present"), None);
+        assert_eq!(
+            blocked(&claude, "gone").as_deref(),
+            Some(
+                "Its source file is gone, so Claude Code cannot resume it: only the archive copy \
+                 is left."
+            )
+        );
+        assert_eq!(
+            blocked(&TEST, "other").as_deref(),
+            Some("Sessions from test cannot be resumed.")
+        );
+        // The marks cross the bridge as fields of the row itself.
+        let row = index.listed_row(&claude, "present").unwrap().unwrap();
+        let json = serde_json::to_value(&row).unwrap();
+        assert_eq!(json["starred"], true);
+        assert_eq!(json["tags"], serde_json::json!([]));
+        assert_eq!(json["resumeBlocked"], serde_json::Value::Null);
+        assert!(json.get("marks").is_none());
+        assert_eq!(serde_json::from_value::<SessionRow>(json).unwrap(), row);
     }
 
     #[test]

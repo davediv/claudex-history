@@ -3,8 +3,12 @@
 /**
  * A session's own marks.
  */
-export type SessionMarks = { starred: boolean, 
+export type SessionMarks = { 
 /**
- * Its tags, by name, case aside.
+ * Whether the person starred it (US-33).
+ */
+starred: boolean, 
+/**
+ * The person's tags on it, by name, case aside (US-34).
  */
 tags: Array<string>, };

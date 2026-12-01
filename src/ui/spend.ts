@@ -1,6 +1,8 @@
 // How tokens and their API-equivalent estimates read (D-41).
 
 import type { Spend } from "../bridge/generated/Spend";
+import type { TokenCounts } from "../bridge/generated/TokenCounts";
+import { plural } from "./plural";
 
 const DOLLARS = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -8,22 +10,36 @@ const DOLLARS = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-const COUNT = new Intl.NumberFormat("en-US");
-
 const COMPACT = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,
 });
 
+/** No tokens of any type. */
+export const NO_TOKENS: TokenCounts = {
+  input: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  output: 0,
+  reasoning: 0,
+};
+
+/** No tokens, which cost nothing: a day, week or month without usage. */
+export const NO_SPEND: Spend = { tokens: NO_TOKENS, cost: 0, unpriced: false };
+
+/** Every token of `tokens`, reasoning being part of output. */
+export function totalTokens(tokens: TokenCounts): number {
+  return tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output;
+}
+
 /** Every token of `spend`, reasoning being part of output. */
 export function tokensOf(spend: Spend): number {
-  const { input, cacheRead, cacheWrite, output } = spend.tokens;
-  return input + cacheRead + cacheWrite + output;
+  return totalTokens(spend.tokens);
 }
 
 /** A token count, in full: 678,813 tokens. */
 export function formatTokens(count: number): string {
-  return `${COUNT.format(count)} ${count === 1 ? "token" : "tokens"}`;
+  return plural(count, "token");
 }
 
 /** A token count, short: 679K. */

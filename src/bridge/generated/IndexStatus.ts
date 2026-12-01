@@ -42,4 +42,10 @@ problem: string | null,
  * How many times a command has changed the sessions listed, such as
  * removing one: lists fetch again when it changes, paused or not.
  */
-revision: number, };
+revision: number, 
+/**
+ * How many times the person has changed a session's star or tags
+ * (US-33, US-34): the lists and the sidebar's counts fetch again when
+ * it changes.
+ */
+marks: number, };

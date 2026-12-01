@@ -3,4 +3,12 @@
 /**
  * A tag in use, and how many listed sessions hold it.
  */
-export type TagCount = { name: string, sessions: number, };
+export type TagCount = { 
+/**
+ * The tag, as it was first written.
+ */
+name: string, 
+/**
+ * How many listed sessions hold it.
+ */
+sessions: number, };

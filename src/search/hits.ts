@@ -1,10 +1,9 @@
-import type { SearchGroup } from "../bridge/generated/SearchGroup";
-import type { SearchHit } from "../bridge/generated/SearchHit";
+import type { PanelHit } from "../bridge/generated/PanelHit";
 import type { SearchResults } from "../bridge/generated/SearchResults";
 import type { SearchState } from "./useSearch";
 
-/** A hit with its group, in the order the results list them. */
-export type ListedHit = { group: SearchGroup; hit: SearchHit; index: number };
+/** A hit with its group, and its place in the order the results list them. */
+export type ListedHit = PanelHit & { index: number };
 
 /** The results a search shows: its answer, or the last one while it asks again. */
 export function resultsOf(state: SearchState): SearchResults | null {

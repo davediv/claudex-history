@@ -66,7 +66,7 @@ describe("the quick-search panel", () => {
     renderPanel();
     await user.type(field(), "source:codex cobalt");
     expect(
-      [...document.querySelectorAll(".search-chip__text")].map(
+      [...document.querySelectorAll(".search-chip .chip__label")].map(
         (chip) => chip.textContent,
       ),
     ).toEqual(["source:codex"]);
@@ -133,6 +133,25 @@ describe("the quick-search panel", () => {
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });
 
+  it("says why a message could not be copied, as the core words it", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const backend = createMockBackend();
+    backend.fail("panelCopy", "This message is not in the library.");
+    renderPanel(backend);
+    await user.type(field(), "cobalt heron migration");
+    await results();
+    await user.keyboard("{Meta>}c{/Meta}");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This message is not in the library.",
+    );
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it("masks the secrets in the message Cmd+C copies", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -141,14 +160,17 @@ describe("the quick-search panel", () => {
       configurable: true,
     });
     const backend = createMockBackend();
-    const maskSecrets = vi.spyOn(backend, "maskSecrets");
+    const panelCopy = vi.spyOn(backend, "panelCopy");
     renderPanel(backend);
     await user.type(field(), "leaked in a CI log");
     await results();
     await user.keyboard("{Meta>}c{/Meta}");
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const copied = String(writeText.mock.calls[0][0]);
-    expect(maskSecrets).toHaveBeenCalledTimes(1);
+    // The core writes and masks it, from the hit's message and part.
+    expect(panelCopy).toHaveBeenCalledTimes(1);
+    const [, , , part] = panelCopy.mock.calls[0];
+    expect(part).toBe("text");
     expect(copied).toContain("These leaked in a CI log.");
     expect(copied).toContain("DB_PASSWORD=[masked secret]");
     expect(copied).not.toContain("fixture-fake-password-7731");

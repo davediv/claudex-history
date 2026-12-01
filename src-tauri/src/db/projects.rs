@@ -73,7 +73,9 @@ const PROJECTS: &str = concat!(
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCount {
+    /// The source.
     pub source: Source,
+    /// How many of the project's listed sessions it holds.
     pub sessions: u32,
 }
 
@@ -235,19 +237,7 @@ fn read_unplaced(row: &rusqlite::Row<'_>) -> rusqlite::Result<UnplacedSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{expected_sessions, indexed_corpus};
-
-    /// The fixture project's id, by name.
-    fn project_id(index: &Index, name: &str) -> i64 {
-        index
-            .project_list(SessionFilter::Everything)
-            .unwrap()
-            .projects
-            .into_iter()
-            .find(|project| project.name == name)
-            .unwrap()
-            .id
-    }
+    use crate::test_support::{expected_sessions, indexed_corpus, project_id};
 
     #[test]
     fn a_project_timeline_counts_its_sessions_by_source_under_the_filter() {

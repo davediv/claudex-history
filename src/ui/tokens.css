@@ -12,6 +12,8 @@
     sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
+  /* Only for labels inside a chart, such as a heatmap's months. */
+  --text-2xs: 9px;
   --text-xs: 11px;
   --text-sm: 12px;
   --text-md: 13px;

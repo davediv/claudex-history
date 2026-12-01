@@ -22,17 +22,15 @@ export function useAddFolder(
 ): AddFolder {
   const backend = useBackend();
   const { busy, problem, run } = useAction();
-  const add = useCallback(
-    () =>
-      run(
-        backend
-          .pickFolder()
-          .then((path) => (path ? backend.addFolder(path) : null)),
-        (folders) => {
-          if (folders) onAdded?.(folders);
-        },
-      ),
-    [backend, onAdded, run],
-  );
+  const add = useCallback(async () => {
+    await run(
+      backend
+        .pickFolder()
+        .then((path) => (path ? backend.addFolder(path) : null)),
+      (folders) => {
+        if (folders) onAdded?.(folders);
+      },
+    );
+  }, [backend, onAdded, run]);
   return { add, busy, problem };
 }

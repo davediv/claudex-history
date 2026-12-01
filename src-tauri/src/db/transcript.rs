@@ -5,7 +5,7 @@
 use rusqlite::params;
 use serde::Serialize;
 
-use super::{DbError, Index, SessionState, read_messages, select_messages};
+use super::{DbError, Index, SessionMarks, SessionState, read_messages, select_messages};
 use crate::model::{Message, MessageKind, Source, ToolOutput};
 
 /// The most characters of a tool's output a page carries; the rest is
@@ -39,10 +39,12 @@ pub struct SessionDetail {
     /// Why it could not be read again, such as an archive copy that cannot
     /// be unpacked; what was read before is shown meanwhile.
     pub read_problem: Option<String>,
-    /// Whether the person starred it (US-33).
-    pub starred: bool,
-    /// The person's tags on it, by name, case aside (US-34).
-    pub tags: Vec<String>,
+    /// The person's star and tags on it (US-33, US-34).
+    #[serde(flatten)]
+    pub marks: SessionMarks,
+    /// Why Resume and Open in desktop app are off for it, by the rule they
+    /// follow; `None` when they are on.
+    pub resume_blocked: Option<String>,
 }
 
 /// One message of a transcript page.
@@ -111,9 +113,15 @@ impl Index {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })?;
         let (session, state) = (stored.session, stored.state);
-        let marks = self.marks(&session.source, &session.id)?;
         Ok(Some(SessionDetail {
             title: session.title(),
+            marks: self.marks(&session.source, &session.id)?,
+            resume_blocked: crate::resume::blocked(
+                &session.source,
+                &session.id,
+                session.kind,
+                state,
+            ),
             source: session.source,
             id: session.id,
             project,
@@ -123,9 +131,21 @@ impl Index {
             malformed,
             state,
             read_problem,
-            starred: marks.starred,
-            tags: marks.tags,
         }))
+    }
+
+    /// The messages of the session at `row` that its transcript shows
+    /// without context (D-77), whole, in recorded order, but for those of
+    /// the kinds `left_out` names as [`MessageKind::tag`] does: what is left
+    /// out is never decoded.
+    pub fn shown_messages(&self, row: i64, left_out: &[&str]) -> Result<Vec<Message>, DbError> {
+        let sql = format!(
+            "{} AND {} AND kind NOT IN (SELECT value FROM json_each(?2)) ORDER BY ord",
+            select_messages!("WHERE session_id = ?1"),
+            shown(false)
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        read_messages(statement.query(params![row, serde_json::to_string(left_out)?])?)
     }
 
     /// Where the message at `order` in the session `id` from `source` is

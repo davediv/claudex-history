@@ -1,7 +1,7 @@
 import {
   type KeyboardEvent,
+  type MouseEvent,
   memo,
-  useCallback,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -9,21 +9,15 @@ import {
   useState,
 } from "react";
 
-import { BridgeError, sessionKey, useBackend } from "../bridge";
+import { sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { useAddFolder } from "../settings/useAddFolder";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
-import { ContextMenu } from "../ui/ContextMenu";
-import { resumeBlocked } from "../resume/resume";
-import { ResumeMessage } from "../resume/ResumeButton";
-import { useResume } from "../resume/useResume";
-import { marksChanged, useMarksRevision } from "../tags/marks";
-import { StarIcon } from "../tags/StarButton";
-import { TagsDialog } from "../tags/TagsDialog";
 import { EmptyState } from "../ui/Feedback";
+import { StarIcon } from "../ui/icons";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { SourceDeletedMark } from "../ui/SourceDeletedMark";
@@ -31,6 +25,8 @@ import { SourceBadge } from "../ui/SourceBadge";
 import { chipText, type FilterChip, toFilters } from "../search/operators";
 import { FILTERS } from "./filters";
 import { useSessionPager } from "./pager";
+import { RowActionsView } from "./RowActions";
+import { isResumeKey, useRowActions } from "./useRowActions";
 import { formatAgo, formatFull } from "../ui/time";
 import { sessionTitle } from "../ui/titles";
 import "./library.css";
@@ -48,8 +44,6 @@ const FALLBACK_HEIGHT = 720;
 type SessionListProps = {
   filter: SessionFilter;
   onFilterChange: (filter: SessionFilter) => void;
-  /** The project to list, or null for every project. */
-  project: number | null;
   /** The chips narrowing the list, when there is no search (US-17). */
   chips?: readonly FilterChip[];
   /** The selected session's key, if any. */
@@ -62,19 +56,15 @@ type SessionListProps = {
   onRemove?: (row: SessionRow) => void;
 };
 
-/** A row's context menu, open where the pointer was. */
-type RowMenu = { row: SessionRow; x: number; y: number };
-
 /**
- * The middle pane's list of sessions from both sources, most recently active
- * first (US-06, US-07). Only the rows on screen are mounted, and their pages
- * are fetched as they scroll into view; while indexing runs, the list fills
- * in place.
+ * The middle pane's list of sessions from both sources in every project,
+ * most recently active first (US-06, US-07). Only the rows on screen are
+ * mounted, and their pages are fetched as they scroll into view; while
+ * indexing runs, the list fills in place.
  */
 export function SessionList({
   filter,
   onFilterChange,
-  project,
   chips = NO_CHIPS,
   selected,
   onSelect,
@@ -82,37 +72,16 @@ export function SessionList({
 }: SessionListProps) {
   const status = useIndexStatus();
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
-  const backend = useBackend();
-  const resume = useResume();
-  const marksRevision = useMarksRevision();
-  // The row whose tags the person is editing, from its menu (US-34).
-  const [tagging, setTagging] = useState<SessionRow | null>(null);
-  const [markProblem, setMarkProblem] = useState<string | null>(null);
-  const [menu, setMenu] = useState<RowMenu | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
-  const openMenu = useCallback(
-    (row: SessionRow, x: number, y: number) => setMenu({ row, x, y }),
-    [],
-  );
+  const viewport = useRef<HTMLDivElement>(null);
+  // Its rows are options of the list, which holds focus for them.
+  const actions = useRowActions({ onSelect, onRemove, focusHome: viewport });
+  // Its rows show their stars and tags, so a change to one lists them again.
   const pager = useSessionPager(
     filter,
-    project,
+    null,
     chipFilters,
-    `${indexRevision(status)}:${marksRevision}`,
+    indexRevision(status),
   );
-
-  /** Stars `row`, or takes its star away (US-33). */
-  function toggleStar(row: SessionRow) {
-    backend.setStarred(row.source, row.id, !row.starred).then(
-      () => {
-        setMarkProblem(null);
-        marksChanged();
-      },
-      (reason: unknown) =>
-        setMarkProblem(BridgeError.from("setStarred", reason).message),
-    );
-  }
-  const viewport = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(FALLBACK_HEIGHT);
 
@@ -127,7 +96,7 @@ export function SessionList({
   }, []);
 
   // Another list starts at its top.
-  const list = `${filter}:${project}:${JSON.stringify(chipFilters)}`;
+  const list = `${filter}:${JSON.stringify(chipFilters)}`;
   const [listed, setListed] = useState(list);
   if (listed !== list) {
     setListed(list);
@@ -166,10 +135,10 @@ export function SessionList({
       ? pager.findIndex((row) => sessionKey(row) === selected)
       : -1;
     // Cmd+Enter resumes the selected session in the terminal (US-27).
-    if (event.key === "Enter" && event.metaKey) {
+    if (isResumeKey(event)) {
       if (at < 0) return;
       event.preventDefault();
-      void pager.row(at).then((row) => row && resume.resume(row));
+      void pager.row(at).then((row) => row && actions.resume.resume(row));
       return;
     }
     if ((event.key === "Delete" || event.key === "Backspace") && onRemove) {
@@ -223,7 +192,7 @@ export function SessionList({
           total={total}
           selected={sessionKey(row) === selected}
           onSelect={onSelect}
-          onMenu={openMenu}
+          onMenu={actions.openMenu}
         />
       ) : (
         <div
@@ -288,52 +257,7 @@ export function SessionList({
         ) : (
           <Empty filter={filter} status={status} />
         ))}
-      {menu && (
-        <ContextMenu
-          at={menu}
-          label={sessionTitle(menu.row)}
-          items={[
-            {
-              label: menu.row.starred ? "Unstar" : "Star",
-              onSelect: () => toggleStar(menu.row),
-            },
-            { label: "Tags…", onSelect: () => setTagging(menu.row) },
-            {
-              label: "Resume",
-              disabled: resumeBlocked(menu.row),
-              onSelect: () => void resume.resume(menu.row),
-            },
-            {
-              label: "Open in desktop app",
-              disabled: resumeBlocked(menu.row),
-              onSelect: () => void resume.openInDesktop(menu.row),
-            },
-            {
-              label: "Copy resume command",
-              disabled: resumeBlocked(menu.row),
-              onSelect: () => void resume.copyCommand(menu.row),
-            },
-            ...(onRemove
-              ? [
-                  {
-                    label: "Remove from Claudex History…",
-                    onSelect: () => onRemove(menu.row),
-                  },
-                ]
-              : []),
-          ]}
-          onClose={closeMenu}
-        />
-      )}
-      {tagging && <TagsDialog row={tagging} onClose={() => setTagging(null)} />}
-      <div className="session-list__resume">
-        {markProblem && (
-          <p className="resume-message resume-message--error" role="alert">
-            {markProblem}
-          </p>
-        )}
-        <ResumeMessage session={null} actions={resume} />
-      </div>
+      <RowActionsView actions={actions} className="session-list__actions" />
       {pager.error && pager.total === null && (
         <EmptyState
           title="The sessions could not be loaded"
@@ -341,7 +265,7 @@ export function SessionList({
           action={
             <Button
               onClick={() =>
-                pager.load({ filter, project, chips: chipFilters })
+                pager.load({ filter, project: null, chips: chipFilters })
               }
             >
               Try again
@@ -359,8 +283,8 @@ type SessionOptionProps = {
   total: number;
   selected: boolean;
   onSelect: (row: SessionRow) => void;
-  /** Opens the row's context menu at the pointer. */
-  onMenu?: (row: SessionRow, x: number, y: number) => void;
+  /** Selects the row and opens its context menu at the pointer. */
+  onMenu: (row: SessionRow, event: MouseEvent) => void;
 };
 
 /** One session in the list, rendered again only when it changes. */
@@ -388,14 +312,7 @@ const SessionOption = memo(function SessionOption({
       aria-setsize={total}
       style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}
       onClick={() => onSelect(row)}
-      onContextMenu={
-        onMenu &&
-        ((event) => {
-          event.preventDefault();
-          onSelect(row);
-          onMenu(row, event.clientX, event.clientY);
-        })
-      }
+      onContextMenu={(event) => onMenu(row, event)}
     >
       <span className="list-row__title">{sessionTitle(row)}</span>
       <span className="session-list__trailing">

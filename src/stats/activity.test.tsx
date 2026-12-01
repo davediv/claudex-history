@@ -155,4 +155,24 @@ describe("the heatmap's layout", () => {
     expect(laid.at(-1)).toMatchObject({ week: 2, weekday: 0 });
     expect(cellsOf([], { from: null, to: null }, "sessions")).toEqual([]);
   });
+
+  it("lays out a long period's last five years of weeks, up to its end", () => {
+    const laid = cellsOf(
+      [
+        { day: "1990-06-01", sessions: 1, prompts: 9 },
+        { day: "2026-11-24", sessions: 1, prompts: 2 },
+      ],
+      { from: "1970-01-01", to: "2026-11-30" },
+      "prompts",
+    );
+    // Monday 30 Nov starts the 260th week; the first is a whole one.
+    expect(laid.at(-1)).toMatchObject({ day: "2026-11-30", week: 259 });
+    expect(laid[0]).toMatchObject({ week: 0, weekday: 0 });
+    expect(laid).toHaveLength(259 * 7 + 1);
+    // Shaded by the busiest day it shows.
+    expect(laid.find((cell) => cell.day === "2026-11-24")).toMatchObject({
+      prompts: 2,
+      level: 4,
+    });
+  });
 });

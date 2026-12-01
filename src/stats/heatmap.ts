@@ -2,7 +2,8 @@
 // first, each with its count and its shade.
 
 import type { ActivityDay } from "../bridge/generated/ActivityDay";
-import { bucketStart, nextBucket, type Period } from "./period";
+import { dateOf, dayOf, mondayOf } from "../ui/time";
+import type { Period } from "./period";
 
 /** What the heatmap counts. */
 export type Counted = "sessions" | "prompts";
@@ -23,7 +24,8 @@ const MOST_WEEKS = 260;
 /**
  * Every day of `period` — or from the first to the last of `days` where it
  * has no bound — in weeks from Monday, each with its counts and a shade of
- * four by its share of the busiest day's `counted`.
+ * four by its share of the busiest day's `counted`. A period longer than
+ * the most weeks a heatmap lays out shows its last ones, up to its end.
  */
 export function cellsOf(
   days: readonly ActivityDay[],
@@ -33,19 +35,27 @@ export function cellsOf(
   if (days.length === 0 && (period.from === null || period.to === null)) {
     return [];
   }
-  const from = period.from ?? days[0].day;
   const to = period.to ?? days[days.length - 1].day;
-  const held = new Map(days.map((day) => [day.day, day]));
-  const most = Math.max(1, ...days.map((day) => day[counted]));
+  // From the Monday of the first day's week, or of the earliest week shown
+  // when that is later.
+  const earliest = mondayOf(dateOf(to));
+  earliest.setDate(earliest.getDate() - 7 * (MOST_WEEKS - 1));
+  const firstDay = period.from ?? days[0].day;
+  const firstMonday = mondayOf(dateOf(firstDay));
+  const date = firstMonday < earliest ? earliest : firstMonday;
+  const from = firstMonday < earliest ? dayOf(earliest) : firstDay;
+
+  const held = new Map<string, ActivityDay>();
+  let most = 1;
+  for (const day of days) {
+    if (day.day < from || day.day > to) continue;
+    held.set(day.day, day);
+    most = Math.max(most, day[counted]);
+  }
   const cells: Cell[] = [];
-  let week = 0;
-  for (
-    let monday = bucketStart("week", from);
-    monday <= to && week < MOST_WEEKS;
-    monday = nextBucket("week", monday), week += 1
-  ) {
-    let day = monday;
+  for (let week = 0; dayOf(date) <= to; week += 1) {
     for (let weekday = 0; weekday < 7; weekday += 1) {
+      const day = dayOf(date);
       if (day >= from && day <= to) {
         const found = held.get(day);
         const value = found ? found[counted] : 0;
@@ -61,7 +71,7 @@ export function cellsOf(
               : (Math.min(4, Math.ceil((value / most) * 4)) as Cell["level"]),
         });
       }
-      day = nextBucket("day", day);
+      date.setDate(date.getDate() + 1);
     }
   }
   return cells;

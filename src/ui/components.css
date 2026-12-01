@@ -99,6 +99,36 @@ button.chip {
   text-overflow: ellipsis;
 }
 
+/* A chip that can be taken away: its close button after its text. */
+.chip--removable {
+  gap: var(--space-0-5);
+  padding-right: var(--space-0-5);
+}
+
+.chip__remove {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.chip__remove .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.chip__remove:hover {
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+}
+
 .source-badge {
   display: inline-block;
   padding: 0 var(--space-1);

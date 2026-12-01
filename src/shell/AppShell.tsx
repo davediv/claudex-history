@@ -9,11 +9,12 @@ import {
 } from "react";
 
 import { type Backend, sessionKey, useCommand, useCoreEvent } from "../bridge";
+import type { PanelHit } from "../bridge/generated/PanelHit";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { SessionList } from "../library/SessionList";
-import { type Collection, collectionChips } from "../library/collection";
+import { ALL, collectionChips, type Place } from "../library/collection";
 import { ProjectTimeline } from "../library/ProjectTimeline";
 import { Sidebar } from "../library/Sidebar";
 import { Stats } from "../stats/Stats";
@@ -23,7 +24,7 @@ import { SettingsIcon, SidebarIcon } from "../ui/icons";
 import { SettingsDialog } from "../settings/Settings";
 import { ExcludeProjectDialog } from "../privacy/ExcludeProjectDialog";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
-import { hitId, type ListedHit, listedHits } from "../search/hits";
+import { hitId, listedHits } from "../search/hits";
 import { type FilterChip, searchText, toFilters } from "../search/operators";
 import { SearchBar } from "../search/SearchBar";
 import { SearchPane } from "../search/SearchPane";
@@ -78,11 +79,8 @@ export function AppShell() {
   const library = useCommand(libraryProblem);
   // The filter governs every list of sessions (D-57); it starts at Mine.
   const [filter, setFilter] = useState<SessionFilter>("mine");
-  const [project, setProject] = useState<number | null>(null);
-  // Starred or a tag, chosen in the sidebar instead of a project.
-  const [collection, setCollection] = useState<Collection | null>(null);
-  // The stats screen, opened from the sidebar into the main area (D-109).
-  const [statsOpen, setStatsOpen] = useState(false);
+  // Every session, a project, a collection, or the stats screen (D-109).
+  const [place, setPlace] = useState<Place>(ALL);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The session the person asked to remove, while they confirm (US-38).
   const [removing, setRemoving] = useState<SessionRow | null>(null);
@@ -100,8 +98,8 @@ export function AppShell() {
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
   // The list is narrowed by the sidebar's collection too.
   const listChips = useMemo(
-    () => [...chips, ...collectionChips(collection)],
-    [chips, collection],
+    () => [...chips, ...collectionChips(place)],
+    [chips, place],
   );
   const [order, setOrder] = useState<SearchOrder>("relevance");
   // Off by default; it holds as set while the app runs (US-16).
@@ -113,8 +111,9 @@ export function AppShell() {
   const search = useSearch(text, filter, order, chipFilters, includeTools);
   const hits = listedHits(search);
   const searching = text.trim() !== "";
-  // A search shows its hits in the list, so it puts the stats away.
-  const showStats = statsOpen && !searching;
+  // A search shows its hits in the list, so it puts the stats away until
+  // it is cleared; meanwhile the sidebar has All current.
+  const shown = searching && place.kind === "stats" ? ALL : place;
   const indexing = useIndexRunning();
   // Each new answer starts at its best hit.
   const answer = search.status === "done" ? search.results : null;
@@ -140,9 +139,9 @@ export function AppShell() {
 
   // A hit chosen in the quick-search panel opens here, on its message
   // (US-19).
-  useCoreEvent("openHit", ({ group, hit }) => {
+  useCoreEvent("openHit", (chosen) => {
     setSettingsOpen(false);
-    openHit({ group, hit, index: 0 });
+    openHit(chosen);
   });
 
   useEffect(() => {
@@ -167,7 +166,7 @@ export function AppShell() {
    * Opens a hit on its message, highlighted: in the open transcript when
    * the hit is in its session, without reading it again.
    */
-  function openHit({ group, hit }: ListedHit) {
+  function openHit({ group, hit }: PanelHit) {
     const row = group.session;
     if (!selected || sessionKey(selected.row) !== sessionKey(row)) {
       setSelected({ row, at: performance.now() });
@@ -283,20 +282,8 @@ export function AppShell() {
           >
             <Sidebar
               filter={filter}
-              project={project}
-              onSelectProject={(chosen) => {
-                setProject(chosen);
-                setCollection(null);
-                setStatsOpen(false);
-              }}
-              collection={collection}
-              onSelectCollection={(chosen) => {
-                setCollection(chosen);
-                setProject(null);
-                setStatsOpen(false);
-              }}
-              statsOpen={showStats}
-              onOpenStats={() => setStatsOpen(true)}
+              place={shown}
+              onSelect={setPlace}
               onExclude={setExcluding}
             />
           </nav>
@@ -310,7 +297,7 @@ export function AppShell() {
             />
           )}
 
-          {showStats ? (
+          {shown.kind === "stats" ? (
             <section className="pane pane--stats" aria-label="Stats">
               <Stats />
             </section>
@@ -341,27 +328,27 @@ export function AppShell() {
                 ) : (
                   <>
                     <IndexProgress />
-                    {project === null ? (
-                      <SessionList
-                        filter={filter}
-                        onFilterChange={setFilter}
-                        project={project}
-                        chips={listChips}
-                        selected={selected && sessionKey(selected.row)}
-                        onSelect={select}
-                        onRemove={setRemoving}
-                      />
-                    ) : (
+                    {shown.kind === "project" ? (
                       // A project shows as one timeline (US-26); its branch
                       // filter starts over for each project.
                       <ProjectTimeline
-                        key={project}
-                        project={project}
+                        key={shown.id}
+                        project={shown.id}
                         filter={filter}
                         onFilterChange={setFilter}
                         chips={chips}
                         selected={selected && sessionKey(selected.row)}
                         onSelect={select}
+                        onRemove={setRemoving}
+                      />
+                    ) : (
+                      <SessionList
+                        filter={filter}
+                        onFilterChange={setFilter}
+                        chips={listChips}
+                        selected={selected && sessionKey(selected.row)}
+                        onSelect={select}
+                        onRemove={setRemoving}
                       />
                     )}
                   </>
@@ -406,7 +393,11 @@ export function AppShell() {
             onCancel={() => setExcluding(null)}
             onExcluded={(gone) => {
               setExcluding(null);
-              setProject((current) => (current === gone.id ? null : current));
+              setPlace((current) =>
+                current.kind === "project" && current.id === gone.id
+                  ? ALL
+                  : current,
+              );
               setSelected((current) =>
                 current?.row.projectId === gone.id ? null : current,
               );

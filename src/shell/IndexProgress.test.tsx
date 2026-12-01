@@ -20,6 +20,7 @@ const running: IndexStatus = {
   lastRun: null,
   problem: null,
   revision: 0,
+  marks: 0,
 };
 
 const upToDate: IndexStatus = {
@@ -31,6 +32,7 @@ const upToDate: IndexStatus = {
   lastRun: { sessions: 21, read: 0, resumed: 0, unchanged: 21, failed: 0 },
   problem: null,
   revision: 0,
+  marks: 0,
 };
 
 function renderProgress(backend: MockBackend) {

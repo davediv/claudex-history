@@ -1,5 +1,11 @@
 // A project as one timeline (FEAT-P4-001, US-26, D-54, D-57).
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +13,7 @@ import EXPECTED from "../../fixtures/expected.json";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { renderShell, stubTranscriptLayout } from "../test/shell";
-import { formatCost, formatSpend, formatTokens } from "../ui/spend";
+import { formatCost } from "../ui/spend";
 import { dayLabel, groupByDay } from "./timeline";
 
 function sidebarItem(name: string): HTMLElement {
@@ -20,11 +26,11 @@ function sidebarItem(name: string): HTMLElement {
 }
 
 function timeline() {
-  return within(screen.getByLabelText("Timeline"));
+  return within(screen.getByRole("region", { name: "Timeline" }));
 }
 
 function rows(): HTMLElement[] {
-  return screen.queryByLabelText("Timeline")
+  return screen.queryByRole("region", { name: "Timeline" })
     ? timeline().queryAllByRole("button")
     : [];
 }
@@ -145,6 +151,82 @@ describe("a project's timeline", () => {
   });
 });
 
+describe("a timeline's rows", () => {
+  it("have the list's context menu, and Cmd+Enter resumes one", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend();
+    const setStarred = vi.spyOn(backend, "setStarred");
+    const resumeSession = vi.spyOn(backend, "resumeSession");
+    renderShell(backend);
+    await openProject(user, "quartz-app");
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    const main = () =>
+      rows().find((row) => row.textContent?.includes("Fix search ranking"))!;
+
+    fireEvent.contextMenu(main(), { clientX: 40, clientY: 80 });
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      "Star",
+      "Tags…",
+      "Resume",
+      "Open in desktop app",
+      "Copy resume command",
+      "Remove from Claudex History…",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Star" }));
+    expect(setStarred).toHaveBeenCalledWith(
+      "claudeCode",
+      "c1a0de00-0000-4000-8000-000000000001",
+      true,
+    );
+    // The rows are read again, so the menu offers to take the star away.
+    await waitFor(() => {
+      fireEvent.contextMenu(main(), { clientX: 40, clientY: 80 });
+      expect(screen.getByRole("menuitem", { name: "Unstar" })).toBeTruthy();
+    });
+    await user.keyboard("{Escape}");
+
+    main().focus();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    await waitFor(() =>
+      expect(resumeSession).toHaveBeenCalledWith(
+        "claudeCode",
+        "c1a0de00-0000-4000-8000-000000000001",
+      ),
+    );
+    expect(await screen.findByText("Resumed in your terminal.")).toBeTruthy();
+  });
+
+  it("open their menu from the keyboard, and give focus back once it closes", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await openProject(user, "quartz-app");
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    const main = rows().find((row) =>
+      row.textContent?.includes("Fix search ranking"),
+    )!;
+    expect(main.getAttribute("aria-haspopup")).toBe("menu");
+
+    main.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Star" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(main);
+
+    // A dialog the menu opened gives focus back to the row too.
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(screen.getByRole("menuitem", { name: "Tags…" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }),
+    );
+    expect(document.activeElement).toBe(main);
+  });
+});
+
 describe("grouping by day", () => {
   const row = (id: string, lastActive: string | null): SessionRow => ({
     ...mockData.library[0],
@@ -165,29 +247,15 @@ describe("grouping by day", () => {
       ],
       now,
     );
-    expect(days.map((day) => [day.label, day.rows.map((r) => r.id)])).toEqual([
+    expect(
+      days.map((day) => [day.label, day.rows.map((row) => row.id)]),
+    ).toEqual([
       ["Today", ["a", "b"]],
       ["Yesterday", ["c"]],
-      ["Tue 24 Nov", ["d"]],
-      ["14 Sept 2025", ["e"]],
+      ["Tue, Nov 24", ["d"]],
+      ["Sep 14, 2025", ["e"]],
       ["Undated", ["f"]],
     ]);
     expect(dayLabel(new Date(2026, 11, 2, 23, 59), now)).toBe("Today");
-  });
-
-  it("shows tokens when no price is known", () => {
-    const tokens = {
-      input: 1_770,
-      cacheRead: 1_700,
-      cacheWrite: 0,
-      output: 60,
-      reasoning: 10,
-    };
-    expect(formatSpend({ tokens, cost: null, unpriced: true })).toBe(
-      formatTokens(3_530),
-    );
-    expect(formatSpend({ tokens, cost: 1.5, unpriced: false })).toBe(
-      "$1.50 est.",
-    );
   });
 });

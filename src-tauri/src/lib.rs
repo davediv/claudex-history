@@ -132,7 +132,7 @@ pub fn run() {
             bridge::subagents,
             bridge::transcript_find,
             bridge::message_markdown,
-            bridge::mask_secrets,
+            bridge::panel_copy,
             bridge::project_timeline,
             bridge::usage_stats,
             bridge::activity,

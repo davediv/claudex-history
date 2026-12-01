@@ -5,7 +5,7 @@ import { useMarks } from "./useMarks";
 
 /** The open session's star and tags, in its transcript's header. */
 export function SessionMarksBar({ detail }: { detail: SessionDetail }) {
-  const marks = useMarks(detail.source, detail.id, detail);
+  const marks = useMarks(detail);
   return (
     <div className="session-marks">
       <StarButton

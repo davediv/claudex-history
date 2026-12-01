@@ -41,7 +41,8 @@
       "failed": 0
     },
     "problem": null,
-    "revision": 0
+    "revision": 0,
+    "marks": 0
   },
   "sessions": [
     {
@@ -796,7 +797,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -811,7 +813,8 @@
       "subagents": 1,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -826,7 +829,8 @@
       "subagents": 2,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -841,7 +845,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -856,7 +861,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -871,7 +877,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -886,7 +893,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -901,7 +909,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -916,7 +925,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -931,7 +941,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -946,7 +957,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -961,7 +973,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -976,7 +989,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -991,7 +1005,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -1006,7 +1021,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "claudeCode",
@@ -1021,7 +1037,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     },
     {
       "source": "codex",
@@ -1036,7 +1053,8 @@
       "subagents": 0,
       "state": "sourcePresent",
       "starred": false,
-      "tags": []
+      "tags": [],
+      "resumeBlocked": null
     }
   ],
   "projects": [

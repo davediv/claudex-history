@@ -6,16 +6,15 @@ import {
   useState,
 } from "react";
 
-import { BridgeError, useBackend } from "../bridge";
-import type { SearchGroup } from "../bridge/generated/SearchGroup";
-import type { SearchHit } from "../bridge/generated/SearchHit";
+import { sessionKey, useBackend } from "../bridge";
+import type { PanelHit } from "../bridge/generated/PanelHit";
 import {
   type FilterChip,
   searchText,
   toFilters,
   chipText,
 } from "../search/operators";
-import { resumeBlocked } from "../resume/resume";
+import { useResume } from "../resume/useResume";
 import { SearchBar } from "../search/SearchBar";
 import { resultsOf } from "../search/hits";
 import { kindLabel } from "../search/kinds";
@@ -25,11 +24,11 @@ import { useIndexRunning } from "../shell/useIndexStatus";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { formatAgo } from "../ui/time";
-import { messageText } from "./copy";
+import { sessionTitle } from "../ui/titles";
 import "./panel.css";
 
-/** A session the panel lists, by its best hit. */
-type Row = { group: SearchGroup; hit: SearchHit };
+/** What the footer last said, and whether it was a failure. */
+type Said = { text: string; failed: boolean };
 
 /** The id of the row at `index`, for the field's active descendant. */
 function rowId(index: number): string {
@@ -62,14 +61,22 @@ function Panel() {
   const search = useSearch(query, "mine", "relevance", filters, false);
   const building = useIndexRunning();
   const results = resultsOf(search);
-  const rows: Row[] = (results?.groups ?? []).flatMap((group) =>
+  // Each session the panel lists, by its best hit.
+  const rows: PanelHit[] = (results?.groups ?? []).flatMap((group) =>
     group.hits[0] ? [{ group, hit: group.hits[0] }] : [],
   );
   // The arrows' place, back at the top for each new answer.
   const [cursor, setCursor] = useState({ for: results, at: 0 });
   const active =
     cursor.for === results ? Math.min(cursor.at, rows.length - 1) : 0;
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<Said | null>(null);
+  const resumer = useResume();
+  // What the footer says: what the last copy did, or why Resume could not.
+  const said: Said | null =
+    copied ??
+    (resumer.notice?.tone === "error"
+      ? { text: resumer.notice.text, failed: true }
+      : null);
 
   // Shown, the field takes the keys with its text selected, and the core
   // hears the panel is on screen (NFR-04).
@@ -85,44 +92,45 @@ function Panel() {
     return () => window.removeEventListener("focus", onShown);
   }, [backend]);
 
-  function open(row: Row | undefined) {
+  function open(row: PanelHit | undefined) {
     if (!row) return;
-    backend.openHit({ group: row.group, hit: row.hit }).catch(() => undefined);
+    backend.openHit(row).catch(() => undefined);
   }
 
-  async function copy(row: Row | undefined) {
+  /** Copies `row`'s message; a failure says why, as the core words it. */
+  async function copy(row: PanelHit | undefined) {
     if (!row) return;
     try {
-      const message = await backend.transcriptMessage(
+      // The core masks its likely secrets, as all that leaves the app
+      // (NFR-13).
+      const text = await backend.panelCopy(
         row.group.session.source,
         row.hit.sessionId,
         row.hit.order,
-      );
-      // What leaves the app has its likely secrets masked (NFR-13).
-      const text = await backend.maskSecrets(
-        messageText(message, row.hit.part),
+        row.hit.part,
       );
       await navigator.clipboard.writeText(text);
-      setCopied("Copied the message.");
-    } catch {
-      setCopied("The message could not be copied.");
+      setCopied({ text: "Copied the message.", failed: false });
+    } catch (error) {
+      setCopied({
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : "The message could not be copied.",
+        failed: true,
+      });
     }
   }
 
-  /** Resumes the session `row` is listed under in the terminal (US-27). */
-  async function resume(row: Row | undefined) {
+  /**
+   * Resumes the session `row` is listed under in the terminal (US-27), and
+   * puts the panel away once it did.
+   */
+  async function resume(row: PanelHit | undefined) {
     if (!row) return;
-    const session = row.group.session;
-    const blocked = resumeBlocked(session);
-    if (blocked) {
-      setCopied(blocked);
-      return;
-    }
-    try {
-      await backend.resumeSession(session.source, session.id);
+    setCopied(null);
+    if (await resumer.resume(row.group.session)) {
       backend.hidePanel().catch(() => undefined);
-    } catch (reason) {
-      setCopied(BridgeError.from("resumeSession", reason).message);
     }
   }
 
@@ -167,6 +175,7 @@ function Panel() {
           onTextChange={(next) => {
             setText(next);
             setCopied(null);
+            resumer.clear();
           }}
           chips={chips}
           onChipsChange={setChips}
@@ -220,7 +229,7 @@ function Panel() {
               const session = row.group.session;
               return (
                 <li
-                  key={`${session.source}:${session.id}`}
+                  key={sessionKey(session)}
                   id={rowId(index)}
                   role="option"
                   aria-selected={index === active}
@@ -234,7 +243,7 @@ function Panel() {
                   <span className="panel-hit__head">
                     <SourceBadge source={session.source} />
                     <span className="panel-hit__title">
-                      {session.title ?? "Untitled session"}
+                      {sessionTitle(session)}
                     </span>
                     <span className="panel-hit__meta">
                       {session.project}
@@ -275,9 +284,12 @@ function Panel() {
         <span>
           <kbd>esc</kbd> close
         </span>
-        {copied && (
-          <span className="panel__copied" role="status">
-            {copied}
+        {said && (
+          <span
+            className="panel__copied"
+            role={said.failed ? "alert" : "status"}
+          >
+            {said.text}
           </span>
         )}
       </footer>

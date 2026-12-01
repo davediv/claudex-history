@@ -15,7 +15,8 @@ use rusqlite::{CachedStatement, params};
 use serde::{Deserialize, Serialize};
 
 use super::find::{FindPart, searchable};
-use super::library::{ChipColumns, ChipFilters, SessionFilter};
+use super::library::{ChipColumns, ChipFilters, SessionFilter, with_chips};
+use super::tags::first_written;
 use super::{DbError, Index, SessionRow, from_text, now_ms, to_text};
 use crate::model::{Author, Message, MessageKind, Source};
 
@@ -280,9 +281,11 @@ fn pieces(snippet: &str) -> Vec<SnippetPiece> {
 }
 
 /// The listed session's columns in [`matches_query`], which chips hold
-/// against.
+/// against: a subagent's parent is from its own source. Each has a name of
+/// its own, so a chip's subquery over a table with a column of the same name,
+/// such as `own_stars.source`, still reads the listed session's.
 const LISTED_COLUMNS: ChipColumns = ChipColumns {
-    source: "source",
+    source: "listed_source",
     session_id: "listed_id",
     project_name: "listed_project",
     branch: "listed_branch",
@@ -304,7 +307,7 @@ fn matches_query(newest: bool) -> String {
                 snippet(message_text, 0, char(2), char(3), '…', 14) AS snip,
                 bm25(message_text) AS rank, messages.ord AS ord,
                 sessions.source AS source, sessions.session_id AS session_id,
-                sessions.kind AS kind,
+                sessions.kind AS kind, sessions.source AS listed_source,
                 coalesce(parent.session_id, sessions.session_id) AS listed_id,
                 coalesce(parent.kind, sessions.kind) AS listed_kind,
                 coalesce(parent.last_active, sessions.last_active) AS listed_last_active,
@@ -375,24 +378,12 @@ impl Index {
             });
         };
         let kinds = serde_json::to_string(kinds)?;
-        let [a, b, c, d, e, f, g, h] = query.chips.params()?;
+        let kind = query.filter.kind();
+        let chipped = query.chips.params()?;
         let mut statement = self
             .conn
             .prepare_cached(&matches_query(query.order == SearchOrder::Newest))?;
-        let mut rows = statement.query(params![
-            fts,
-            query.filter.kind(),
-            kinds,
-            MAX_ROWS,
-            a,
-            b,
-            c,
-            d,
-            e,
-            f,
-            g,
-            h
-        ])?;
+        let mut rows = statement.query(with_chips([&fts, &kind, &kinds, &MAX_ROWS], &chipped))?;
         let mut groups: Vec<Gathering> = Vec::new();
         let mut at: HashMap<(String, String), usize> = HashMap::new();
         let mut read = 0;
@@ -449,7 +440,7 @@ impl Index {
         let more = groups.len() > MAX_GROUPS || read == MAX_ROWS;
         let mut found = Vec::with_capacity(groups.len().min(MAX_GROUPS));
         for group in groups.into_iter().take(MAX_GROUPS) {
-            if let Some(session) = self.session_row_of(&group.source, &group.id)? {
+            if let Some(session) = self.listed_row(&group.source, &group.id)? {
                 found.push(SearchGroup {
                     session,
                     hits: group.hits,
@@ -494,11 +485,14 @@ impl Index {
                 "SELECT DISTINCT used.value FROM sessions, json_each(sessions.models) AS used
                 WHERE used.value LIKE ?1 || '%' ESCAPE '\\' ORDER BY used.value LIMIT 8"
             }
-            // The person's own tags, each once whatever its case (US-34).
-            SuggestKind::Tag => {
-                "SELECT min(tag) FROM own_tags WHERE tag LIKE ?1 || '%' ESCAPE '\\'
-                GROUP BY tag ORDER BY tag COLLATE NOCASE LIMIT 8"
-            }
+            // The person's own tags, each once whatever its case and as the
+            // sidebar spells it (US-34).
+            SuggestKind::Tag => concat!(
+                "SELECT ",
+                first_written!(),
+                " FROM own_tags WHERE tag LIKE ?1 || '%' ESCAPE '\\'
+                GROUP BY own_tags.tag ORDER BY own_tags.tag COLLATE NOCASE LIMIT 8"
+            ),
         };
         // LIKE's wildcards are escaped, so `fix_` matches only an underscore.
         let literal = prefix

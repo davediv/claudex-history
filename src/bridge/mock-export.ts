@@ -2,7 +2,7 @@
 // (src-tauri/src/export), as the mock backend serves it from its
 // transcripts: the same layout, so the interface can be tried in a browser.
 
-import type { ContextKind } from "./generated/ContextKind";
+import { sessionTitle } from "../ui/titles";
 import type { ExportOptions } from "./generated/ExportOptions";
 import type { FileEdit } from "./generated/FileEdit";
 import type { Image } from "./generated/Image";
@@ -11,6 +11,7 @@ import type { Message } from "./generated/Message";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { ToolCall } from "./generated/ToolCall";
 import type { ToolOutput } from "./generated/ToolOutput";
+import { CONTEXT_LABELS } from "./messages";
 import { mockMask } from "./mock-mask";
 
 /** What an export reads of a session and the subagents it started. */
@@ -32,15 +33,6 @@ export type ExportedSession = {
   subagents(id: string): SubagentSummary[];
 };
 
-const CONTEXT: Record<ContextKind, string> = {
-  systemReminder: "System reminder",
-  hookOutput: "Hook output",
-  commandWrapper: "Command",
-  environment: "Environment",
-  developer: "Developer message",
-  other: "Context",
-};
-
 /** The session as Markdown, as `options` asks, and its proposed file name. */
 export function mockSessionMarkdown(
   session: ExportedSession,
@@ -57,7 +49,7 @@ export function mockSessionMarkdown(
       session.models.join(", ") || null,
     ],
   ];
-  let markdown = `# ${session.title ?? "Untitled session"}\n`;
+  let markdown = `# ${sessionTitle(session)}\n`;
   for (const [label, value] of facts) {
     if (value) markdown += `\n- **${label}:** ${value}`;
   }
@@ -225,7 +217,7 @@ function block(message: Message): string | null {
     case "text":
       if (message.author === "context") {
         written = [
-          `**${message.context ? CONTEXT[message.context] : "Context"}**`,
+          `**${message.context ? CONTEXT_LABELS[message.context] : "Context"}**`,
           fenced("", kind.text),
           ...kind.images.map(image),
         ].join("\n\n");

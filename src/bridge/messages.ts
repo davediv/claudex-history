@@ -1,12 +1,24 @@
 // What a message shows, as the core reads it for the transcript and for
-// find: the parts of a tool call, and the text each part holds. The mock
-// backend serves find from these, and the transcript renders by them.
+// find: the parts of a tool call, the text each part holds, and what each
+// sort of context is called. The mock backend serves find and exports from
+// these, and the transcript renders by them.
 
+import type { ContextKind } from "./generated/ContextKind";
 import type { FileEdit } from "./generated/FileEdit";
 import type { FindPart } from "./generated/FindPart";
 import type { Message } from "./generated/Message";
 import type { ToolCall } from "./generated/ToolCall";
 import type { ToolOutput } from "./generated/ToolOutput";
+
+/** How each sort of context is labelled (D-77). */
+export const CONTEXT_LABELS: Record<ContextKind, string> = {
+  systemReminder: "System reminder",
+  hookOutput: "Hook output",
+  commandWrapper: "Command",
+  environment: "Environment",
+  developer: "Developer message",
+  other: "Context",
+};
 
 /**
  * What a call shows for its input, as the core searches it: the command it

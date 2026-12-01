@@ -1,7 +1,14 @@
 // What tests of the whole window share: the shell rendered on a backend,
-// and the layout jsdom does not do, so the transcript's rows render.
-import { fireEvent, render } from "@testing-library/react";
-import { vi } from "vitest";
+// the layout jsdom does not do, so the transcript's rows render, and ways to
+// find the list's rows and the sidebar.
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, vi } from "vitest";
 
 import { type Backend, BackendContext } from "../bridge";
 import { createMockBackend, type MockBackend } from "../bridge/mock";
@@ -16,6 +23,26 @@ export function renderShell<B extends Backend = MockBackend>(backend?: B): B {
     </BackendContext>,
   );
   return used;
+}
+
+/** The list's row titled `title`, if it is on screen. */
+export function option(title: string): HTMLElement | undefined {
+  return screen
+    .queryAllByRole("option")
+    .find(
+      (row) => row.querySelector(".list-row__title")?.textContent === title,
+    );
+}
+
+/** The list's row titled `title`, once it is on screen. */
+export async function untilListed(title: string): Promise<HTMLElement> {
+  await waitFor(() => expect(option(title)).toBeTruthy());
+  return option(title) as HTMLElement;
+}
+
+/** Queries within the main window's sidebar. */
+export function sidebar() {
+  return within(screen.getByRole("navigation", { name: "Sidebar" }));
 }
 
 /** Heights jsdom does not lay out: a transcript's viewport, and a row's. */

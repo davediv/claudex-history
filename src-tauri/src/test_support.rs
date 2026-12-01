@@ -148,11 +148,39 @@ pub fn indexed_corpus() -> (Corpus, tempfile::TempDir, crate::db::Index) {
     (corpus, data, index)
 }
 
+/// The project named `name` as the sidebar lists it under Everything, if it
+/// is there.
+pub fn project_named(index: &crate::db::Index, name: &str) -> Option<crate::db::ProjectSummary> {
+    index
+        .project_list(crate::db::SessionFilter::Everything)
+        .unwrap()
+        .projects
+        .into_iter()
+        .find(|project| project.name == name)
+}
+
+/// The row of the project named `name`, which must be in the sidebar.
+pub fn project_id(index: &crate::db::Index, name: &str) -> i64 {
+    project_named(index, name)
+        .unwrap_or_else(|| panic!("{name} is a project"))
+        .id
+}
+
 /// A mock app built from this app's real configuration and identifier.
 pub fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
     tauri::test::mock_builder()
         .build(tauri::generate_context!(test = true))
         .expect("mock app")
+}
+
+/// A [mock app](mock_app) whose library is `index`, open, as the commands
+/// find it.
+pub fn app_with(index: crate::db::Index) -> tauri::App<tauri::test::MockRuntime> {
+    use tauri::Manager;
+
+    let app = mock_app();
+    app.manage(crate::db::Library::Open(std::sync::Mutex::new(index)));
+    app
 }
 
 pub use folders::{copy_tree, expected, expected_sessions, fixtures, set_modified, snapshot};

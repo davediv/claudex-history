@@ -119,6 +119,10 @@ pub struct IndexStatus {
     /// How many times a command has changed the sessions listed, such as
     /// removing one: lists fetch again when it changes, paused or not.
     pub revision: u64,
+    /// How many times the person has changed a session's star or tags
+    /// (US-33, US-34): the lists and the sidebar's counts fetch again when
+    /// it changes.
+    pub marks: u64,
 }
 
 /// How far a run has got, as it goes.
@@ -770,6 +774,14 @@ impl Indexing {
         send(app);
         self.rescan();
         result
+    }
+
+    /// Tells every window a session's star or tags changed, so what shows
+    /// them fetches again. Marks are the person's own data, which no run
+    /// reads (D-26): unlike [`Indexing::change`], nothing is read again.
+    pub fn marks_changed<R: Runtime>(&self, app: &AppHandle<R>) {
+        self.lock().marks += 1;
+        send(app);
     }
 
     /// The turns of a run starting now: one per session while indexing is

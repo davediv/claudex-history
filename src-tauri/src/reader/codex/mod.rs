@@ -69,7 +69,7 @@ impl Reader for CodexReader {
     }
 
     fn name(&self) -> &str {
-        "Codex"
+        super::CODEX.tool
     }
 
     /// Whether `folder` holds a rollout: under `sessions/` or

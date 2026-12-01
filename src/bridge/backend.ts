@@ -4,6 +4,7 @@ import type { ExcludedProject } from "./generated/ExcludedProject";
 import type { ExportOptions } from "./generated/ExportOptions";
 import type { PanelHit } from "./generated/PanelHit";
 import type { FindHit } from "./generated/FindHit";
+import type { FindPart } from "./generated/FindPart";
 import type { FolderReport } from "./generated/FolderReport";
 import type { CoreEvent } from "./generated/CoreEvent";
 import type { IndexStatus } from "./generated/IndexStatus";
@@ -13,7 +14,7 @@ import type { RemovedSession } from "./generated/RemovedSession";
 import type { SearchQuery } from "./generated/SearchQuery";
 import type { SearchResults } from "./generated/SearchResults";
 import type { Activity } from "./generated/Activity";
-import type { ActivityQuery } from "./generated/ActivityQuery";
+import type { DayRange } from "./generated/DayRange";
 import type { MarkCounts } from "./generated/MarkCounts";
 import type { ProjectTimeline } from "./generated/ProjectTimeline";
 import type { SessionDetail } from "./generated/SessionDetail";
@@ -23,7 +24,7 @@ import type { SessionPage } from "./generated/SessionPage";
 import type { Retention } from "./generated/Retention";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
-import type { Terminal } from "./generated/Terminal";
+import type { TerminalChoice } from "./generated/TerminalChoice";
 import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { SuggestKind } from "./generated/SuggestKind";
@@ -174,10 +175,16 @@ export interface Backend {
   messageMarkdown(source: Source, id: string, order: number): Promise<string>;
 
   /**
-   * `text` with its likely secrets masked, for what the quick-search panel
-   * copies; the message it came from is unchanged.
+   * What the quick-search panel copies from the message at `order` in the
+   * session `id` from `source`: the text of the part `part` its hit is in,
+   * with likely secrets masked; the message it came from is unchanged.
    */
-  maskSecrets(text: string): Promise<string>;
+  panelCopy(
+    source: Source,
+    id: string,
+    order: number,
+    part: FindPart,
+  ): Promise<string>;
 
   /**
    * Tokens and their estimated cost over `query`'s period by day, week or
@@ -187,10 +194,10 @@ export interface Backend {
   usageStats(query: UsageQuery): Promise<UsageStats>;
 
   /**
-   * When the person worked over `query`'s period: sessions and prompts per
-   * local day, and the hours and weekdays the prompts fall on.
+   * When the person worked over the period `range`: sessions and prompts
+   * per local day, and the hours and weekdays the prompts fall on.
    */
-  activity(query: ActivityQuery): Promise<Activity>;
+  activity(range: DayRange): Promise<Activity>;
 
   /**
    * The project at `project` as its timeline's header shows it: its counts
@@ -202,7 +209,11 @@ export interface Backend {
     project: number,
   ): Promise<ProjectTimeline>;
 
-  /** Stars the session `id` from `source`, or takes its star away. */
+  /**
+   * Stars the session `id` from `source`, or takes its star away. Like
+   * `addTag` and `removeTag`, it rejects for a session not in the library,
+   * and once it is made, `indexStatus` brings a new `marks`.
+   */
   setStarred(
     source: Source,
     id: string,
@@ -225,10 +236,11 @@ export interface Backend {
   markCounts(filter: SessionFilter): Promise<MarkCounts>;
 
   /**
-   * The terminals Resume can open on this Mac: Terminal, and those of
-   * iTerm2, Ghostty and Warp that are installed.
+   * Every terminal Resume can open, each with its name and whether it is
+   * installed on this Mac: Terminal, always installed, then iTerm2,
+   * Ghostty and Warp.
    */
-  terminals(): Promise<Terminal[]>;
+  terminals(): Promise<TerminalChoice[]>;
 
   /**
    * Resumes the session `id` from `source` in the terminal chosen in
@@ -242,9 +254,10 @@ export interface Backend {
 
   /**
    * Opens the session `id` from `source` in its vendor's desktop app, by
-   * the vendor's own route; rejects naming what is missing or what failed.
+   * the vendor's own route, and resolves to the sentence that says it asked;
+   * rejects naming what is missing or what failed.
    */
-  openInDesktop(source: Source, id: string): Promise<void>;
+  openInDesktop(source: Source, id: string): Promise<string>;
 
   /**
    * The session `id` from `source` as Markdown, for Export's Copy: a header
@@ -393,7 +406,7 @@ export const COMMANDS: Record<Command, string> = {
   subagents: "subagents",
   transcriptFind: "transcript_find",
   messageMarkdown: "message_markdown",
-  maskSecrets: "mask_secrets",
+  panelCopy: "panel_copy",
   projectTimeline: "project_timeline",
   usageStats: "usage_stats",
   activity: "activity",

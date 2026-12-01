@@ -1,30 +1,30 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 
-import { useBackend } from "../bridge";
+import { type Backend, useCommand } from "../bridge";
+import { marksRevision, useRevision } from "../shell/useIndexStatus";
+import { Chip } from "../ui/Chip";
+import { sameTag, TAG_MAX_CHARS, tagKey } from "./names";
 import type { Marks } from "./useMarks";
 import "./tags.css";
 
+/** The most tags the field suggests at once. */
+const SUGGESTED = 8;
+
+/** Every tag in use, for the field's suggestions. */
+const fetchTags = (backend: Backend) => backend.markCounts("everything");
+
 /**
  * A session's tags, each with a way to take it off, and a field that adds
- * one, free-form, suggesting the tags already in use (US-34, D-84).
+ * one, free-form, suggesting the tags already in use (US-34, D-84). Those
+ * are fetched once, and again when a tag changes, and the field narrows
+ * them as it is typed.
  */
 export function TagEditor({ marks }: { marks: Marks }) {
-  const backend = useBackend();
   const [draft, setDraft] = useState("");
-  const [suggested, setSuggested] = useState<string[]>([]);
   const listId = useId();
   const held = marks.marks.tags;
-
-  useEffect(() => {
-    let live = true;
-    backend.chipValues("tag", draft.trim()).then(
-      (values) => live && setSuggested(values),
-      () => live && setSuggested([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [backend, draft]);
+  const counts = useCommand(fetchTags, useRevision(marksRevision));
+  const inUse = counts.status === "ready" ? counts.data.tags : [];
 
   async function add(event: FormEvent) {
     event.preventDefault();
@@ -32,24 +32,26 @@ export function TagEditor({ marks }: { marks: Marks }) {
     if (await marks.addTag(draft)) setDraft("");
   }
 
-  const offered = suggested.filter(
-    (value) => !held.some((tag) => tag.toLowerCase() === value.toLowerCase()),
-  );
+  const typed = tagKey(draft.trim());
+  const offered = inUse
+    .map((tag) => tag.name)
+    .filter(
+      (name) =>
+        tagKey(name).startsWith(typed) &&
+        !held.some((tag) => sameTag(tag, name)),
+    )
+    .slice(0, SUGGESTED);
   return (
     <div className="tag-editor">
       <ul className="tag-editor__tags" aria-label="Tags">
         {held.map((tag) => (
-          <li key={tag} className="chip tag-editor__tag">
-            <span className="chip__label">#{tag}</span>
-            <button
-              type="button"
-              className="tag-editor__remove"
-              aria-label={`Remove tag ${tag}`}
-              title={`Remove tag ${tag}`}
-              onClick={() => void marks.removeTag(tag)}
+          <li key={tag}>
+            <Chip
+              removeLabel={`Remove tag ${tag}`}
+              onRemove={() => void marks.removeTag(tag)}
             >
-              ×
-            </button>
+              #{tag}
+            </Chip>
           </li>
         ))}
       </ul>
@@ -60,7 +62,7 @@ export function TagEditor({ marks }: { marks: Marks }) {
           placeholder="Add a tag"
           list={listId}
           value={draft}
-          maxLength={64}
+          maxLength={TAG_MAX_CHARS}
           onChange={(event) => setDraft(event.target.value)}
         />
         <datalist id={listId}>

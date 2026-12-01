@@ -41,28 +41,28 @@ export type CommandState<T> =
  * whenever `refresh` changes; until a new result arrives, the last one
  * stays. `command` must keep its identity between renders (define it
  * outside the component, or with `useCallback`), or it is called again on
- * every render.
+ * every render. Its `signal` aborts once a newer call or unmounting
+ * supersedes it, so a command of several calls can stop early.
  */
 export function useCommand<T>(
-  command: (backend: Backend) => Promise<T>,
+  command: (backend: Backend, signal: AbortSignal) => Promise<T>,
   refresh?: unknown,
 ): CommandState<T> {
   const current = useBackend();
   const [state, setState] = useState<CommandState<T>>({ status: "loading" });
   useEffect(() => {
-    let live = true;
-    command(current).then(
-      (data) => live && setState({ status: "ready", data }),
+    const superseded = new AbortController();
+    const live = () => !superseded.signal.aborted;
+    command(current, superseded.signal).then(
+      (data) => live() && setState({ status: "ready", data }),
       (reason: unknown) =>
-        live &&
+        live() &&
         setState({
           status: "failed",
           error: BridgeError.from(command.name || "command", reason),
         }),
     );
-    return () => {
-      live = false;
-    };
+    return () => superseded.abort();
   }, [command, current, refresh]);
   return state;
 }

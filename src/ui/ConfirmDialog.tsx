@@ -1,8 +1,8 @@
-import { type ReactNode, useId, useRef } from "react";
+import { type ReactNode, useRef } from "react";
 
 import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 import { NoticeBanner } from "./Feedback";
-import { useModal } from "./modal";
 import { useAction } from "./useAction";
 
 type ConfirmDialogProps = {
@@ -24,7 +24,8 @@ type ConfirmDialogProps = {
 
 /**
  * Asks the person to confirm an action that deletes something: a modal
- * alert dialog whose safe choice, Cancel, has focus; Esc cancels.
+ * alert dialog whose safe choice, Cancel, has focus; Esc cancels, and a
+ * click outside it does nothing.
  */
 export function ConfirmDialog({
   title,
@@ -38,32 +39,19 @@ export function ConfirmDialog({
   const action = useAction();
   const busy = action.busy;
   const shownProblem = action.problem ?? problem;
-  const dialog = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const titleId = useId();
-  const bodyId = useId();
-  const onKeyDown = useModal(dialog, onCancel, cancel);
   return (
-    <div className="modal-backdrop">
-      <div
-        ref={dialog}
-        className="confirm"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={bodyId}
-        onKeyDown={onKeyDown}
-      >
-        <h2 id={titleId} className="confirm__title">
-          {title}
-        </h2>
-        <div id={bodyId} className="confirm__body">
-          {children}
-        </div>
-        {shownProblem && (
-          <NoticeBanner tone="error">{shownProblem}</NoticeBanner>
-        )}
-        <div className="confirm__actions">
+    <Dialog
+      role="alertdialog"
+      title={title}
+      initialFocus={cancel}
+      dismissOnBackdrop={false}
+      onClose={onCancel}
+      notices={
+        shownProblem && <NoticeBanner tone="error">{shownProblem}</NoticeBanner>
+      }
+      actions={
+        <>
           <Button ref={cancel} disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
@@ -74,8 +62,10 @@ export function ConfirmDialog({
           >
             {confirmLabel}
           </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {children}
+    </Dialog>
   );
 }

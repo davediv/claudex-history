@@ -5,7 +5,7 @@ use tauri::Manager;
 
 use super::*;
 use crate::db::Library;
-use crate::test_support::{indexed_corpus, mock_app};
+use crate::test_support::{app_with, indexed_corpus};
 
 const CLAUDE: Source = Source::new("claudeCode");
 const CODEX: Source = Source::new("codex");
@@ -373,8 +373,7 @@ fn the_local_zone_is_a_real_offset() {
 #[test]
 fn the_export_commands_serve_markdown_and_report_a_session_not_held() {
     let (_corpus, _data, index) = indexed_corpus();
-    let app = mock_app();
-    app.manage(Library::Open(std::sync::Mutex::new(index)));
+    let app = app_with(index);
     let markdown =
         crate::bridge::session_markdown(app.state::<Library>(), CLAUDE, CC_MAIN.into(), EVERYTHING)
             .unwrap();
@@ -459,6 +458,45 @@ fn a_masked_export_holds_no_planted_secret_and_an_unmasked_one_holds_them_all() 
 }
 
 #[test]
+fn a_key_begun_in_one_message_and_ended_in_a_later_one_leaves_the_text_between() {
+    use crate::db::SessionState;
+    use crate::model::SessionKind;
+    use crate::test_support::{TEST, temp_index, text_at};
+
+    let (_dir, mut index) = temp_index();
+    let messages = [
+        text_at(
+            "10:00:00",
+            Author::Person,
+            "Its first line is -----BEGIN PRIVATE KEY-----",
+        ),
+        Message {
+            order: 1,
+            ..text_at(
+                "10:00:05",
+                Author::Agent,
+                "Right, and its last line is -----END PRIVATE KEY-----",
+            )
+        },
+    ];
+    let mut session = Session::new(TEST, "talk-about-keys", SessionKind::Mine);
+    session.note_messages(&messages);
+    let row = index
+        .upsert_session(&session, SessionState::SourcePresent)
+        .unwrap();
+    index.append_messages(row, &messages).unwrap();
+    let markdown = export(&index, &TEST, "talk-about-keys", EVERYTHING).markdown;
+    assert!(!markdown.contains(mask::placeholder()), "{markdown}");
+    assert!(
+        markdown.contains(
+            "## You\n\nIts first line is -----BEGIN PRIVATE KEY-----\n\n## Agent\n\n\
+             Right, and its last line is -----END PRIVATE KEY-----\n"
+        ),
+        "{markdown}"
+    );
+}
+
+#[test]
 fn a_copied_message_is_masked() {
     let (_corpus, _data, index) = indexed_corpus();
     let prompt = message_markdown(&index, &CLAUDE, CC_SECRETS, 0)
@@ -495,11 +533,132 @@ fn masking_leaves_the_stored_messages_and_the_archive_unchanged() {
     assert!(!saved.contains("fixture-fake-password-7731"));
 }
 
+/// What the panel copy command copies from the message at `order` in the
+/// session `id` from `source`, from the part `part`.
+fn panel_copied(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    source: Source,
+    id: &str,
+    order: u64,
+    part: FindPart,
+) -> crate::bridge::CommandResult<String> {
+    crate::bridge::panel_copy(app.state::<Library>(), source, id.into(), order, part)
+}
+
 #[test]
-fn the_mask_command_masks_what_the_panel_copies() {
+fn the_panel_copies_a_messages_text() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let app = app_with(index);
     assert_eq!(
-        crate::bridge::mask_secrets("token: ghp_FAKEfixture0123456789ABCDEF012345678".into()),
-        "token: [masked secret]"
+        panel_copied(&app, CLAUDE, CC_MAIN, 13, FindPart::Text).unwrap(),
+        "Thanks. Keep the old ordering behind a flag for one release."
     );
-    assert_eq!(crate::bridge::mask_secrets("PORT=8080".into()), "PORT=8080");
+    assert_eq!(
+        panel_copied(&app, CLAUDE, CC_MAIN, 9_999, FindPart::Text)
+            .unwrap_err()
+            .message,
+        "This message is not in the library."
+    );
+}
+
+#[test]
+fn the_panel_copies_a_tool_calls_output_or_its_command() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let row = index.session(&CODEX, CX_MAIN).unwrap().unwrap().row_id;
+    let (order, call) = index
+        .messages(row)
+        .unwrap()
+        .into_iter()
+        .find_map(|message| match message.kind {
+            MessageKind::ToolCall(call)
+                if call.command.is_some()
+                    && call
+                        .output
+                        .as_ref()
+                        .is_some_and(|output| !output.text.is_empty()) =>
+            {
+                Some((message.order, call))
+            }
+            _ => None,
+        })
+        .expect("cx-cli-main ran a command with output");
+    let app = app_with(index);
+    let output = call.output.unwrap().text;
+    assert_eq!(
+        panel_copied(&app, CODEX, CX_MAIN, order, FindPart::Output).unwrap(),
+        mask::mask(&output)
+    );
+    assert_eq!(
+        panel_copied(&app, CODEX, CX_MAIN, order, FindPart::Command).unwrap(),
+        mask::mask(call.command.as_deref().unwrap())
+    );
+}
+
+#[test]
+fn what_the_panel_copies_has_its_secrets_masked() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let app = app_with(index);
+    let prompt = panel_copied(&app, CLAUDE, CC_SECRETS, 0, FindPart::Text).unwrap();
+    assert!(prompt.starts_with("These leaked in a CI log."), "{prompt}");
+    assert!(prompt.contains("DB_PASSWORD=[masked secret]"), "{prompt}");
+    assert!(prompt.contains("NODE_ENV=production"), "{prompt}");
+    for (format, secret) in planted_secrets() {
+        assert!(!prompt.contains(&secret), "{format} is in the copy");
+    }
+}
+
+#[test]
+fn the_panel_copies_each_part_as_the_interface_did() {
+    let call = |name: ToolName, edits: Vec<FileEdit>| {
+        let mut call = ToolCall::new(
+            "call-1",
+            name,
+            "Bash",
+            Some("ls -la"),
+            serde_json::json!({ "command": "ls -la" }),
+        );
+        call.output = Some(ToolOutput::text(ToolStatus::Succeeded, "a\nb"));
+        call.edits = edits;
+        Message::new(None, Author::Agent, MessageKind::ToolCall(call))
+    };
+    let edit = FileEdit {
+        path: "a.txt".into(),
+        change: FileChange::Created,
+        hunks: Vec::new(),
+    };
+    // A call that is not a command: its edits, else its input.
+    let with_edit = call(ToolName::Write, vec![edit.clone()]);
+    assert_eq!(
+        message_text(&with_edit, FindPart::Diff),
+        serde_json::to_string_pretty(&[edit]).unwrap()
+    );
+    assert_eq!(
+        message_text(&with_edit, FindPart::Input),
+        "{\n  \"command\": \"ls -la\"\n}"
+    );
+    assert_eq!(message_text(&with_edit, FindPart::Output), "a\nb");
+    // A command call: its command, whatever part but its output.
+    let command = call(ToolName::Command, Vec::new());
+    assert_eq!(message_text(&command, FindPart::Command), "ls -la");
+    assert_eq!(message_text(&command, FindPart::Diff), "ls -la");
+    let thinking = Message::new(
+        None,
+        Author::Agent,
+        MessageKind::Thinking {
+            text: "Hmm.".into(),
+        },
+    );
+    assert_eq!(message_text(&thinking, FindPart::Thinking), "Hmm.");
+    // Anything else as the JSON it crosses the bridge as.
+    let marker = Message::new(
+        None,
+        Author::Context,
+        MessageKind::Marker(Marker {
+            kind: MarkerKind::Compaction,
+            text: None,
+        }),
+    );
+    let json = message_text(&marker, FindPart::Summary);
+    assert_eq!(json, serde_json::to_string_pretty(&marker.kind).unwrap());
+    assert!(json.contains("\"type\": \"marker\""), "{json}");
 }

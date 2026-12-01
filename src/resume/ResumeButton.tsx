@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { Button, IconButton } from "../ui/Button";
 import { ContextMenu } from "../ui/ContextMenu";
 import { ChevronDownIcon } from "../ui/icons";
-import { type Resumable, resumeBlocked } from "./resume";
+import { type Resumable, resumeMenuItems } from "./resume";
 import type { ResumeActions } from "./useResume";
 import "./resume.css";
 
@@ -15,15 +15,22 @@ type ResumeButtonProps = {
 /**
  * Resume, which opens the chosen terminal on the session (US-27), and the
  * menu beside it, which opens it in the vendor's desktop app (US-28) or
- * copies the command that resumes it from anywhere (US-29). A session that cannot be resumed keeps both reachable, so they
- * say why (D-82).
+ * copies the command that resumes it from anywhere (US-29). A session that
+ * cannot be resumed keeps both reachable, so they say why (D-82).
  */
 export function ResumeButton({ session, actions }: ResumeButtonProps) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
-  const blocked = resumeBlocked(session);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const blocked = session.resumeBlocked;
 
-  function openMenu() {
+  /** Opens the menu, or closes it when it is open. */
+  function toggleMenu() {
+    if (menu) {
+      more.current?.focus();
+      closeMenu();
+      return;
+    }
     const box = more.current?.getBoundingClientRect();
     if (box) setMenu({ x: box.left, y: box.bottom + 4 });
   }
@@ -48,28 +55,15 @@ export function ResumeButton({ session, actions }: ResumeButtonProps) {
         aria-expanded={menu !== null}
         icon={<ChevronDownIcon />}
         disabled={actions.busy}
-        onClick={openMenu}
+        onClick={toggleMenu}
       />
       {menu && (
         <ContextMenu
           at={menu}
           label="More ways to resume"
-          items={[
-            {
-              label: "Open in desktop app",
-              disabled: blocked,
-              onSelect: () => void actions.openInDesktop(session),
-            },
-            {
-              label: "Copy command",
-              disabled: blocked,
-              onSelect: () => void actions.copyCommand(session),
-            },
-          ]}
-          onClose={() => {
-            setMenu(null);
-            more.current?.focus();
-          }}
+          items={resumeMenuItems(session, actions, "button")}
+          onClose={closeMenu}
+          opener={more}
         />
       )}
     </span>
@@ -87,7 +81,7 @@ export function ResumeMessage({
   session: Resumable | null;
   actions: ResumeActions;
 }) {
-  const blocked = session && resumeBlocked(session);
+  const blocked = session?.resumeBlocked;
   const { notice } = actions;
   if (notice) {
     return (

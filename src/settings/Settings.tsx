@@ -1,13 +1,12 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  useEffect,
   useId,
   useRef,
   useState,
 } from "react";
 
-import { useBackend } from "../bridge";
-import type { Terminal } from "../bridge/generated/Terminal";
+import { type Backend, useBackend, useCommand } from "../bridge";
+import type { TerminalChoice } from "../bridge/generated/TerminalChoice";
 import type { Theme } from "../bridge/generated/Theme";
 import { useIndexRunning } from "../shell/useIndexStatus";
 import { Button, IconButton } from "../ui/Button";
@@ -18,7 +17,6 @@ import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { hotkeyFromEvent, hotkeyLabel } from "../panel/hotkey";
-import { TERMINAL_NAMES } from "../resume/resume";
 import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
@@ -86,32 +84,39 @@ function GeneralSection() {
   );
 }
 
+const terminals = (backend: Backend) => backend.terminals();
+
+/** Terminal, which macOS always has. */
+const TERMINAL: TerminalChoice = {
+  terminal: "terminal",
+  name: "Terminal",
+  installed: true,
+};
+
 /**
  * The terminal Resume opens (D-82): Terminal, and those of iTerm2, Ghostty
- * and Warp that are installed. One chosen and since removed stays listed,
- * so the choice still shows.
+ * and Warp that are installed, by the names the core gives them. One chosen
+ * and since removed stays listed, marked as not installed, so the choice
+ * still shows.
  */
 function TerminalRow() {
-  const backend = useBackend();
   const { settings, update } = useSettings();
   const { problem, run } = useAction();
-  const [installed, setInstalled] = useState<Terminal[] | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    backend.terminals().then(
-      (terminals) => live && setInstalled(terminals),
-      () => live && setInstalled(["terminal"]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [backend]);
+  const found = useCommand(terminals);
+  // Until the core answers, or if it cannot, Terminal is there anyway.
+  const known = found.status === "ready" ? found.data : [TERMINAL];
 
   const chosen = settings?.terminal ?? "terminal";
-  const offered = (installed ?? []).includes(chosen)
-    ? (installed ?? [])
-    : [...(installed ?? []), chosen];
+  const offered = known
+    .filter((choice) => choice.installed || choice.terminal === chosen)
+    .map((choice) => ({
+      value: choice.terminal,
+      label: choice.installed ? choice.name : `${choice.name} (not installed)`,
+    }));
+  if (!offered.some((choice) => choice.value === chosen)) {
+    // Until the core names it, it shows as settings store it.
+    offered.push({ value: chosen, label: chosen });
+  }
   return (
     <>
       <SettingRow
@@ -120,10 +125,7 @@ function TerminalRow() {
       >
         <Segmented
           label="Terminal"
-          options={offered.map((value) => ({
-            value,
-            label: TERMINAL_NAMES[value],
-          }))}
+          options={offered}
           value={chosen}
           onChange={(terminal) => run(update({ terminal }))}
         />

@@ -1,6 +1,6 @@
 import { useBackend } from "../bridge";
 import type { SessionRow } from "../bridge/generated/SessionRow";
-import { knownSource } from "../ui/sources";
+import { sourceName } from "../ui/sources";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { plural } from "../ui/plural";
 import { sessionTitle } from "../ui/titles";
@@ -21,7 +21,7 @@ export function RemoveSessionDialog({
   onCancel,
 }: RemoveSessionDialogProps) {
   const backend = useBackend();
-  const vendor = knownSource(session.source)?.name ?? session.source;
+  const vendor = sourceName(session.source);
   const goes =
     session.subagents > 0
       ? `Its index entries and archive copy are deleted, with its ${plural(session.subagents, "subagent")}.`

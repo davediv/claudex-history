@@ -4,7 +4,7 @@
 //! (NFR-10). Nothing here reads or writes a vendor's store (NFR-01).
 
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::library::{SessionFilter, listed};
 use super::{DbError, Index, now_ms};
@@ -30,82 +30,142 @@ pub struct MarkCounts {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct TagCount {
+    /// The tag, as it was first written.
     pub name: String,
+    /// How many listed sessions hold it.
     pub sessions: u32,
 }
 
 /// A session's own marks.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMarks {
+    /// Whether the person starred it (US-33).
     pub starred: bool,
-    /// Its tags, by name, case aside.
+    /// The person's tags on it, by name, case aside (US-34).
     pub tags: Vec<String>,
 }
 
-/// `raw` as a tag: trimmed, with each run of spaces made one; or why it
-/// cannot be one.
-pub fn tag_name(raw: &str) -> Result<String, String> {
-    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() {
-        return Err("A tag needs a name.".into());
+/// A tag's name: trimmed, each run of spaces made one, and at most
+/// [`TAG_MAX_CHARS`] characters long. Only [`TagName::parse`] makes one, so
+/// every tag stored follows those rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagName(String);
+
+impl TagName {
+    /// `raw` as a tag, or why it cannot be one.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let name = spaced(raw);
+        if name.is_empty() {
+            return Err("A tag needs a name.".into());
+        }
+        if name.chars().count() > TAG_MAX_CHARS {
+            return Err(format!(
+                "A tag can be at most {TAG_MAX_CHARS} characters long."
+            ));
+        }
+        Ok(Self(name))
     }
-    if name.chars().count() > TAG_MAX_CHARS {
-        return Err(format!(
-            "A tag can be at most {TAG_MAX_CHARS} characters long."
-        ));
+
+    /// The name, as it is stored.
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
-    Ok(name)
+}
+
+/// The tag `own_tags.tag` names, case aside, as it was first written: the
+/// one spelling the sidebar and the suggestions show it in.
+macro_rules! first_written {
+    () => {
+        "(SELECT first.tag FROM own_tags AS first WHERE first.tag = own_tags.tag
+            ORDER BY first.tagged_at, first.source, first.session_id LIMIT 1)"
+    };
+}
+pub(super) use first_written;
+
+/// `raw` trimmed, with each run of spaces made one, as a tag is named.
+pub(super) fn spaced(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Index {
-    /// Stars the session `id` from `source`, or takes its star away.
-    pub fn set_starred(&mut self, source: &Source, id: &str, starred: bool) -> Result<(), DbError> {
-        if starred {
-            self.conn.execute(
-                "INSERT OR IGNORE INTO own_stars (source, session_id, starred_at)
-                VALUES (?1, ?2, ?3)",
-                params![source.id(), id, now_ms()],
-            )?;
-        } else {
-            self.conn.execute(
-                "DELETE FROM own_stars WHERE source = ?1 AND session_id = ?2",
-                params![source.id(), id],
-            )?;
-        }
-        Ok(())
+    /// Stars the session `id` from `source`, or takes its star away, and
+    /// returns its marks; `None`, changing nothing, when it is not indexed.
+    pub fn set_starred(
+        &mut self,
+        source: &Source,
+        id: &str,
+        starred: bool,
+    ) -> Result<Option<SessionMarks>, DbError> {
+        self.mark(source, id, |index| {
+            if starred {
+                index.conn.execute(
+                    "INSERT OR IGNORE INTO own_stars (source, session_id, starred_at)
+                    VALUES (?1, ?2, ?3)",
+                    params![source.id(), id, now_ms()],
+                )?;
+            } else {
+                index.conn.execute(
+                    "DELETE FROM own_stars WHERE source = ?1 AND session_id = ?2",
+                    params![source.id(), id],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Gives the session `id` from `source` the tag `name`, unless it holds
-    /// it already, case aside, and returns its marks.
+    /// it already, case aside, and returns its marks; `None`, changing
+    /// nothing, when it is not indexed.
     pub fn add_tag(
         &mut self,
         source: &Source,
         id: &str,
-        name: &str,
-    ) -> Result<SessionMarks, DbError> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO own_tags (source, session_id, tag, tagged_at)
-            VALUES (?1, ?2, ?3, ?4)",
-            params![source.id(), id, name, now_ms()],
-        )?;
-        self.marks(source, id)
+        name: &TagName,
+    ) -> Result<Option<SessionMarks>, DbError> {
+        self.mark(source, id, |index| {
+            index.conn.execute(
+                "INSERT OR IGNORE INTO own_tags (source, session_id, tag, tagged_at)
+                VALUES (?1, ?2, ?3, ?4)",
+                params![source.id(), id, name.as_str(), now_ms()],
+            )?;
+            Ok(())
+        })
     }
 
     /// Takes the tag `name`, case aside, off the session `id` from `source`,
-    /// and returns its marks.
+    /// and returns its marks; `None`, changing nothing, when it is not
+    /// indexed.
     pub fn remove_tag(
         &mut self,
         source: &Source,
         id: &str,
-        name: &str,
-    ) -> Result<SessionMarks, DbError> {
-        self.conn.execute(
-            "DELETE FROM own_tags WHERE source = ?1 AND session_id = ?2 AND tag = ?3",
-            params![source.id(), id, name],
-        )?;
-        self.marks(source, id)
+        name: &TagName,
+    ) -> Result<Option<SessionMarks>, DbError> {
+        self.mark(source, id, |index| {
+            index.conn.execute(
+                "DELETE FROM own_tags WHERE source = ?1 AND session_id = ?2 AND tag = ?3",
+                params![source.id(), id, name.as_str()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Makes `change` to the marks of the session `id` from `source` and
+    /// returns them, if it is indexed: the one place a mark is refused for a
+    /// session the library does not hold.
+    fn mark(
+        &mut self,
+        source: &Source,
+        id: &str,
+        change: impl FnOnce(&Self) -> Result<(), DbError>,
+    ) -> Result<Option<SessionMarks>, DbError> {
+        if self.session_row(source, id)?.is_none() {
+            return Ok(None);
+        }
+        change(self)?;
+        self.marks(source, id).map(Some)
     }
 
     /// The session `id` from `source`'s marks, whether or not it is indexed.
@@ -145,10 +205,9 @@ impl Index {
         let tags = self
             .conn
             .prepare_cached(concat!(
-                // A tag shows as it was first written.
-                "SELECT (SELECT first.tag FROM own_tags AS first WHERE first.tag = own_tags.tag
-                        ORDER BY first.tagged_at, first.source, first.session_id LIMIT 1),
-                    count(*)
+                "SELECT ",
+                first_written!(),
+                ", count(*)
                 FROM own_tags JOIN sessions
                     ON sessions.source = own_tags.source
                     AND sessions.session_id = own_tags.session_id

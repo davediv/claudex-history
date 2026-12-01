@@ -7,21 +7,14 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
-use crate::db::SessionFilter;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, run};
+use crate::test_support::{Corpus, project_named, run};
 
 const QUARTZ: &str = "quartz-app";
 
-/// The row of the project named `name`.
+/// The row and root of the project named `name`.
 fn project(index: &Index, name: &str) -> Option<(i64, String)> {
-    index
-        .project_list(SessionFilter::Everything)
-        .unwrap()
-        .projects
-        .into_iter()
-        .find(|project| project.name == name)
-        .map(|project| (project.id, project.root))
+    project_named(index, name).map(|project| (project.id, project.root))
 }
 
 /// Copies the session file at `from` to `to`, as the session `id` instead

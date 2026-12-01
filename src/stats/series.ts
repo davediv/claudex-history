@@ -1,11 +1,11 @@
 // The series a spend chart stacks (US-35): by source or by model, each in a
 // colour that stays its own while the screen is open, whatever the period.
 
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 
 import type { Spend } from "../bridge/generated/Spend";
 import type { UsagePoint } from "../bridge/generated/UsagePoint";
-import { knownSource } from "../ui/sources";
+import { sourceName } from "../ui/sources";
 import { formatCost, formatTokens, tokensOf } from "../ui/spend";
 
 export type Split = "source" | "model";
@@ -14,8 +14,16 @@ export type Metric = "tokens" | "cost";
 /** The named colours, in fixed order; a series past them is Other. */
 const SLOTS = 8;
 
-/** One series: what it is, what it is called, and its colour. */
-export type Series = { key: string; label: string; color: string };
+/** One series: what it is, what it is called, its colour's slot and colour. */
+export type Series = {
+  key: string;
+  label: string;
+  slot: number;
+  color: string;
+};
+
+/** A series' place in the order of colours, kept while the screen is open. */
+export type SlotOf = (split: Split, key: string) => number;
 
 /** A value of `metric` as it reads: tokens in full, or dollars estimated. */
 export function formatValue(metric: Metric, value: number): string {
@@ -35,7 +43,7 @@ function partsOf(
   return split === "source"
     ? point.sources.map((part) => ({
         key: part.source,
-        label: knownSource(part.source)?.name ?? part.source,
+        label: sourceName(part.source),
         spend: part.spend,
       }))
     : point.models.map((part) => ({
@@ -46,23 +54,30 @@ function partsOf(
 }
 
 /**
- * Gives each series its colour the first time it is seen and keeps it: a
- * period with fewer series does not repaint the rest (color follows the
- * entity, never its rank).
+ * Gives each series of a split its colour's slot the first time it is seen
+ * and keeps it: a period with fewer series does not repaint the rest (color
+ * follows the entity, never its rank). The function keeps its identity.
  */
-export function useSeriesColors(): (split: Split, key: string) => string {
-  const assigned = useRef(new Map<string, number>());
-  return (split, key) => {
-    const name = `${split}:${key}`;
-    let slot = assigned.current.get(name);
-    if (slot === undefined) {
-      slot = [...assigned.current.keys()].filter((each) =>
-        each.startsWith(`${split}:`),
-      ).length;
-      assigned.current.set(name, slot);
+export function useSeriesSlots(): SlotOf {
+  const assigned = useRef(new Map<Split, Map<string, number>>());
+  return useCallback((split, key) => {
+    let slots = assigned.current.get(split);
+    if (!slots) {
+      slots = new Map();
+      assigned.current.set(split, slots);
     }
-    return slot < SLOTS ? `var(--chart-${slot + 1})` : "var(--chart-other)";
-  };
+    let slot = slots.get(key);
+    if (slot === undefined) {
+      slot = slots.size;
+      slots.set(key, slot);
+    }
+    return slot;
+  }, []);
+}
+
+/** The colour of the slot `slot`: one of the named ones, or Other past them. */
+function slotColor(slot: number): string {
+  return slot < SLOTS ? `var(--chart-${slot + 1})` : "var(--chart-other)";
 }
 
 /**
@@ -73,15 +88,18 @@ export function stack(
   points: readonly UsagePoint[],
   split: Split,
   metric: Metric,
-  colorOf: (split: Split, key: string) => string,
+  slotOf: SlotOf,
 ): { series: Series[]; values: number[][] } {
   const found = new Map<string, string>();
   for (const point of points) {
     for (const part of partsOf(point, split)) found.set(part.key, part.label);
   }
   const series = [...found.entries()]
-    .map(([key, label]) => ({ key, label, color: colorOf(split, key) }))
-    .sort((a, b) => slotOf(a.color) - slotOf(b.color));
+    .map(([key, label]) => {
+      const slot = slotOf(split, key);
+      return { key, label, slot, color: slotColor(slot) };
+    })
+    .sort((a, b) => a.slot - b.slot);
   const values = points.map((point) => {
     const parts = partsOf(point, split);
     return series.map((each) => {
@@ -90,10 +108,4 @@ export function stack(
     });
   });
   return { series, values };
-}
-
-/** A colour's place in the fixed order; Other comes last. */
-function slotOf(color: string): number {
-  const match = /--chart-(\d+)/.exec(color);
-  return match ? Number(match[1]) : SLOTS + 1;
 }

@@ -6,18 +6,24 @@ import type { ProjectTimeline as Header } from "../bridge/generated/ProjectTimel
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { type FilterChip, toFilters } from "../search/operators";
-import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
-import { useMarksRevision } from "../tags/marks";
+import {
+  indexRevision,
+  runRevision,
+  useRevision,
+} from "../shell/useIndexStatus";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { SourceBadge } from "../ui/SourceBadge";
-import { knownSource } from "../ui/sources";
-import { formatCost, formatTokens, tokensOf } from "../ui/spend";
-import { formatClock, formatFull } from "../ui/time";
+import { sourceName } from "../ui/sources";
+import { isMenuKey } from "../ui/menu";
+import { formatSpend, formatTokens, tokensOf } from "../ui/spend";
+import { dateOf, dayOf, formatClock, formatFull } from "../ui/time";
 import { sessionTitle } from "../ui/titles";
 import { FILTERS } from "./filters";
+import { RowActionsView } from "./RowActions";
 import { groupByDay } from "./timeline";
+import { isResumeKey, useRowActions } from "./useRowActions";
 import "./timeline.css";
 
 /** The most rows one call fetches. */
@@ -31,17 +37,26 @@ type ProjectTimelineProps = {
   chips: readonly FilterChip[];
   selected: string | null;
   onSelect: (row: SessionRow) => void;
+  /**
+   * Asks to take a session out of the app, from its row's context menu
+   * (US-38).
+   */
+  onRemove?: (row: SessionRow) => void;
 };
 
-/** Every session `filter` lists in `project` under `chips`, newest first. */
+/**
+ * Every session `filter` lists in `project` under `chips`, newest first;
+ * what it has when `signal` says a newer fetch replaced it.
+ */
 async function allRows(
   backend: Backend,
   filter: SessionFilter,
   project: number,
   chips: ChipFilters,
+  signal: AbortSignal,
 ): Promise<SessionRow[]> {
   const rows: SessionRow[] = [];
-  for (;;) {
+  while (!signal.aborted) {
     const page = await backend.sessionPage(
       filter,
       project,
@@ -50,15 +65,18 @@ async function allRows(
       chips,
     );
     rows.push(...page.rows);
-    if (page.rows.length === 0 || rows.length >= page.total) return rows;
+    if (page.rows.length === 0 || rows.length >= page.total) break;
   }
+  return rows;
 }
 
 /**
  * A project as one timeline (US-26, D-54): what both tools did on it, by
  * day in local time, under a header with its remote, its sessions by
  * source and what they cost, and a filter by branch. The Mine · Headless ·
- * Everything filter applies; the cost counts every session (D-57).
+ * Everything filter applies; the cost counts every session (D-57). Its rows
+ * have the list's context menu, from a right click, the menu key or
+ * Shift+F10, and Cmd+Enter resumes one.
  */
 export function ProjectTimeline({
   project,
@@ -67,8 +85,12 @@ export function ProjectTimeline({
   chips,
   selected,
   onSelect,
+  onRemove,
 }: ProjectTimelineProps) {
-  const revision = `${indexRevision(useIndexStatus())}:${useMarksRevision()}`;
+  // Rows show stars and tags in their menus; the header shows neither.
+  const revision = useRevision(indexRevision);
+  const headerRevision = useRevision(runRevision);
+  const actions = useRowActions({ onSelect, onRemove });
   const [branch, setBranch] = useState<string | null>(null);
   const filters = useMemo(() => {
     const narrowed = toFilters(chips);
@@ -81,17 +103,24 @@ export function ProjectTimeline({
       (backend: Backend) => backend.projectTimeline(filter, project),
       [filter, project],
     ),
-    revision,
+    headerRevision,
   );
   const rows = useCommand(
     useCallback(
-      (backend: Backend) => allRows(backend, filter, project, filters),
+      (backend: Backend, signal: AbortSignal) =>
+        allRows(backend, filter, project, filters, signal),
       [filter, project, filters],
     ),
     revision,
   );
-  const now = new Date();
-  const days = rows.status === "ready" ? groupByDay(rows.data, now) : [];
+  // Today's date, so the day headings say Today and Yesterday; it changes
+  // once a day, and with it the grouping.
+  const today = dayOf(new Date());
+  const listed = rows.status === "ready" ? rows.data : null;
+  const days = useMemo(
+    () => (listed ? groupByDay(listed, dateOf(today)) : []),
+    [listed, today],
+  );
 
   return (
     <div className="timeline">
@@ -118,7 +147,7 @@ export function ProjectTimeline({
       {rows.status === "loading" && (
         <ProgressIndicator label="Loading the timeline…" />
       )}
-      {rows.status === "ready" && rows.data.length === 0 && (
+      {listed?.length === 0 && (
         <EmptyState
           title="No sessions here"
           description={
@@ -128,7 +157,7 @@ export function ProjectTimeline({
           }
         />
       )}
-      <div className="timeline__days" aria-label="Timeline">
+      <section className="timeline__days" aria-label="Timeline">
         {days.map((day) => (
           <section
             key={day.key}
@@ -147,7 +176,18 @@ export function ProjectTimeline({
                     aria-current={
                       selected === sessionKey(row) ? "true" : undefined
                     }
+                    aria-haspopup="menu"
+                    aria-keyshortcuts="Meta+Enter"
                     onClick={() => onSelect(row)}
+                    onContextMenu={(event) => actions.openMenu(row, event)}
+                    onKeyDown={(event) => {
+                      if (isMenuKey(event)) {
+                        actions.openMenu(row, event);
+                      } else if (isResumeKey(event)) {
+                        event.preventDefault();
+                        void actions.resume.resume(row);
+                      }
+                    }}
                   >
                     <SourceBadge source={row.source} />
                     <span className="timeline__title">{sessionTitle(row)}</span>
@@ -167,7 +207,8 @@ export function ProjectTimeline({
             </ul>
           </section>
         ))}
-      </div>
+      </section>
+      <RowActionsView actions={actions} className="timeline__actions" />
     </div>
   );
 }
@@ -187,14 +228,12 @@ function TimelineHeader({
   onBranchChange: (branch: string | null) => void;
 }) {
   const spend = header.usage.spend;
-  const tokens = formatTokens(tokensOf(spend));
   const counts = [
     plural(header.sessions, "session"),
     ...header.sources.map(
-      (count) =>
-        `${count.sessions} ${knownSource(count.source)?.name ?? count.source}`,
+      (count) => `${count.sessions} ${sourceName(count.source)}`,
     ),
-    spend.cost === null ? tokens : formatCost(spend.cost),
+    formatSpend(spend),
   ];
   return (
     <header className="timeline__header">
@@ -207,7 +246,7 @@ function TimelineHeader({
         title={
           spend.cost === null
             ? "No price is known for these models, so only their tokens show."
-            : `An API-equivalent estimate of ${tokens}, every session counted.${
+            : `An API-equivalent estimate of ${formatTokens(tokensOf(spend))}, every session counted.${
                 spend.unpriced ? " Models without a price add tokens only." : ""
               }`
         }

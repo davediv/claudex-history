@@ -19,7 +19,7 @@ use crate::db::{
     SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
-use crate::db::{MarkCounts, SessionMarks, tag_name};
+use crate::db::{MarkCounts, ProjectTimeline, SessionMarks, tag_name};
 use crate::export::{self, ExportOptions};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -287,6 +287,18 @@ pub fn message_markdown(
 #[tauri::command]
 pub fn mask_secrets(text: String) -> String {
     export::outgoing(text, true)
+}
+
+/// The project at `project` as its timeline's header shows it (US-26): its
+/// counts under `filter`, its branches, and every session's cost (D-57).
+#[tauri::command(async)]
+pub fn project_timeline(
+    library: State<'_, Library>,
+    filter: SessionFilter,
+    project: i64,
+) -> CommandResult<ProjectTimeline> {
+    read_index(&library, |index| index.project_timeline(filter, project))?
+        .ok_or_else(|| CommandError::new("This project is not in the library."))
 }
 
 /// Stars the session `id` from `source`, or takes its star away (US-33). It

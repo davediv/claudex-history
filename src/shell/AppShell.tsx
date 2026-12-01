@@ -14,6 +14,7 @@ import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { SessionList } from "../library/SessionList";
 import { type Collection, collectionChips } from "../library/collection";
+import { ProjectTimeline } from "../library/ProjectTimeline";
 import { Sidebar } from "../library/Sidebar";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
@@ -325,15 +326,29 @@ export function AppShell() {
             ) : (
               <>
                 <IndexProgress />
-                <SessionList
-                  filter={filter}
-                  onFilterChange={setFilter}
-                  project={project}
-                  chips={listChips}
-                  selected={selected && sessionKey(selected.row)}
-                  onSelect={select}
-                  onRemove={setRemoving}
-                />
+                {project === null ? (
+                  <SessionList
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    project={project}
+                    chips={listChips}
+                    selected={selected && sessionKey(selected.row)}
+                    onSelect={select}
+                    onRemove={setRemoving}
+                  />
+                ) : (
+                  // A project shows as one timeline (US-26); its branch
+                  // filter starts over for each project.
+                  <ProjectTimeline
+                    key={project}
+                    project={project}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    chips={chips}
+                    selected={selected && sessionKey(selected.row)}
+                    onSelect={select}
+                  />
+                )}
               </>
             )}
           </section>

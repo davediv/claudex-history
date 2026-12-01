@@ -42,6 +42,8 @@ export function createTauriBackend(): Backend {
     messageMarkdown: (source, id, order) =>
       call("messageMarkdown", { source, id, order }),
     maskSecrets: (text) => call("maskSecrets", { text }),
+    projectTimeline: (filter, project) =>
+      call("projectTimeline", { filter, project }),
     setStarred: (source, id, starred) =>
       call("setStarred", { source, id, starred }),
     addTag: (source, id, tag) => call("addTag", { source, id, tag }),

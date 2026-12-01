@@ -31,6 +31,12 @@ async function untilListed(count: number) {
   await screen.findByText(`${count} sessions`);
 }
 
+/** The rows of the project timeline on screen. */
+function timelineRows(): HTMLElement[] {
+  const timeline = screen.queryByLabelText("Timeline");
+  return timeline ? within(timeline).queryAllByRole("button") : [];
+}
+
 describe("the sidebar's projects", () => {
   it("lists All and every project by recent activity, counted under Mine", async () => {
     renderShell();
@@ -67,24 +73,26 @@ describe("the sidebar's projects", () => {
     renderShell();
     await untilListed(13);
 
+    // A project shows as its timeline (FEAT-P4-001).
     await user.click(item("quartz-app"));
-    await untilListed(6);
+    await screen.findByRole("heading", { level: 2, name: "quartz-app" });
     expect(item("quartz-app").getAttribute("aria-current")).toBe("page");
-    const rows = screen.getAllByRole("option");
-    expect(rows).toHaveLength(6);
-    for (const row of rows) expect(row.textContent).toContain("quartz-app");
-    const sources = rows.map(
+    await waitFor(() => expect(timelineRows()).toHaveLength(6));
+    const sources = timelineRows().map(
       (row) => within(row).getByRole("img").getAttribute("aria-label") ?? "",
     );
     expect(new Set(sources)).toEqual(new Set(["Claude Code", "Codex"]));
 
     await user.click(item("/tmp/claudex-fixtures/gone-project"));
-    await untilListed(2);
-    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      [
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "/tmp/claudex-fixtures/gone-project",
+    });
+    await waitFor(() =>
+      expect(timelineRows().map((row) => row.textContent)).toEqual([
         expect.stringContaining("Check the reader against odd records"),
         expect.stringContaining("Sketch a README"),
-      ],
+      ]),
     );
 
     await user.click(item("All"));
@@ -97,11 +105,8 @@ describe("the sidebar's projects", () => {
     await within(sidebar()).findByText("quartz-app");
     for (const [name, count] of projects()) {
       await user.click(item(name));
-      await waitFor(() => {
-        const rows = screen.getAllByRole("option");
-        expect(rows).toHaveLength(Number(count));
-        for (const row of rows) expect(row.textContent).toContain(name);
-      });
+      await screen.findByRole("heading", { level: 2, name });
+      await waitFor(() => expect(timelineRows()).toHaveLength(Number(count)));
     }
   });
 });

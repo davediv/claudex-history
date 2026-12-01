@@ -40,7 +40,7 @@ use crate::reader::{Position, ReadReport, SessionFile};
 pub use find::{FindHit, FindPart};
 pub use library::{ChipFilters, SessionFilter, SessionPage, SessionRow};
 pub use privacy::{ExcludedProject, RemovedSession};
-pub use projects::{ProjectList, ProjectSummary, UnplacedSession};
+pub use projects::{ProjectList, ProjectSummary, ProjectTimeline, SourceCount, UnplacedSession};
 pub use search::{
     SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, SnippetPiece,
     SuggestKind, fts_query,

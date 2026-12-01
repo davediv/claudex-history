@@ -29,6 +29,7 @@ import { resumeBlocked } from "../resume/resume";
 import { occurrences, outputOf, searchable } from "./messages";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
+import { summarise } from "./mock-usage";
 import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
@@ -339,6 +340,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
   }
 
+  /** The project a session is in: its own row's, or its parent's. */
+  function projectOf(session: Session): number | null {
+    const key = sessionKey(session);
+    const row = baseRows.find((row) => sessionKey(row) === key);
+    if (row) return row.projectId;
+    const parent = session.subagent?.parentId;
+    const above =
+      parent &&
+      sessions().find(
+        (each) => each.source === session.source && each.id === parent,
+      );
+    return above ? projectOf(above) : null;
+  }
+
   /** The listed session `id` from `source`, which `command` acts on. */
   function rowOf(command: Command, source: string, id: string) {
     const key = sessionKey({ source, id });
@@ -452,6 +467,47 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         state: row?.state ?? "sourcePresent",
         readProblem: null,
         ...marksOf(key),
+      });
+    },
+
+    async projectTimeline(filter, id) {
+      const project = allProjects().find((entry) => entry.id === id);
+      if (!project || excluded.some((gone) => gone.id === id)) {
+        throw new BridgeError(
+          COMMANDS.projectTimeline,
+          "This project is not in the library.",
+        );
+      }
+      const listed = library().filter(
+        (row) => lists(filter, row) && row.projectId === id,
+      );
+      const sources = [...new Set(listed.map((row) => row.source))].sort();
+      // Every session of the project costs, whatever the filter (D-57).
+      const usage = summarise(
+        sessions()
+          .filter((session) => projectOf(session) === id)
+          .flatMap((session) =>
+            session.usage.map((entry) => ({
+              source: session.source,
+              model: entry.model,
+              tokens: entry.tokens,
+            })),
+          ),
+      );
+      return respond("projectTimeline", {
+        id,
+        name: project.name,
+        root: project.root,
+        remote: project.remote,
+        sessions: listed.length,
+        sources: sources.map((source) => ({
+          source,
+          sessions: listed.filter((row) => row.source === source).length,
+        })),
+        branches: [
+          ...new Set(listed.flatMap((row) => (row.branch ? [row.branch] : []))),
+        ].sort(),
+        usage,
       });
     },
 

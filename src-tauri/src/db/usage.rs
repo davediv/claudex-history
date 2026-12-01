@@ -88,6 +88,7 @@ impl UsageQuery {
 
 /// Tokens, and what they would cost at API prices (D-41).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Spend {
     /// The tokens, by type.
@@ -115,6 +116,7 @@ impl Default for Spend {
 
 /// One model's tokens and their estimated cost.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpend {
     /// The model, as its source names it; `None` for usage the source
@@ -126,6 +128,7 @@ pub struct ModelSpend {
 
 /// One source's tokens and their estimated cost.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SourceSpend {
     /// The source.
@@ -136,6 +139,7 @@ pub struct SourceSpend {
 
 /// Usage added up, in all and split by source and by model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSummary {
     /// Every token counted, and their estimated cost.

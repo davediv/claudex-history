@@ -133,6 +133,7 @@ pub fn run() {
             bridge::transcript_find,
             bridge::message_markdown,
             bridge::mask_secrets,
+            bridge::project_timeline,
             bridge::set_starred,
             bridge::add_tag,
             bridge::remove_tag,

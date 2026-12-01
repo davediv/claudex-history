@@ -13,6 +13,7 @@ import type { RemovedSession } from "./generated/RemovedSession";
 import type { SearchQuery } from "./generated/SearchQuery";
 import type { SearchResults } from "./generated/SearchResults";
 import type { MarkCounts } from "./generated/MarkCounts";
+import type { ProjectTimeline } from "./generated/ProjectTimeline";
 import type { SessionDetail } from "./generated/SessionDetail";
 import type { SessionMarks } from "./generated/SessionMarks";
 import type { SessionFilter } from "./generated/SessionFilter";
@@ -173,6 +174,16 @@ export interface Backend {
    * copies; the message it came from is unchanged.
    */
   maskSecrets(text: string): Promise<string>;
+
+  /**
+   * The project at `project` as its timeline's header shows it: its counts
+   * under `filter`, the branches its sessions started on, and what every one
+   * of its sessions cost, whatever the filter.
+   */
+  projectTimeline(
+    filter: SessionFilter,
+    project: number,
+  ): Promise<ProjectTimeline>;
 
   /** Stars the session `id` from `source`, or takes its star away. */
   setStarred(
@@ -366,6 +377,7 @@ export const COMMANDS: Record<Command, string> = {
   transcriptFind: "transcript_find",
   messageMarkdown: "message_markdown",
   maskSecrets: "mask_secrets",
+  projectTimeline: "project_timeline",
   setStarred: "set_starred",
   addTag: "add_tag",
   removeTag: "remove_tag",

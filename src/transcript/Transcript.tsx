@@ -19,6 +19,7 @@ import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
+import { ExportDialog } from "../export/ExportDialog";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
 import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
@@ -78,6 +79,8 @@ export function Transcript({
   const revision = runRevision(useIndexStatus());
   // Injected text stays hidden until asked for (D-77).
   const [context, setContext] = useState(false);
+  // Export opens its dialog over the transcript (US-31).
+  const [exporting, setExporting] = useState(false);
   const query = useMemo(() => ({ source, id, context }), [source, id, context]);
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
   const detail = useSessionDetail(source, id, revision);
@@ -191,8 +194,17 @@ export function Transcript({
         onContextChange={setContext}
         allOpen={chips.allOpen}
         onSetAll={chips.setAll}
+        onExport={() => setExporting(true)}
         onRemove={onRemove}
       />
+      {exporting && (
+        <ExportDialog
+          source={source}
+          id={id}
+          title={detail ? sessionTitle(detail) : "This session"}
+          onClose={() => setExporting(false)}
+        />
+      )}
       {find.open && (
         <FindBar
           query={find.query}
@@ -267,6 +279,7 @@ export function Transcript({
                       rows={pager}
                       index={item.index}
                       source={source}
+                      id={id}
                       chips={chips}
                       subagents={subagents}
                     />
@@ -296,13 +309,16 @@ type TranscriptHeaderProps = {
   allOpen: boolean;
   /** Opens every chip, or closes every one. */
   onSetAll: (open: boolean) => void;
+  /** Opens the export of the session as Markdown (US-31). */
+  onExport: () => void;
   /** Asks to take the session out of the app (US-38). */
   onRemove?: () => void;
 };
 
 /**
- * The session's title, source, project, branch and models, and the one
- * switch that opens or closes every chip (D-39).
+ * The session's title, source, project, branch and models, the one switch
+ * that opens or closes every chip (D-39), and what can be done with the
+ * session: export it, or take it out of the app.
  */
 function TranscriptHeader({
   detail,
@@ -310,6 +326,7 @@ function TranscriptHeader({
   onContextChange,
   allOpen,
   onSetAll,
+  onExport,
   onRemove,
 }: TranscriptHeaderProps) {
   return (
@@ -340,6 +357,13 @@ function TranscriptHeader({
         </label>
         <Button onClick={() => onSetAll(!allOpen)}>
           {allOpen ? "Collapse all" : "Expand all"}
+        </Button>
+        <Button
+          aria-haspopup="dialog"
+          title="Export as Markdown"
+          onClick={onExport}
+        >
+          Export…
         </Button>
         {onRemove && (
           <Button

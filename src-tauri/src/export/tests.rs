@@ -1,0 +1,396 @@
+use std::path::PathBuf;
+
+use chrono::FixedOffset;
+use tauri::Manager;
+
+use super::*;
+use crate::db::Library;
+use crate::test_support::{indexed_corpus, mock_app};
+
+const CLAUDE: Source = Source::new("claudeCode");
+const CODEX: Source = Source::new("codex");
+/// `cc-main`: thinking, tool calls, an Edit with a structured patch, and two
+/// subagents.
+const CC_MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
+/// `cc-context`: context the person did not type, and a compaction.
+const CC_CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
+/// `cc-rewind`: a prompt rewound and asked again.
+const CC_REWIND: &str = "c1a0de00-0000-4000-8000-000000000003";
+/// `cc-multifolder`: a Markdown-rich reply with fenced code.
+const CC_MULTIFOLDER: &str = "c1a0de00-0000-4000-8000-000000000004";
+/// `cx-cli-main`: Codex's tool calls, an apply_patch edit, and a subagent
+/// with one of its own.
+const CX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
+
+const EVERYTHING: ExportOptions = ExportOptions {
+    tool_calls: true,
+    thinking: true,
+};
+const WITHOUT_TOOLS: ExportOptions = ExportOptions {
+    tool_calls: false,
+    thinking: true,
+};
+
+/// Times shown two hours east of UTC, whatever zone the tests run in.
+fn zone(_: &Timestamp) -> FixedOffset {
+    FixedOffset::east_opt(2 * 3600).unwrap()
+}
+
+fn export(index: &Index, source: &Source, id: &str, options: ExportOptions) -> SessionMarkdown {
+    session_markdown(index, source, id, options, zone)
+        .unwrap()
+        .unwrap()
+}
+
+/// Asserts `markdown` is the snapshot `name` (`snapshots/<name>.md`), or
+/// writes it there when `UPDATE_SNAPSHOTS` is set.
+fn assert_snapshot(name: &str, markdown: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/export/snapshots")
+        .join(format!("{name}.md"));
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, markdown).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "{} cannot be read ({error}); run with UPDATE_SNAPSHOTS=1 to write it",
+            path.display()
+        )
+    });
+    assert!(
+        markdown == expected,
+        "the export differs from {}; run with UPDATE_SNAPSHOTS=1 to accept it",
+        path.display()
+    );
+}
+
+#[test]
+fn a_session_exports_as_its_snapshot_from_each_source_with_and_without_tool_calls() {
+    let (_corpus, _data, index) = indexed_corpus();
+    for (name, source, id) in [
+        ("claude-code-main", &CLAUDE, CC_MAIN),
+        ("codex-main", &CODEX, CX_MAIN),
+    ] {
+        assert_snapshot(name, &export(&index, source, id, EVERYTHING).markdown);
+        assert_snapshot(
+            &format!("{name}-without-tool-calls"),
+            &export(&index, source, id, WITHOUT_TOOLS).markdown,
+        );
+    }
+}
+
+#[test]
+fn the_markdown_starts_with_the_header_then_each_message_under_its_author() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let markdown = export(&index, &CLAUDE, CC_MAIN, WITHOUT_TOOLS).markdown;
+    assert!(
+        markdown.starts_with(
+            "# Fix search ranking\n\n\
+             - **Source:** Claude Code\n\
+             - **Project:** quartz-app\n\
+             - **Branch:** main\n\
+             - **Started:** 2026-11-24 14:00 (UTC+02:00)\n\
+             - **Last active:** 2026-11-24 14:02 (UTC+02:00)\n\
+             - **Model:** claude-opus-4-5-20251101\n\n\
+             ## You\n\n\
+             Search results rank stale notes above fresh ones"
+        ),
+        "{markdown}"
+    );
+    assert!(markdown.contains("\n\n## Claude\n\n"));
+    assert!(markdown.contains(
+        "## You\n\nThanks. Keep the old ordering behind a flag for one release.\n\n## Claude\n\n"
+    ));
+    assert!(markdown.ends_with("CHANGELOG.md.\n"));
+
+    let codex = export(&index, &CODEX, CX_MAIN, WITHOUT_TOOLS).markdown;
+    assert!(codex.contains("- **Source:** Codex\n"));
+    assert!(codex.contains("- **Models:** gpt-5.3-codex, gpt-5.1-codex\n"));
+    assert!(codex.contains("\n\n## Codex\n\n"));
+}
+
+#[test]
+fn included_tool_calls_show_their_input_output_diffs_and_subagents() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let markdown = export(&index, &CLAUDE, CC_MAIN, EVERYTHING).markdown;
+    assert!(markdown.contains(
+        "**Tool call: Read** `/tmp/claudex-fixtures/quartz-app/src/search/rank.ts`\n\n\
+         Input:\n\n```json\n{\n  \"file_path\": \"/tmp/claudex-fixtures/quartz-app/src/search/rank.ts\"\n}\n```\n\n\
+         Output:\n\n```\n     1\texport function rank"
+    ));
+    assert!(markdown.contains(
+        "**Tool call: Bash**\n\nCommand:\n\n```sh\nrg --count marzipanpylon src/ ; bun test src/search\n```"
+    ));
+    assert!(
+        markdown
+            .contains("`/tmp/claudex-fixtures/quartz-app/src/search/rank.ts`:\n\n```diff\n@@ -")
+    );
+    // The stored tool-result file's output, whole.
+    assert!(markdown.contains("case 0001 returns the expected ranking order"));
+    // Each subagent's transcript, quoted under the call that spawned it.
+    let survey = markdown
+        .find("**Tool call: Agent** `Survey ranking call sites`")
+        .unwrap();
+    let nested = markdown
+        .find("> **Subagent transcript:** general-purpose: Survey ranking call sites\n>\n> ### Claude")
+        .unwrap();
+    assert!(survey < nested);
+    assert!(markdown.contains("> **Subagent transcript:** Explore: Check the ranking docs"));
+
+    let without = export(&index, &CLAUDE, CC_MAIN, WITHOUT_TOOLS).markdown;
+    for gone in ["**Tool call:", "```diff", "Subagent transcript", "Output:"] {
+        assert!(!without.contains(gone), "{gone} is left out");
+    }
+
+    // Codex: a subagent with one of its own, two levels deep.
+    let codex = export(&index, &CODEX, CX_MAIN, EVERYTHING).markdown;
+    assert!(codex.contains("**Tool call: apply_patch** `src/search/rank.ts`"));
+    assert!(codex.contains("```diff\n"));
+    assert!(codex.contains("> **Subagent transcript:** worker"));
+    assert!(codex.contains("> > **Subagent transcript:** explorer"));
+    assert!(codex.contains("> > #### Codex"));
+}
+
+#[test]
+fn thinking_is_written_only_when_asked_for() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let with = export(&index, &CLAUDE, CC_MAIN, WITHOUT_TOOLS).markdown;
+    assert!(with.contains("> **Thinking**\n>\n> The ranking probably sorts by score alone."));
+    let without = export(
+        &index,
+        &CLAUDE,
+        CC_MAIN,
+        ExportOptions {
+            tool_calls: true,
+            thinking: false,
+        },
+    )
+    .markdown;
+    assert!(!without.contains("**Thinking**"));
+    assert!(!without.contains("saffronglacier"));
+    assert!(without.contains("**Tool call: Read**"));
+}
+
+#[test]
+fn context_is_never_written_as_the_persons_message() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let row = index.session_row(&CLAUDE, CC_CONTEXT).unwrap().unwrap();
+    let messages = index.messages(row).unwrap();
+    let context: Vec<&Message> = messages
+        .iter()
+        .filter(|message| {
+            message.author == Author::Context && matches!(message.kind, MessageKind::Text { .. })
+        })
+        .collect();
+    assert!(!context.is_empty());
+
+    let markdown = export(&index, &CLAUDE, CC_CONTEXT, EVERYTHING).markdown;
+    for message in &context {
+        let MessageKind::Text { text, .. } = &message.kind else {
+            unreachable!()
+        };
+        let line = text.lines().find(|line| line.trim().len() > 8).unwrap();
+        assert!(!markdown.contains(line.trim()), "{line} is left out");
+    }
+    // A compaction is a labelled marker, with its summary.
+    assert!(markdown.contains("> **Conversation compacted**"));
+
+    // Copied alone, context is labelled as what it is, never as the person.
+    let copied = message_markdown(&index, &CLAUDE, CC_CONTEXT, context[0].order)
+        .unwrap()
+        .unwrap();
+    assert!(
+        copied.starts_with("**System reminder**\n\n```\n"),
+        "{copied}"
+    );
+    assert!(!copied.contains("You"));
+}
+
+#[test]
+fn a_message_copies_as_its_markdown() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let copy = |order| {
+        message_markdown(&index, &CLAUDE, CC_MAIN, order)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        copy(0),
+        "Search results rank stale notes above fresh ones, see the screenshot. Plan the cobalt \
+         heron migration for the ranking module, then fix the ordering.\n\n\
+         *[Image: image/png, not included]*"
+    );
+    assert_eq!(
+        copy(14),
+        "Done: `rank(notes, { legacy: true })` keeps the old order, and the flag is noted in \
+         CHANGELOG.md."
+    );
+    assert!(copy(3).starts_with("**Tool call: Read** `/tmp/claudex-fixtures/"));
+    assert!(copy(1).starts_with("> **Thinking**\n>\n> "));
+    assert_eq!(
+        message_markdown(&index, &CLAUDE, CC_MAIN, 9_999).unwrap(),
+        None
+    );
+    assert_eq!(message_markdown(&index, &CLAUDE, "nope", 0).unwrap(), None);
+}
+
+#[test]
+fn a_rewound_attempt_stays_in_place_quoted_and_labelled() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let row = index.session_row(&CLAUDE, CC_REWIND).unwrap().unwrap();
+    let abandoned = index
+        .messages(row)
+        .unwrap()
+        .into_iter()
+        .find_map(|message| match message.kind {
+            MessageKind::Text { text, .. }
+                if message.abandoned && message.author == Author::Person =>
+            {
+                Some(text)
+            }
+            _ => None,
+        })
+        .expect("an abandoned prompt");
+    let markdown = export(&index, &CLAUDE, CC_REWIND, EVERYTHING).markdown;
+    let label = markdown
+        .find("> **Rewound attempt:** this prompt was rewound and asked again.\n>\n> ### You")
+        .expect("the attempt is labelled");
+    let prompt = markdown
+        .find(&format!("> {}", abandoned.lines().next().unwrap()))
+        .expect("its prompt is quoted");
+    assert!(label < prompt);
+}
+
+#[test]
+fn code_fences_are_kept_and_never_broken() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let row = index.session_row(&CLAUDE, CC_MULTIFOLDER).unwrap().unwrap();
+    let fenced_reply = index
+        .messages(row)
+        .unwrap()
+        .into_iter()
+        .find_map(|message| match message.kind {
+            MessageKind::Text { text, .. }
+                if message.author == Author::Agent && text.contains("```") =>
+            {
+                Some(text)
+            }
+            _ => None,
+        })
+        .expect("a reply with fenced code");
+    let markdown = export(&index, &CLAUDE, CC_MULTIFOLDER, EVERYTHING).markdown;
+    assert!(markdown.contains(fenced_reply.trim_end()));
+
+    // A fence is longer than any run of backticks inside it.
+    assert_eq!(fenced("", "a\n```\nb\n"), "````\na\n```\nb\n````");
+    assert_eq!(fenced("json", "{}"), "```json\n{}\n```");
+    assert_eq!(code("a`b"), "``a`b``");
+    assert_eq!(code("`x"), "`` `x ``");
+}
+
+#[test]
+fn a_hunk_header_says_where_it_starts_and_how_far_it_runs() {
+    let hunk = DiffHunk {
+        old_start: Some(3),
+        new_start: Some(3),
+        lines: vec![
+            DiffLine::Context("import a".into()),
+            DiffLine::Removed("let x = 1".into()),
+            DiffLine::Added("let x = 2".into()),
+            DiffLine::Added("let y = 3".into()),
+        ],
+    };
+    assert_eq!(hunk_header(&hunk), "@@ -3,2 +3,3 @@");
+    let unplaced = DiffHunk {
+        old_start: None,
+        ..hunk.clone()
+    };
+    assert_eq!(hunk_header(&unplaced), "@@");
+    let edit = FileEdit {
+        path: "src/old.ts".into(),
+        change: FileChange::Moved {
+            to: "src/new.ts".into(),
+        },
+        hunks: vec![hunk],
+    };
+    assert_eq!(edit_label(&edit), "`src/old.ts` → `src/new.ts`");
+    assert_eq!(
+        diff(&edit),
+        "@@ -3,2 +3,3 @@\n import a\n-let x = 1\n+let x = 2\n+let y = 3"
+    );
+}
+
+#[test]
+fn a_file_name_comes_from_the_title_and_date() {
+    let day = NaiveDate::from_ymd_opt(2026, 11, 24);
+    assert_eq!(
+        file_name(Some("Fix search ranking"), day),
+        "Fix search ranking 2026-11-24.md"
+    );
+    assert_eq!(
+        file_name(Some("  .env: read/write \"keys\"?\n"), day),
+        "env read write keys 2026-11-24.md"
+    );
+    assert_eq!(file_name(None, day), "Untitled session 2026-11-24.md");
+    assert_eq!(file_name(Some("///"), None), "Untitled session.md");
+    let long = file_name(Some(&"word ".repeat(40)), day);
+    assert!(long.chars().count() <= FILE_TITLE_MAX_CHARS + " 2026-11-24.md".len());
+    assert!(long.ends_with("word 2026-11-24.md"));
+
+    let (_corpus, _data, index) = indexed_corpus();
+    assert_eq!(
+        export(&index, &CLAUDE, CC_MAIN, EVERYTHING).file_name,
+        "Fix search ranking 2026-11-24.md"
+    );
+}
+
+#[test]
+fn saving_writes_the_file_and_says_why_when_it_cannot() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Fix search ranking 2026-11-24.md");
+    save(&path, "# Fix search ranking\n").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "# Fix search ranking\n"
+    );
+    let nowhere = folder.path().join("no such folder/session.md");
+    let reason = save(&nowhere, "# x\n").unwrap_err();
+    assert!(reason.starts_with("It could not be saved to "), "{reason}");
+    assert!(reason.contains("No such file or directory"), "{reason}");
+}
+
+#[test]
+fn the_local_zone_is_a_real_offset() {
+    let offset = local(&"2026-11-24T12:00:00Z".parse().unwrap());
+    assert!(offset.local_minus_utc().abs() <= 14 * 3600);
+}
+
+#[test]
+fn the_export_commands_serve_markdown_and_report_a_session_not_held() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let app = mock_app();
+    app.manage(Library::Open(std::sync::Mutex::new(index)));
+    let markdown =
+        crate::bridge::session_markdown(app.state::<Library>(), CLAUDE, CC_MAIN.into(), EVERYTHING)
+            .unwrap();
+    assert!(markdown.starts_with("# Fix search ranking\n"));
+    let copied =
+        crate::bridge::message_markdown(app.state::<Library>(), CLAUDE, CC_MAIN.into(), 13)
+            .unwrap();
+    assert_eq!(
+        copied,
+        "Thanks. Keep the old ordering behind a flag for one release."
+    );
+    let missing =
+        crate::bridge::session_markdown(app.state::<Library>(), CLAUDE, "nope".into(), EVERYTHING);
+    assert_eq!(
+        missing.unwrap_err().message,
+        "This session is not in the library."
+    );
+    let options: ExportOptions =
+        serde_json::from_value(serde_json::json!({ "toolCalls": false, "thinking": true }))
+            .unwrap();
+    assert_eq!(options, WITHOUT_TOOLS);
+}

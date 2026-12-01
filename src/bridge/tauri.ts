@@ -39,6 +39,12 @@ export function createTauriBackend(): Backend {
       call("transcriptFind", { source, id, context, query }),
     transcriptMessage: (source, id, order) =>
       call("transcriptMessage", { source, id, order }),
+    messageMarkdown: (source, id, order) =>
+      call("messageMarkdown", { source, id, order }),
+    sessionMarkdown: (source, id, options) =>
+      call("sessionMarkdown", { source, id, options }),
+    saveSessionMarkdown: (source, id, options) =>
+      call("saveSessionMarkdown", { source, id, options }),
     rebuildIndex: () => call("rebuildIndex"),
     storage: () => call("storage"),
     purgeArchive: () => call("purgeArchive"),

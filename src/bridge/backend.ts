@@ -1,6 +1,7 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { ChipFilters } from "./generated/ChipFilters";
 import type { ExcludedProject } from "./generated/ExcludedProject";
+import type { ExportOptions } from "./generated/ExportOptions";
 import type { PanelHit } from "./generated/PanelHit";
 import type { FindHit } from "./generated/FindHit";
 import type { FolderReport } from "./generated/FolderReport";
@@ -158,6 +159,37 @@ export interface Backend {
   ): Promise<Message>;
 
   /**
+   * The message at `order` in the session `id` from `source` as Markdown,
+   * for its copy action: what was said as written, or a tool call with its
+   * input and output, and context labelled as what it is.
+   */
+  messageMarkdown(source: Source, id: string, order: number): Promise<string>;
+
+  /**
+   * The session `id` from `source` as Markdown, for Export's Copy: a header
+   * with its title, source, project, branch, dates and models, then each
+   * message under its author, with the tool calls and thinking `options`
+   * asks for. Markdown is the only format.
+   */
+  sessionMarkdown(
+    source: Source,
+    id: string,
+    options: ExportOptions,
+  ): Promise<string>;
+
+  /**
+   * Saves the session `id` from `source` as Markdown, as `options` asks, to
+   * a file the person picks in the system's save panel, which proposes a
+   * name from its title and date. Resolves to where it saved, or null when
+   * they cancel; rejects with the reason when the file cannot be written.
+   */
+  saveSessionMarkdown(
+    source: Source,
+    id: string,
+    options: ExportOptions,
+  ): Promise<string | null>;
+
+  /**
    * Rebuilds the index: every session is read again from its store or, once
    * its source is deleted, its archive copy, while the library stays usable.
    * The person's own data is kept. Progress shows in `indexStatus`.
@@ -278,6 +310,9 @@ export const COMMANDS: Record<Command, string> = {
   unrecognisedRecords: "unrecognised_records",
   subagents: "subagents",
   transcriptFind: "transcript_find",
+  messageMarkdown: "message_markdown",
+  sessionMarkdown: "session_markdown",
+  saveSessionMarkdown: "save_session_markdown",
   rebuildIndex: "rebuild_index",
   storage: "storage",
   purgeArchive: "purge_archive",

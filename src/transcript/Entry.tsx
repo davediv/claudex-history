@@ -8,6 +8,8 @@ type EntryProps = {
   /** Its place in the list; its message must have arrived. */
   index: number;
   source: Source;
+  /** The session the messages are in: the transcript's, or a subagent's. */
+  id: string;
   chips: Chips;
   /** The session's subagents by spawning call, once they have arrived. */
   subagents: ReadonlyMap<string, SubagentSummary> | null;
@@ -18,7 +20,14 @@ type EntryProps = {
  * around it: whether it starts its author's run, and where it stands in a
  * rewound attempt.
  */
-export function Entry({ rows, index, source, chips, subagents }: EntryProps) {
+export function Entry({
+  rows,
+  index,
+  source,
+  id,
+  chips,
+  subagents,
+}: EntryProps) {
   const entry = rows.rowAt(index)!;
   const { message } = entry;
   const before = rows.rowAt(index - 1);
@@ -29,6 +38,7 @@ export function Entry({ rows, index, source, chips, subagents }: EntryProps) {
     <MessageView
       entry={entry}
       source={source}
+      sessionId={id}
       leads={before?.message.author !== message.author}
       open={chips.isOpen(message.order)}
       onToggle={chips.toggle}

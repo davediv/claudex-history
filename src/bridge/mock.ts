@@ -8,6 +8,7 @@ import {
 } from "./backend";
 import { BridgeError } from "./error";
 import type { ExcludedProject } from "./generated/ExcludedProject";
+import type { ExportOptions } from "./generated/ExportOptions";
 import type { FolderReport } from "./generated/FolderReport";
 import type { IndexStatus } from "./generated/IndexStatus";
 import type { Message } from "./generated/Message";
@@ -18,8 +19,11 @@ import type { SessionFilter } from "./generated/SessionFilter";
 import type { SessionRow } from "./generated/SessionRow";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
+import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
+import { knownSource } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
+import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
@@ -87,10 +91,15 @@ type MockOptions = {
   archive?: Record<string, number>;
   /** The folder the picker returns; null for a cancelled picker. */
   pickedFolder?: string | null;
+  /** The folder the save panel saves in; null for a cancelled panel. */
+  saveFolder?: string | null;
 };
 
 /** The folder the mock's picker returns unless a test gives its own. */
 export const MOCK_PICKED_FOLDER = "/Users/you/Backups/codex-rollouts";
+
+/** The folder the mock's save panel saves in unless a test gives its own. */
+export const MOCK_SAVE_FOLDER = "/Users/you/Documents";
 
 /**
  * What the mock pretends a folder holds, by its name: a "missing" folder is
@@ -240,6 +249,95 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     return transcript;
   }
 
+  /**
+   * The subagents the session `id` from `source`, whose messages are
+   * `parent`, started, each tied to its spawning call as the core ties it.
+   */
+  function subagentsOf(
+    source: string,
+    id: string,
+    parent: readonly Message[],
+  ): SubagentSummary[] {
+    // Codex ties a subagent to its call by the task name the call returned.
+    const tasks = new Map<string, string>();
+    const orders = new Map<string, number>();
+    for (const message of parent) {
+      const kind = message.kind;
+      if (kind.type !== "toolCall" || kind.name !== "agent") continue;
+      orders.set(kind.callId, message.order);
+      try {
+        const task: unknown = JSON.parse(kind.output?.text ?? "").task_name;
+        if (typeof task === "string") tasks.set(task, kind.callId);
+      } catch {
+        // Not a Codex spawn: Claude Code links by the call's id.
+      }
+    }
+    return sessions()
+      .filter(
+        (session) =>
+          session.source === source &&
+          session.kind === "subagent" &&
+          session.subagent?.parentId === id,
+      )
+      .sort(
+        (a, b) =>
+          (a.started ?? "").localeCompare(b.started ?? "") ||
+          a.id.localeCompare(b.id),
+      )
+      .map((session) => {
+        const callId =
+          session.subagent?.spawnedBy ??
+          tasks.get(session.subagent?.task ?? "") ??
+          null;
+        return {
+          id: session.id,
+          callId,
+          callOrder: callId === null ? null : (orders.get(callId) ?? null),
+          agentType: session.subagent?.agentType ?? null,
+          description: session.subagent?.description ?? null,
+          messages: (transcripts()[sessionKey(session)] ?? []).filter(
+            (message) => message.author !== "context",
+          ).length,
+        };
+      });
+  }
+
+  /** The session `id` from `source` as Markdown, as `command` asks. */
+  function exported(
+    command: Command,
+    source: string,
+    id: string,
+    options: ExportOptions,
+  ) {
+    transcriptOf(command, source, id);
+    const key = sessionKey({ source, id });
+    const row = library().find((row) => sessionKey(row) === key);
+    const session = sessions().find((session) => sessionKey(session) === key);
+    const known = knownSource(source);
+    return mockSessionMarkdown(
+      {
+        id,
+        title: row?.title ?? null,
+        sourceName: known?.name ?? source,
+        agent: known?.agent ?? "Agent",
+        project: row?.project ?? null,
+        branch: row?.branch ?? session?.branch ?? null,
+        started: session?.started ?? null,
+        lastActive: session?.lastActive ?? row?.lastActive ?? null,
+        models: session?.models ?? [],
+        messages: (child) =>
+          transcripts()[sessionKey({ source, id: child })] ?? [],
+        subagents: (child) =>
+          subagentsOf(
+            source,
+            child,
+            transcripts()[sessionKey({ source, id: child })] ?? [],
+          ),
+      },
+      options,
+    );
+  }
+
   return {
     appInfo: () =>
       respond("appInfo", { version: "0.1.0-mock", dataDir: "/mock/data" }),
@@ -350,51 +448,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     async subagents(source, id) {
       const parent = transcriptOf("subagents", source, id);
-      // Codex ties a subagent to its call by the task name the call returned.
-      const tasks = new Map<string, string>();
-      const orders = new Map<string, number>();
-      for (const message of parent) {
-        const kind = message.kind;
-        if (kind.type !== "toolCall" || kind.name !== "agent") continue;
-        orders.set(kind.callId, message.order);
-        try {
-          const task: unknown = JSON.parse(kind.output?.text ?? "").task_name;
-          if (typeof task === "string") tasks.set(task, kind.callId);
-        } catch {
-          // Not a Codex spawn: Claude Code links by the call's id.
-        }
-      }
-      return respond(
-        "subagents",
-        sessions()
-          .filter(
-            (session) =>
-              session.source === source &&
-              session.kind === "subagent" &&
-              session.subagent?.parentId === id,
-          )
-          .sort(
-            (a, b) =>
-              (a.started ?? "").localeCompare(b.started ?? "") ||
-              a.id.localeCompare(b.id),
-          )
-          .map((session) => {
-            const callId =
-              session.subagent?.spawnedBy ??
-              tasks.get(session.subagent?.task ?? "") ??
-              null;
-            return {
-              id: session.id,
-              callId,
-              callOrder: callId === null ? null : (orders.get(callId) ?? null),
-              agentType: session.subagent?.agentType ?? null,
-              description: session.subagent?.description ?? null,
-              messages: (transcripts()[sessionKey(session)] ?? []).filter(
-                (message) => message.author !== "context",
-              ).length,
-            };
-          }),
-      );
+      return respond("subagents", subagentsOf(source, id, parent));
     },
 
     async transcriptMessage(source, id, order) {
@@ -408,6 +462,36 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         );
       }
       return respond("transcriptMessage", message);
+    },
+
+    async messageMarkdown(source, id, order) {
+      const message = transcriptOf("messageMarkdown", source, id).find(
+        (message) => message.order === order,
+      );
+      if (!message) {
+        throw new BridgeError(
+          COMMANDS.messageMarkdown,
+          "This message is not in the library.",
+        );
+      }
+      return respond("messageMarkdown", mockMessageMarkdown(message));
+    },
+
+    async sessionMarkdown(source, id, include) {
+      const { markdown } = exported("sessionMarkdown", source, id, include);
+      return respond("sessionMarkdown", markdown);
+    },
+
+    async saveSessionMarkdown(source, id, include) {
+      const { fileName } = exported("saveSessionMarkdown", source, id, include);
+      const folder =
+        options.saveFolder === undefined
+          ? MOCK_SAVE_FOLDER
+          : options.saveFolder;
+      return respond(
+        "saveSessionMarkdown",
+        folder === null ? null : `${folder}/${fileName}`,
+      );
     },
 
     async rebuildIndex() {

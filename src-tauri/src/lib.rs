@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod bridge;
 pub mod db;
+pub mod export;
 pub mod indexer;
 pub mod model;
 pub mod panel;
@@ -129,6 +130,9 @@ pub fn run() {
             bridge::unrecognised_records,
             bridge::subagents,
             bridge::transcript_find,
+            bridge::message_markdown,
+            bridge::session_markdown,
+            bridge::save_session_markdown,
             bridge::settings,
             bridge::update_settings,
             bridge::rebuild_index,

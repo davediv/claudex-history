@@ -19,6 +19,7 @@ use crate::db::{
     SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
+use crate::export::{self, ExportOptions};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
 use crate::lock;
@@ -261,6 +262,96 @@ pub fn transcript_find(
         index.transcript_find(&source, &id, context, &query)
     })?
     .ok_or_else(not_indexed)
+}
+
+/// The message at `order` in the session `id` from `source` as Markdown, for
+/// its copy action (US-30): what was said as written, or a tool call with its
+/// input and output, and context labelled as what it is.
+#[tauri::command(async)]
+pub fn message_markdown(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    order: u64,
+) -> CommandResult<String> {
+    read_index(&library, |index| {
+        export::message_markdown(index, &source, &id, order)
+    })?
+    .ok_or_else(|| CommandError::new("This message is not in the library."))
+}
+
+/// The session `id` from `source` as Markdown, for Export's Copy (US-31): a
+/// header naming it, then each message under its author, with the tool
+/// calls and thinking `options` asks for. Markdown is the only format (D-83).
+#[tauri::command(async)]
+pub fn session_markdown(
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    options: ExportOptions,
+) -> CommandResult<String> {
+    let export = read_index(&library, |index| {
+        export::session_markdown(index, &source, &id, options, export::local)
+    })?
+    .ok_or_else(not_indexed)?;
+    Ok(export.markdown)
+}
+
+/// Saves the session `id` from `source` as Markdown, as `options` asks, to a
+/// file the person picks in the system's save panel, which proposes a name
+/// from its title and date (US-31). Returns where it saved, or `None` when
+/// they cancel; a file that cannot be written is the error, saying why.
+#[tauri::command(async)]
+pub fn save_session_markdown<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+    options: ExportOptions,
+) -> CommandResult<Option<String>> {
+    // Written before the panel opens, so the index is not held while it is.
+    let export = read_index(&library, |index| {
+        export::session_markdown(index, &source, &id, options, export::local)
+    })?
+    .ok_or_else(not_indexed)?;
+    let Some(path) = pick_save_path(&app, &export.file_name)? else {
+        return Ok(None);
+    };
+    export::save(&path, &export.markdown).map_err(CommandError::new)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Asks the person where to save a Markdown file with the system's save
+/// panel, proposing `name`; `None` when they cancel.
+fn pick_save_path<R: Runtime>(
+    app: &AppHandle<R>,
+    name: &str,
+) -> CommandResult<Option<std::path::PathBuf>> {
+    #[cfg(target_os = "macos")]
+    {
+        let (sender, picked) = std::sync::mpsc::channel();
+        let name = name.to_owned();
+        // The panel belongs to the main thread.
+        app.run_on_main_thread(move || {
+            let path = rfd::FileDialog::new()
+                .set_title("Save the session as Markdown")
+                .set_file_name(name)
+                .add_filter("Markdown", &["md"])
+                .save_file();
+            let _ = sender.send(path);
+        })
+        .map_err(|error| CommandError::new(format!("The save panel failed: {error}")))?;
+        picked
+            .recv()
+            .map_err(|_| CommandError::new("The save panel closed unexpectedly."))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, name);
+        Err(CommandError::new(
+            "Saving to a file is not supported on this system yet.",
+        ))
+    }
 }
 
 /// Rebuilds the index: every session is read again from the start, from its

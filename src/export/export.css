@@ -1,0 +1,32 @@
+/* Copying a message and exporting a session as Markdown (US-30, US-31). */
+
+.copy-message {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.copy-message__button {
+  width: 22px;
+  height: 22px;
+}
+
+.copy-message__status {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.export-dialog__session {
+  overflow: hidden;
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-dialog__options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

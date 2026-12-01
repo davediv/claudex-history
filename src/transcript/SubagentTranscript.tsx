@@ -81,6 +81,7 @@ export function SubagentTranscript({
         rows={pager}
         index={index}
         source={source}
+        id={id}
         chips={chips}
         subagents={subagents}
       />,

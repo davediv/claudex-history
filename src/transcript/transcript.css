@@ -95,6 +95,24 @@
   min-width: 0;
 }
 
+/* Beside the body: the copy action, shown on hover or focus, and the time. */
+.message__aside {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.message__aside .copy-message {
+  opacity: 0;
+}
+
+.message:hover .copy-message,
+.message .copy-message:focus-within,
+.message .copy-message:has([role="status"]) {
+  opacity: 1;
+}
+
 .message__time {
   padding-top: var(--space-0-5);
   color: var(--color-text-muted);

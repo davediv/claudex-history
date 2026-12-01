@@ -7,6 +7,7 @@ import type { Source } from "../bridge/generated/Source";
 import type { SubagentSummary } from "../bridge/generated/SubagentSummary";
 import type { ToolCall } from "../bridge/generated/ToolCall";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
+import { CopyMessage } from "../export/CopyMessage";
 import { formatClock, formatFull } from "../ui/time";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
@@ -60,6 +61,8 @@ type MessageViewProps = {
   entry: TranscriptEntry;
   /** The session's source, which names its agent. */
   source: Source;
+  /** The session the message is in: the transcript's, or a subagent's. */
+  sessionId: string;
   /** Whether it starts a run of messages from its author, so it names them. */
   leads: boolean;
   /** Whether its chip is open. */
@@ -85,12 +88,13 @@ type MessageViewProps = {
 /**
  * One message of a transcript: what was said in full, or a one-line chip for
  * a tool call or thinking that opens in place (D-39), with the time it was
- * recorded.
+ * recorded and an action that copies it as Markdown (US-30).
  */
 export const MessageView = memo(function MessageView({
   entry,
   leads,
   rewound,
+  sessionId,
   ...chip
 }: MessageViewProps) {
   const { source } = chip;
@@ -142,20 +146,28 @@ export const MessageView = memo(function MessageView({
           </HitsContext>
         </div>
       )}
-      {message.time && (
-        <time
-          className="message__time"
-          dateTime={message.time}
-          title={formatFull(message.time)}
-        >
-          {clock}
-        </time>
-      )}
+      <div className="message__aside">
+        {shown && (
+          <CopyMessage source={source} id={sessionId} order={message.order} />
+        )}
+        {message.time && (
+          <time
+            className="message__time"
+            dateTime={message.time}
+            title={formatFull(message.time)}
+          >
+            {clock}
+          </time>
+        )}
+      </div>
     </article>
   );
 });
 
-type MessageBodyProps = Omit<MessageViewProps, "leads" | "rewound">;
+type MessageBodyProps = Omit<
+  MessageViewProps,
+  "leads" | "rewound" | "sessionId"
+>;
 
 function MessageBody({
   entry,

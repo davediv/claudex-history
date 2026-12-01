@@ -25,6 +25,7 @@ use crate::indexer::{IndexStatus, Indexing};
 use crate::lock;
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
+use crate::resume::{self, Terminal};
 
 /// The error a failing command returns to the interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -285,6 +286,66 @@ pub fn message_markdown(
 #[tauri::command]
 pub fn mask_secrets(text: String) -> String {
     export::outgoing(text, true)
+}
+
+/// The terminals Resume can open on this Mac (D-82): Terminal, and those of
+/// iTerm2, Ghostty and Warp that are installed.
+#[tauri::command(async)]
+pub fn terminals<R: Runtime>(app: AppHandle<R>) -> CommandResult<Vec<Terminal>> {
+    Ok(resume::installed_terminals(&home_dir(&app)?))
+}
+
+/// Resumes the session `id` from `source` in the terminal chosen in settings,
+/// opened in its folder (US-27, D-53); or says why it could not, such as its
+/// source file being gone or macOS refusing the terminal's automation.
+#[tauri::command(async)]
+pub fn resume_session<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<()> {
+    let home = home_dir(&app)?;
+    let plan = resume_plan(&library, &source, &id, &home)?;
+    let terminal = read_index(&library, Index::settings)?.terminal;
+    eprintln!(
+        "Claudex History: resuming {id} in {} from {}: {}",
+        terminal.name(),
+        plan.folder.display(),
+        plan.command
+    );
+    resume::open(terminal, &plan, &home).map_err(CommandError::new)
+}
+
+/// The one command that resumes the session `id` from `source` from any
+/// folder, for Copy command (US-29).
+#[tauri::command(async)]
+pub fn resume_command<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    source: Source,
+    id: String,
+) -> CommandResult<String> {
+    let home = home_dir(&app)?;
+    Ok(resume_plan(&library, &source, &id, &home)?.anywhere())
+}
+
+/// How the session `id` from `source` resumes, or why it cannot.
+fn resume_plan(
+    library: &Library,
+    source: &Source,
+    id: &str,
+    home: &std::path::Path,
+) -> CommandResult<resume::Plan> {
+    let stored = read_index(library, |index| index.session(source, id))?.ok_or_else(not_indexed)?;
+    resume::plan(&stored, home).map_err(CommandError::new)
+}
+
+/// The person's home folder.
+fn home_dir<R: Runtime>(app: &AppHandle<R>) -> CommandResult<std::path::PathBuf> {
+    app.path()
+        .home_dir()
+        .map_err(|error| CommandError::new(format!("The home folder could not be found: {error}")))
 }
 
 /// The session `id` from `source` as Markdown, for Export's Copy (US-31): a
@@ -1122,7 +1183,8 @@ mod tests {
                 "indexingPaused": false,
                 "extraFolders": [],
                 "launchAtLogin": false,
-                "quickSearchHotkey": "Alt+Shift+Space"
+                "quickSearchHotkey": "Alt+Shift+Space",
+                "terminal": "terminal"
             })
         );
 

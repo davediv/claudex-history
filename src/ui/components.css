@@ -400,6 +400,11 @@ button.chip {
   cursor: pointer;
 }
 
+.context-menu__item[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
 .context-menu__item:hover,
 .context-menu__item:focus-visible {
   background: var(--color-surface-selected);

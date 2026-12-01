@@ -1,11 +1,13 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
   useId,
   useRef,
   useState,
 } from "react";
 
 import { useBackend } from "../bridge";
+import type { Terminal } from "../bridge/generated/Terminal";
 import type { Theme } from "../bridge/generated/Theme";
 import { useIndexRunning } from "../shell/useIndexStatus";
 import { Button, IconButton } from "../ui/Button";
@@ -16,6 +18,7 @@ import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { hotkeyFromEvent, hotkeyLabel } from "../panel/hotkey";
+import { TERMINAL_NAMES } from "../resume/resume";
 import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
@@ -78,7 +81,59 @@ function GeneralSection() {
         </NoticeBanner>
       )}
       <HotkeyRow />
+      <TerminalRow />
     </SettingsSection>
+  );
+}
+
+/**
+ * The terminal Resume opens (D-82): Terminal, and those of iTerm2, Ghostty
+ * and Warp that are installed. One chosen and since removed stays listed,
+ * so the choice still shows.
+ */
+function TerminalRow() {
+  const backend = useBackend();
+  const { settings, update } = useSettings();
+  const { problem, run } = useAction();
+  const [installed, setInstalled] = useState<Terminal[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    backend.terminals().then(
+      (terminals) => live && setInstalled(terminals),
+      () => live && setInstalled(["terminal"]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [backend]);
+
+  const chosen = settings?.terminal ?? "terminal";
+  const offered = (installed ?? []).includes(chosen)
+    ? (installed ?? [])
+    : [...(installed ?? []), chosen];
+  return (
+    <>
+      <SettingRow
+        label="Terminal"
+        description="Resume opens a new window of this terminal in the session's folder and runs the resume command there."
+      >
+        <Segmented
+          label="Terminal"
+          options={offered.map((value) => ({
+            value,
+            label: TERMINAL_NAMES[value],
+          }))}
+          value={chosen}
+          onChange={(terminal) => run(update({ terminal }))}
+        />
+      </SettingRow>
+      {problem && (
+        <NoticeBanner tone="error" title="The terminal could not be saved">
+          {problem}
+        </NoticeBanner>
+      )}
+    </>
   );
 }
 

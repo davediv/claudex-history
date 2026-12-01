@@ -18,6 +18,7 @@ import type { SessionPage } from "./generated/SessionPage";
 import type { Retention } from "./generated/Retention";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
+import type { Terminal } from "./generated/Terminal";
 import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { SuggestKind } from "./generated/SuggestKind";
@@ -172,6 +173,22 @@ export interface Backend {
   maskSecrets(text: string): Promise<string>;
 
   /**
+   * The terminals Resume can open on this Mac: Terminal, and those of
+   * iTerm2, Ghostty and Warp that are installed.
+   */
+  terminals(): Promise<Terminal[]>;
+
+  /**
+   * Resumes the session `id` from `source` in the terminal chosen in
+   * settings, opened in its folder; rejects with the reason when it cannot,
+   * such as its source file being gone or macOS refusing the automation.
+   */
+  resumeSession(source: Source, id: string): Promise<void>;
+
+  /** The one command that resumes the session `id` from any folder. */
+  resumeCommand(source: Source, id: string): Promise<string>;
+
+  /**
    * The session `id` from `source` as Markdown, for Export's Copy: a header
    * with its title, source, project, branch, dates and models, then each
    * message under its author, with the tool calls and thinking `options`
@@ -319,6 +336,9 @@ export const COMMANDS: Record<Command, string> = {
   transcriptFind: "transcript_find",
   messageMarkdown: "message_markdown",
   maskSecrets: "mask_secrets",
+  terminals: "terminals",
+  resumeSession: "resume_session",
+  resumeCommand: "resume_command",
   sessionMarkdown: "session_markdown",
   saveSessionMarkdown: "save_session_markdown",
   rebuildIndex: "rebuild_index",

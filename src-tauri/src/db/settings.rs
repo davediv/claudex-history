@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{DbError, Index};
+use crate::resume::Terminal;
 
 /// The app's theme (D-62, D-109).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +49,8 @@ pub struct Settings {
     /// The system-wide shortcut that opens the quick-search panel (US-18),
     /// in the form the shortcut plugin reads, or none.
     pub quick_search_hotkey: Option<String>,
+    /// The terminal Resume opens (D-82); Terminal until another is chosen.
+    pub terminal: Terminal,
 }
 
 impl Default for Settings {
@@ -59,6 +62,7 @@ impl Default for Settings {
             extra_folders: Vec::new(),
             launch_at_login: false,
             quick_search_hotkey: Some(crate::panel::DEFAULT_HOTKEY.to_owned()),
+            terminal: Terminal::default(),
         }
     }
 }
@@ -167,6 +171,7 @@ mod tests {
         assert_eq!(settings.theme, Theme::Dark);
         assert!(settings.archive_enabled, "the archive is on by default");
         assert!(!settings.launch_at_login, "never on unasked (D-40)");
+        assert_eq!(settings.terminal, Terminal::Terminal, "Terminal (D-82)");
     }
 
     #[test]
@@ -192,6 +197,7 @@ mod tests {
                 extra_folders: vec!["/backups/codex".into()],
                 launch_at_login: true,
                 quick_search_hotkey: Some("Alt+KeyK".into()),
+                terminal: Terminal::ITerm2,
             })
             .unwrap(),
             json!({
@@ -200,7 +206,8 @@ mod tests {
                 "indexingPaused": true,
                 "extraFolders": ["/backups/codex"],
                 "launchAtLogin": true,
-                "quickSearchHotkey": "Alt+KeyK"
+                "quickSearchHotkey": "Alt+KeyK",
+                "terminal": "iTerm2"
             })
         );
     }

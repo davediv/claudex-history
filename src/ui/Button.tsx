@@ -31,6 +31,7 @@ type IconButtonProps = Omit<
   /** What the button does; read out and shown as its tooltip. */
   label: string;
   icon: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
 };
 
 /** A button showing only an icon, named by `label`. */

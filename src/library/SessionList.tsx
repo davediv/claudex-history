@@ -17,6 +17,9 @@ import { useAddFolder } from "../settings/useAddFolder";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
 import { ContextMenu } from "../ui/ContextMenu";
+import { resumeBlocked } from "../resume/resume";
+import { ResumeMessage } from "../resume/ResumeButton";
+import { useResume } from "../resume/useResume";
 import { EmptyState } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
@@ -76,6 +79,7 @@ export function SessionList({
 }: SessionListProps) {
   const status = useIndexStatus();
   const chipFilters = useMemo(() => toFilters(chips), [chips]);
+  const resume = useResume();
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const openMenu = useCallback(
@@ -141,6 +145,13 @@ export function SessionList({
     const at = selected
       ? pager.findIndex((row) => sessionKey(row) === selected)
       : -1;
+    // Cmd+Enter resumes the selected session in the terminal (US-27).
+    if (event.key === "Enter" && event.metaKey) {
+      if (at < 0) return;
+      event.preventDefault();
+      void pager.row(at).then((row) => row && resume.resume(row));
+      return;
+    }
     if ((event.key === "Delete" || event.key === "Backspace") && onRemove) {
       if (at < 0) return;
       event.preventDefault();
@@ -192,7 +203,7 @@ export function SessionList({
           total={total}
           selected={sessionKey(row) === selected}
           onSelect={onSelect}
-          onMenu={onRemove && openMenu}
+          onMenu={openMenu}
         />
       ) : (
         <div
@@ -257,19 +268,36 @@ export function SessionList({
         ) : (
           <Empty filter={filter} status={status} />
         ))}
-      {menu && onRemove && (
+      {menu && (
         <ContextMenu
           at={menu}
           label={sessionTitle(menu.row)}
           items={[
             {
-              label: "Remove from Claudex History…",
-              onSelect: () => onRemove(menu.row),
+              label: "Resume",
+              disabled: resumeBlocked(menu.row),
+              onSelect: () => void resume.resume(menu.row),
             },
+            {
+              label: "Copy resume command",
+              disabled: resumeBlocked(menu.row),
+              onSelect: () => void resume.copyCommand(menu.row),
+            },
+            ...(onRemove
+              ? [
+                  {
+                    label: "Remove from Claudex History…",
+                    onSelect: () => onRemove(menu.row),
+                  },
+                ]
+              : []),
           ]}
           onClose={closeMenu}
         />
       )}
+      <div className="session-list__resume">
+        <ResumeMessage session={null} actions={resume} />
+      </div>
       {pager.error && pager.total === null && (
         <EmptyState
           title="The sessions could not be loaded"

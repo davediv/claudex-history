@@ -1,0 +1,30 @@
+/* Resume and its menu, joined into one control (US-27). */
+.resume {
+  display: inline-flex;
+  align-items: center;
+}
+
+.resume__main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.resume__main[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
+.resume__more {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.resume-message {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.resume-message--error {
+  color: var(--color-danger-text);
+}

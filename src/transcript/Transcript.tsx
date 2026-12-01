@@ -20,6 +20,8 @@ import { plural } from "../ui/plural";
 import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
 import { ExportDialog } from "../export/ExportDialog";
+import { ResumeButton, ResumeMessage } from "../resume/ResumeButton";
+import { useResume } from "../resume/useResume";
 import { Entry } from "./Entry";
 import { occurrences, outputOf } from "../bridge/messages";
 import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
@@ -329,6 +331,7 @@ function TranscriptHeader({
   onExport,
   onRemove,
 }: TranscriptHeaderProps) {
+  const resume = useResume();
   return (
     <header className="transcript__header">
       <h2 className="transcript__title">
@@ -346,6 +349,7 @@ function TranscriptHeader({
         </p>
       )}
       <div className="transcript__controls">
+        {detail && <ResumeButton session={detail} actions={resume} />}
         <label className="switch">
           <input
             type="checkbox"
@@ -375,6 +379,9 @@ function TranscriptHeader({
             Remove…
           </Button>
         )}
+      </div>
+      <div className="transcript__resume">
+        <ResumeMessage session={detail} actions={resume} />
       </div>
     </header>
   );

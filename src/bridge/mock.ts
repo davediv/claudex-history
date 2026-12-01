@@ -20,8 +20,10 @@ import type { SessionRow } from "./generated/SessionRow";
 import type { Settings } from "./generated/Settings";
 import type { Storage } from "./generated/Storage";
 import type { SubagentSummary } from "./generated/SubagentSummary";
+import type { Terminal } from "./generated/Terminal";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
 import { knownSource } from "../ui/sources";
+import { resumeBlocked } from "../resume/resume";
 import { occurrences, outputOf, searchable } from "./messages";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   extraFolders: [],
   launchAtLogin: false,
   quickSearchHotkey: "Alt+Shift+Space",
+  terminal: "terminal",
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -94,7 +97,15 @@ type MockOptions = {
   pickedFolder?: string | null;
   /** The folder the save panel saves in; null for a cancelled panel. */
   saveFolder?: string | null;
+  /** The terminals installed, instead of Terminal and iTerm2. */
+  terminals?: Terminal[];
 };
+
+/** The terminals the mock finds installed unless a test gives its own. */
+export const MOCK_TERMINALS: Terminal[] = ["terminal", "iTerm2"];
+
+/** The folder a session whose folder is not known resumes in, as home. */
+const MOCK_HOME = "/Users/you";
 
 /** The folder the mock's picker returns unless a test gives its own. */
 export const MOCK_PICKED_FOLDER = "/Users/you/Backups/codex-rollouts";
@@ -303,6 +314,21 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
   }
 
+  /** The listed session `id` from `source`, if it can be resumed. */
+  function resumable(command: Command, source: string, id: string) {
+    const key = sessionKey({ source, id });
+    const row = library().find((row) => sessionKey(row) === key);
+    if (!row) {
+      throw new BridgeError(
+        COMMANDS[command],
+        "This session is not in the library.",
+      );
+    }
+    const blocked = resumeBlocked(row);
+    if (blocked) throw new BridgeError(COMMANDS[command], blocked);
+    return row;
+  }
+
   /** The session `id` from `source` as Markdown, as `command` asks. */
   function exported(
     command: Command,
@@ -480,6 +506,23 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     async maskSecrets(text) {
       return respond("maskSecrets", mockMask(text));
+    },
+
+    terminals: () => respond("terminals", options.terminals ?? MOCK_TERMINALS),
+
+    async resumeSession(source, id) {
+      resumable("resumeSession", source, id);
+      return respond("resumeSession", undefined);
+    },
+
+    async resumeCommand(source, id) {
+      const row = resumable("resumeCommand", source, id);
+      const folder = shellWord(row.folder ?? MOCK_HOME);
+      const command =
+        source === "codex"
+          ? `codex resume -C ${folder} ${shellWord(id)}`
+          : `claude --resume ${shellWord(id)}`;
+      return respond("resumeCommand", `cd ${folder} && ${command}`);
     },
 
     async sessionMarkdown(source, id, include) {
@@ -774,4 +817,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       failures.set(command, message);
     },
   };
+}
+
+/** `word` as one word for a POSIX shell, quoted only when it needs it. */
+function shellWord(word: string): string {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(word)
+    ? word
+    : `'${word.replaceAll("'", "'\\''")}'`;
 }

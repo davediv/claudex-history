@@ -124,7 +124,9 @@ describe("removing a session", () => {
     );
     renderShell(createMockBackend({ library }));
     fireEvent.contextMenu(await untilListed(TITLE));
-    await user.click(screen.getByRole("menuitem"));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove from Claudex History…" }),
+    );
     const confirm = screen.getByRole("alertdialog");
     expect(confirm.textContent).toContain(
       "Its source file is already gone, so once removed it cannot be restored.",
@@ -148,7 +150,9 @@ describe("removing a session", () => {
     backend.fail("removeSession", "The library database failed.");
     renderShell(backend);
     fireEvent.contextMenu(await untilListed(TITLE));
-    await user.click(screen.getByRole("menuitem"));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove from Claudex History…" }),
+    );
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
         name: "Remove",

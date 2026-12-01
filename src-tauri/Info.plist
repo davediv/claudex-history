@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Resume drives Terminal and iTerm2 with Apple Events (FEAT-P4-002);
+       macOS shows this when it asks the person to allow it. -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Claudex History opens your terminal and runs the resume command there when you resume a session.</string>
+</dict>
+</plist>

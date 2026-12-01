@@ -10,6 +10,7 @@ pub mod paths;
 mod perf;
 pub mod projects;
 pub mod reader;
+pub mod resume;
 #[cfg(test)]
 mod test_support;
 pub mod tray;
@@ -132,6 +133,9 @@ pub fn run() {
             bridge::transcript_find,
             bridge::message_markdown,
             bridge::mask_secrets,
+            bridge::terminals,
+            bridge::resume_session,
+            bridge::resume_command,
             bridge::session_markdown,
             bridge::save_session_markdown,
             bridge::settings,

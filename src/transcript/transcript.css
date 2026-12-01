@@ -330,6 +330,14 @@
   gap: var(--space-3);
 }
 
+.transcript__resume {
+  grid-column: 1 / -1;
+}
+
+.transcript__resume:empty {
+  display: none;
+}
+
 .transcript__notice {
   display: grid;
   gap: var(--space-2);

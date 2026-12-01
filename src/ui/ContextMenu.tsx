@@ -1,6 +1,12 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 
-type MenuItem = { label: string; onSelect: () => void };
+type MenuItem = {
+  label: string;
+  onSelect: () => void;
+  /** Why the item cannot be chosen now, shown as its tooltip; it stays
+   * reachable, so the reason can be read. */
+  disabled?: string | null;
+};
 
 type ContextMenuProps = {
   /** Where the pointer was, in the window. */
@@ -60,7 +66,10 @@ export function ContextMenu({ at, label, items, onClose }: ContextMenuProps) {
             role="menuitem"
             className="context-menu__item"
             tabIndex={-1}
+            aria-disabled={item.disabled ? true : undefined}
+            title={item.disabled ?? undefined}
             onClick={() => {
+              if (item.disabled) return;
               onClose();
               item.onSelect();
             }}

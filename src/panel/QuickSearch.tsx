@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 
-import { useBackend } from "../bridge";
+import { BridgeError, useBackend } from "../bridge";
 import type { SearchGroup } from "../bridge/generated/SearchGroup";
 import type { SearchHit } from "../bridge/generated/SearchHit";
 import {
@@ -15,6 +15,7 @@ import {
   toFilters,
   chipText,
 } from "../search/operators";
+import { resumeBlocked } from "../resume/resume";
 import { SearchBar } from "../search/SearchBar";
 import { resultsOf } from "../search/hits";
 import { kindLabel } from "../search/kinds";
@@ -38,8 +39,9 @@ function rowId(index: number): string {
 /**
  * The quick-search panel (US-18, US-19, D-58): a search field with the main
  * window's operators and chips, and the sessions it finds, each by its best
- * hit. Enter opens the main window on that hit's message, Cmd+C copies the
- * message, Esc puts the panel away.
+ * hit. Enter opens the main window on that hit's message, Cmd+Enter resumes
+ * its session in the terminal, Cmd+C copies the message, Esc puts the panel
+ * away.
  */
 export function QuickSearch() {
   return (
@@ -107,6 +109,23 @@ function Panel() {
     }
   }
 
+  /** Resumes the session `row` is listed under in the terminal (US-27). */
+  async function resume(row: Row | undefined) {
+    if (!row) return;
+    const session = row.group.session;
+    const blocked = resumeBlocked(session);
+    if (blocked) {
+      setCopied(blocked);
+      return;
+    }
+    try {
+      await backend.resumeSession(session.source, session.id);
+      backend.hidePanel().catch(() => undefined);
+    } catch (reason) {
+      setCopied(BridgeError.from("resumeSession", reason).message);
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -117,6 +136,9 @@ function Panel() {
         for: results,
         at: (active + step + rows.length) % rows.length,
       });
+    } else if (event.key === "Enter" && event.metaKey) {
+      event.preventDefault();
+      void resume(rows[active]);
     } else if (event.key === "Enter") {
       event.preventDefault();
       open(rows[active]);
@@ -243,6 +265,9 @@ function Panel() {
       <footer className="panel__footer">
         <span>
           <kbd>↵</kbd> open
+        </span>
+        <span>
+          <kbd>⌘↵</kbd> resume
         </span>
         <span>
           <kbd>⌘C</kbd> copy

@@ -29,7 +29,12 @@ import { resumeBlocked } from "../resume/resume";
 import { occurrences, outputOf, searchable } from "./messages";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
-import { mockUsageStats, summarise } from "./mock-usage";
+import {
+  mockActivity,
+  mockUsageStats,
+  summarise,
+  type UsageCorpus,
+} from "./mock-usage";
 import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
@@ -340,6 +345,30 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
   }
 
+  /** What the stats add up: every session still in the app, and more. */
+  function usageCorpus(): UsageCorpus {
+    const gone = (session: Session): boolean => {
+      const key = sessionKey(session);
+      if (removed.some((entry) => sessionKey(entry) === key)) return true;
+      const project = projectOf(session);
+      if (excluded.some((entry) => entry.id === project)) return true;
+      const parent = session.subagent?.parentId;
+      const above =
+        parent &&
+        sessions().find(
+          (each) => each.source === session.source && each.id === parent,
+        );
+      return above ? gone(above) : false;
+    };
+    return {
+      sessions: sessions().filter((session) => !gone(session)),
+      messages: (session) => transcripts()[sessionKey(session)] ?? [],
+      projectOf,
+      projectName: (id) =>
+        allProjects().find((project) => project.id === id)?.name ?? null,
+    };
+  }
+
   /** The project a session is in: its own row's, or its parent's. */
   function projectOf(session: Session): number | null {
     const key = sessionKey(session);
@@ -471,29 +500,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     async usageStats(query) {
-      const gone = (session: Session): boolean => {
-        const key = sessionKey(session);
-        if (removed.some((entry) => sessionKey(entry) === key)) return true;
-        const project = projectOf(session);
-        if (excluded.some((entry) => entry.id === project)) return true;
-        const parent = session.subagent?.parentId;
-        const above =
-          parent &&
-          sessions().find(
-            (each) => each.source === session.source && each.id === parent,
-          );
-        return above ? gone(above) : false;
-      };
-      return respond(
-        "usageStats",
-        mockUsageStats(query, {
-          sessions: sessions().filter((session) => !gone(session)),
-          messages: (session) => transcripts()[sessionKey(session)] ?? [],
-          projectOf,
-          projectName: (id) =>
-            allProjects().find((project) => project.id === id)?.name ?? null,
-        }),
-      );
+      return respond("usageStats", mockUsageStats(query, usageCorpus()));
+    },
+
+    async activity(query) {
+      return respond("activity", mockActivity(query, usageCorpus()));
     },
 
     async projectTimeline(filter, id) {

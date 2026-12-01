@@ -12,6 +12,8 @@ import type { ProjectList } from "./generated/ProjectList";
 import type { RemovedSession } from "./generated/RemovedSession";
 import type { SearchQuery } from "./generated/SearchQuery";
 import type { SearchResults } from "./generated/SearchResults";
+import type { Activity } from "./generated/Activity";
+import type { ActivityQuery } from "./generated/ActivityQuery";
 import type { MarkCounts } from "./generated/MarkCounts";
 import type { ProjectTimeline } from "./generated/ProjectTimeline";
 import type { SessionDetail } from "./generated/SessionDetail";
@@ -183,6 +185,12 @@ export interface Backend {
    * counts, whatever the list filter.
    */
   usageStats(query: UsageQuery): Promise<UsageStats>;
+
+  /**
+   * When the person worked over `query`'s period: sessions and prompts per
+   * local day, and the hours and weekdays the prompts fall on.
+   */
+  activity(query: ActivityQuery): Promise<Activity>;
 
   /**
    * The project at `project` as its timeline's header shows it: its counts
@@ -388,6 +396,7 @@ export const COMMANDS: Record<Command, string> = {
   maskSecrets: "mask_secrets",
   projectTimeline: "project_timeline",
   usageStats: "usage_stats",
+  activity: "activity",
   setStarred: "set_starred",
   addTag: "add_tag",
   removeTag: "remove_tag",

@@ -50,8 +50,8 @@ pub use subagents::SubagentSummary;
 pub use tags::{MarkCounts, SessionMarks, TAG_MAX_CHARS, TagCount, tag_name};
 pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
 pub use usage::{
-    Bucket, ModelSpend, ProjectSpend, SourceSpend, Spend, UsagePoint, UsageQuery, UsageStats,
-    UsageSummary,
+    Activity, ActivityDay, ActivityQuery, Bucket, ModelSpend, ProjectSpend, SourceSpend, Spend,
+    UsagePoint, UsageQuery, UsageStats, UsageSummary,
 };
 
 /// A query over messages, with the columns [`read_messages`] reads.

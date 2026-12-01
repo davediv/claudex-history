@@ -85,6 +85,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stars and tags",
         sql: include_str!("schema/0014_stars_tags.sql"),
     },
+    Migration {
+        version: 15,
+        name: "prompts",
+        sql: include_str!("schema/0015_prompts.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

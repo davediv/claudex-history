@@ -620,5 +620,8 @@ fn spend<'a>(
     spent
 }
 
+mod activity;
 #[cfg(test)]
 mod tests;
+
+pub use activity::{Activity, ActivityDay, ActivityQuery};

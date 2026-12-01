@@ -91,6 +91,13 @@
   --chart-7: #9887ef;
   --chart-8: #eb6263;
   --chart-other: #6b7280;
+
+  /* A sequential ramp for the activity heatmap: one hue, receding toward
+     the dark surface for few and brightening for many (FEAT-P4-008). */
+  --heat-1: #0e3d7e;
+  --heat-2: #1b64be;
+  --heat-3: #338ced;
+  --heat-4: #84b9f3;
 }
 
 [data-theme="light"] {
@@ -137,4 +144,10 @@
   --chart-7: #6a4ce2;
   --chart-8: #ec4647;
   --chart-other: #9ca3af;
+
+  /* The same ramp, light for few and dark for many on the light surface. */
+  --heat-1: #b6d5f8;
+  --heat-2: #6aabf1;
+  --heat-3: #257de0;
+  --heat-4: #1757ac;
 }

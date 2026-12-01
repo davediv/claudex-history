@@ -5,6 +5,9 @@
 
 import PRICES from "../../src-tauri/src/model/prices.json";
 import { bucketStart, dayOf } from "../stats/period";
+import type { Activity } from "./generated/Activity";
+import type { ActivityDay } from "./generated/ActivityDay";
+import type { ActivityQuery } from "./generated/ActivityQuery";
 import type { Message } from "./generated/Message";
 import type { Session } from "./generated/Session";
 import type { UsageQuery } from "./generated/UsageQuery";
@@ -252,4 +255,56 @@ export function mockUsageStats(
           (a.id ?? -1) - (b.id ?? -1),
       ),
   };
+}
+
+/**
+ * When the person worked over `query`'s period, as the core's activity
+ * command answers it: sessions by the local day they started, and prompts —
+ * what the person typed, never context — by day, hour and weekday. A prompt
+ * with no time of its own counts when its session started.
+ */
+export function mockActivity(
+  query: ActivityQuery,
+  corpus: UsageCorpus,
+): Activity {
+  const holds = (day: string) =>
+    (query.from === null || day >= query.from) &&
+    (query.to === null || day <= query.to);
+  const days = new Map<string, ActivityDay>();
+  const dayEntry = (day: string) => {
+    let found = days.get(day);
+    if (!found) {
+      found = { day, sessions: 0, prompts: 0 };
+      days.set(day, found);
+    }
+    return found;
+  };
+  const activity: Activity = {
+    days: [],
+    hours: Array.from({ length: 24 }, () => 0),
+    weekdays: Array.from({ length: 7 }, () => 0),
+    sessions: 0,
+    prompts: 0,
+  };
+  for (const session of corpus.sessions) {
+    const started = session.started ?? null;
+    if (started && holds(localDay(Date.parse(started)))) {
+      dayEntry(localDay(Date.parse(started))).sessions += 1;
+      activity.sessions += 1;
+    }
+    for (const message of corpus.messages(session)) {
+      if (message.author !== "person") continue;
+      const when = message.time ?? started ?? session.lastActive;
+      if (!when) continue;
+      const time = new Date(when);
+      const day = localDay(time.getTime());
+      if (!holds(day)) continue;
+      dayEntry(day).prompts += 1;
+      activity.prompts += 1;
+      activity.hours[time.getHours()] += 1;
+      activity.weekdays[(time.getDay() + 6) % 7] += 1;
+    }
+  }
+  activity.days = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+  return activity;
 }

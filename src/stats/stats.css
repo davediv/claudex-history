@@ -162,3 +162,101 @@
 .stats__ranking th:first-child {
   text-align: left;
 }
+
+/* The activity view (US-37). */
+.heatmap {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.heatmap__scroll {
+  overflow-x: auto;
+}
+
+.heatmap__label {
+  fill: var(--color-text-muted);
+  font-size: 9px;
+}
+
+.heatmap__cell,
+.heatmap__swatch {
+  fill: var(--color-surface-raised);
+  background: var(--color-surface-raised);
+  outline: none;
+}
+
+.heatmap__cell:focus-visible {
+  stroke: var(--color-text);
+  stroke-width: 2px;
+}
+
+.heatmap__cell--1 {
+  fill: var(--heat-1);
+  background: var(--heat-1);
+}
+
+.heatmap__cell--2 {
+  fill: var(--heat-2);
+  background: var(--heat-2);
+}
+
+.heatmap__cell--3 {
+  fill: var(--heat-3);
+  background: var(--heat-3);
+}
+
+.heatmap__cell--4 {
+  fill: var(--heat-4);
+  background: var(--heat-4);
+}
+
+.heatmap__readout {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: var(--text-xs);
+}
+
+.heatmap__legend {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.heatmap__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.busiest {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.bar-row {
+  margin: 0;
+}
+
+.bar-row__bars {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 72px;
+}
+
+.bar-row__bar {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: var(--chart-1);
+}
+
+.bar-row__ticks {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}

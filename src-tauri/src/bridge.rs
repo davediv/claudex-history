@@ -15,11 +15,14 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
+    Activity, ActivityQuery, MarkCounts, ProjectTimeline, SessionMarks, UsageQuery, UsageStats,
+    tag_name,
+};
+use crate::db::{
     ChipFilters, DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession,
     SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
-use crate::db::{MarkCounts, ProjectTimeline, SessionMarks, UsageQuery, UsageStats, tag_name};
 use crate::export::{self, ExportOptions};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -295,6 +298,13 @@ pub fn mask_secrets(text: String) -> String {
 #[tauri::command(async)]
 pub fn usage_stats(library: State<'_, Library>, query: UsageQuery) -> CommandResult<UsageStats> {
     read_index(&library, |index| index.usage_stats(&query))
+}
+
+/// When the person worked over `query`'s period (US-37): sessions and
+/// prompts per local day, and the hours and weekdays the prompts fall on.
+#[tauri::command(async)]
+pub fn activity(library: State<'_, Library>, query: ActivityQuery) -> CommandResult<Activity> {
+    read_index(&library, |index| index.activity(&query))
 }
 
 /// The project at `project` as its timeline's header shows it (US-26): its

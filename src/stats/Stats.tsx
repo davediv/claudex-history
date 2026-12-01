@@ -21,6 +21,7 @@ import {
   PRESETS,
 } from "./period";
 import { type Metric, type Split, stack, useSeriesColors } from "./series";
+import { ActivityView } from "./ActivityView";
 import { SpendChart } from "./SpendChart";
 import "./stats.css";
 
@@ -34,14 +35,23 @@ const METRICS: readonly { value: Metric; label: string }[] = [
   { value: "cost", label: "Estimated cost" },
 ];
 
+/** The stats screen's views (D-60). */
+type View = "spend" | "activity";
+
+const VIEWS: readonly { value: View; label: string }[] = [
+  { value: "spend", label: "Spend" },
+  { value: "activity", label: "Activity" },
+];
+
 /**
- * The stats screen (US-35, US-36, D-60): what was spent and where — tokens
- * and their API-equivalent estimate per day, week or month, split by source
- * or by model, and each project's share of the period. Every session counts,
- * whatever the list filter (D-57); a model without a price shows tokens only
- * (D-41).
+ * The stats screen (US-35, US-36, US-37, D-60): what was spent and where —
+ * tokens and their API-equivalent estimate per day, week or month, split by
+ * source or by model, and each project's share of the period — and when the
+ * person worked. Every session counts, whatever the list filter (D-57); a
+ * model without a price shows tokens only (D-41).
  */
 export function Stats() {
+  const [view, setView] = useState<View>("spend");
   const [bucket, setBucket] = useState<Bucket>("day");
   const [preset, setPreset] = useState<Preset>("30d");
   const [custom, setCustom] = useState<Period>({ from: null, to: null });
@@ -66,6 +76,12 @@ export function Stats() {
     <div className="stats">
       <header className="stats__header">
         <h2 className="stats__title">Stats</h2>
+        <Segmented
+          label="View"
+          options={VIEWS}
+          value={view}
+          onChange={setView}
+        />
         <div className="stats__controls" role="group" aria-label="Period">
           <Segmented
             label="Period"
@@ -97,12 +113,14 @@ export function Stats() {
               </label>
             </span>
           )}
-          <Segmented
-            label="Split by time"
-            options={BUCKETS}
-            value={bucket}
-            onChange={setBucket}
-          />
+          {view === "spend" && (
+            <Segmented
+              label="Split by time"
+              options={BUCKETS}
+              value={bucket}
+              onChange={setBucket}
+            />
+          )}
         </div>
       </header>
       {partial && (
@@ -110,13 +128,16 @@ export function Stats() {
           Indexing is still running, so sessions not read yet are missing.
         </NoticeBanner>
       )}
-      {stats.status === "loading" && <ProgressIndicator label="Adding up…" />}
-      {stats.status === "failed" && (
+      {view === "activity" && <ActivityView period={period} />}
+      {view === "spend" && stats.status === "loading" && (
+        <ProgressIndicator label="Adding up…" />
+      )}
+      {view === "spend" && stats.status === "failed" && (
         <NoticeBanner tone="error" title="The stats could not be shown">
           {stats.error.message}
         </NoticeBanner>
       )}
-      {stats.status === "ready" && (
+      {view === "spend" && stats.status === "ready" && (
         <StatsBody
           stats={stats.data}
           period={period}

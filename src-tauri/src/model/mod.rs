@@ -7,6 +7,7 @@
 //! tagged by an explicit field, and fieldless enums as camelCase strings.
 
 mod message;
+mod prices;
 mod session;
 mod title;
 mod tool;
@@ -16,6 +17,7 @@ pub use message::{
     Author, ContextKind, Image, Marker, MarkerKind, Message, MessageKind, Unrecognised,
     UnrecognisedReason, pair_tool_results,
 };
+pub use prices::{PriceEntry, PriceTable};
 pub use session::{Session, SessionKind, Source, SubagentLink};
 pub use title::{TITLE_MAX_CHARS, TitleCandidates, non_blank_line, one_line};
 pub use tool::{

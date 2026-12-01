@@ -16,6 +16,7 @@ mod search;
 mod settings;
 mod subagents;
 mod transcript;
+mod usage;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -46,6 +47,10 @@ pub use search::{
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
 pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
+pub use usage::{
+    Bucket, ModelSpend, ProjectSpend, SourceSpend, Spend, UsagePoint, UsageQuery, UsageStats,
+    UsageSummary,
+};
 
 /// A query over messages, with the columns [`read_messages`] reads.
 macro_rules! select_messages {

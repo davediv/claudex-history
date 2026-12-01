@@ -25,6 +25,28 @@ pub struct TokenCounts {
     pub reasoning: u64,
 }
 
+impl TokenCounts {
+    /// Every token counted once: input, cache reads, cache writes and output.
+    /// Reasoning is part of output, so it is not added again.
+    pub fn total(&self) -> u64 {
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+            .saturating_add(self.output)
+    }
+
+    /// What these counts hold beyond `other`, type by type, none below zero.
+    pub fn saturating_sub(self, other: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(other.input),
+            cache_read: self.cache_read.saturating_sub(other.cache_read),
+            cache_write: self.cache_write.saturating_sub(other.cache_write),
+            output: self.output.saturating_sub(other.output),
+            reasoning: self.reasoning.saturating_sub(other.reasoning),
+        }
+    }
+}
+
 impl AddAssign for TokenCounts {
     fn add_assign(&mut self, other: Self) {
         self.input = self.input.saturating_add(other.input);
@@ -74,6 +96,35 @@ mod tests {
                 cache_write: 33,
                 output: 44,
                 reasoning: 6,
+            }
+        );
+    }
+
+    #[test]
+    fn token_counts_total_every_type_once_and_subtract_without_going_below_zero() {
+        let counts = TokenCounts {
+            input: 10,
+            cache_read: 200,
+            cache_write: 30,
+            output: 40,
+            reasoning: 5,
+        };
+        assert_eq!(counts.total(), 280, "reasoning is part of output");
+        let less = counts.saturating_sub(TokenCounts {
+            input: 4,
+            cache_read: 300,
+            cache_write: 30,
+            output: 1,
+            reasoning: 0,
+        });
+        assert_eq!(
+            less,
+            TokenCounts {
+                input: 6,
+                cache_read: 0,
+                cache_write: 0,
+                output: 39,
+                reasoning: 5,
             }
         );
     }

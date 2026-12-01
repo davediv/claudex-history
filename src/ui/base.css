@@ -50,3 +50,9 @@ input {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* The quick-search panel's window: its page is the panel, edge to edge. */
+html.panel-view,
+html.panel-view body {
+  background: transparent;
+}

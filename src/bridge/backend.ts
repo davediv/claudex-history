@@ -1,6 +1,7 @@
 import type { AppInfo } from "./generated/AppInfo";
 import type { ChipFilters } from "./generated/ChipFilters";
 import type { ExcludedProject } from "./generated/ExcludedProject";
+import type { PanelHit } from "./generated/PanelHit";
 import type { FindHit } from "./generated/FindHit";
 import type { FolderReport } from "./generated/FolderReport";
 import type { CoreEvent } from "./generated/CoreEvent";
@@ -70,6 +71,21 @@ export interface Backend {
    * `model`) that start with `prefix`, to suggest while it is typed.
    */
   chipValues(kind: SuggestKind, prefix: string): Promise<string[]>;
+
+  /**
+   * Says the quick-search panel is on screen, drawn, so the core logs how
+   * long it took after the hotkey (NFR-04).
+   */
+  panelShown(): Promise<void>;
+
+  /** Puts the quick-search panel away, the focus back where it was (Esc). */
+  hidePanel(): Promise<void>;
+
+  /**
+   * Puts the quick-search panel away and opens the main window on `hit`,
+   * highlighted (US-19).
+   */
+  openHit(hit: PanelHit): Promise<void>;
 
   /**
    * The sidebar's projects, most recently active first, each with how many
@@ -280,6 +296,9 @@ export const COMMANDS: Record<Command, string> = {
   search: "search",
   transcriptPosition: "transcript_position",
   chipValues: "chip_values",
+  panelShown: "panel_shown",
+  hidePanel: "hide_panel",
+  openHit: "open_hit",
   settings: "settings",
   updateSettings: "update_settings",
   openUrl: "plugin:opener|open_url",

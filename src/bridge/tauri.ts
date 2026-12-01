@@ -25,6 +25,9 @@ export function createTauriBackend(): Backend {
     sessionPage: (filter, project, offset, limit, chips) =>
       call("sessionPage", { filter, project, offset, limit, chips }),
     chipValues: (kind, prefix) => call("chipValues", { kind, prefix }),
+    panelShown: () => call("panelShown"),
+    hidePanel: () => call("hidePanel"),
+    openHit: (hit) => call("openHit", { hit }),
     projects: (filter) => call("projects", { filter }),
     sessionDetail: (source, id) => call("sessionDetail", { source, id }),
     transcriptPage: (source, id, context, offset, limit) =>

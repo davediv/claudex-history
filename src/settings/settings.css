@@ -148,3 +148,28 @@
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
+
+/* The quick-search hotkey: its keys, and the field that records new ones. */
+.hotkey {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hotkey__keys {
+  min-width: 96px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.hotkey__keys--recording {
+  outline: var(--focus-width) solid var(--color-focus);
+  color: var(--color-text-secondary);
+  cursor: default;
+}

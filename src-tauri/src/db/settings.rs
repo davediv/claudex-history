@@ -45,6 +45,9 @@ pub struct Settings {
     /// Whether the app opens when the person logs in; never turned on
     /// without their asking (D-40).
     pub launch_at_login: bool,
+    /// The system-wide shortcut that opens the quick-search panel (US-18),
+    /// in the form the shortcut plugin reads, or none.
+    pub quick_search_hotkey: Option<String>,
 }
 
 impl Default for Settings {
@@ -55,6 +58,7 @@ impl Default for Settings {
             indexing_paused: false,
             extra_folders: Vec::new(),
             launch_at_login: false,
+            quick_search_hotkey: Some(crate::panel::DEFAULT_HOTKEY.to_owned()),
         }
     }
 }
@@ -187,6 +191,7 @@ mod tests {
                 indexing_paused: true,
                 extra_folders: vec!["/backups/codex".into()],
                 launch_at_login: true,
+                quick_search_hotkey: Some("Alt+KeyK".into()),
             })
             .unwrap(),
             json!({
@@ -194,7 +199,8 @@ mod tests {
                 "archiveEnabled": false,
                 "indexingPaused": true,
                 "extraFolders": ["/backups/codex"],
-                "launchAtLogin": true
+                "launchAtLogin": true,
+                "quickSearchHotkey": "Alt+KeyK"
             })
         );
     }

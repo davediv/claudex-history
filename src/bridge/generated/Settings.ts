@@ -29,4 +29,9 @@ extraFolders: Array<string>,
  * Whether the app opens when the person logs in; never turned on
  * without their asking (D-40).
  */
-launchAtLogin: boolean, };
+launchAtLogin: boolean, 
+/**
+ * The system-wide shortcut that opens the quick-search panel (US-18),
+ * in the form the shortcut plugin reads, or none.
+ */
+quickSearchHotkey: string | null, };

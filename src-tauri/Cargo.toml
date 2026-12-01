@@ -30,6 +30,7 @@ tauri-plugin-window-state = "2.5.0"
 tauri-plugin-single-instance = "2.5.5"
 tar = { version = "0.4", default-features = false }
 notify = "9"
+tauri-plugin-global-shortcut = "2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
@@ -55,4 +56,8 @@ panic = "unwind"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# The quick-search panel's place over full-screen apps (D-101), and handing
+# focus back to the app that was in front.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSResponder", "NSWindow", "NSRunningApplication", "NSWorkspace"] }
 rfd = { version = "0.17", default-features = false }

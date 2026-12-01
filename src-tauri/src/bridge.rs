@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -16,8 +16,8 @@ use crate::archive::Archive;
 use crate::db::StoreOrigin;
 use crate::db::{
     ChipFilters, DbError, ExcludedProject, FindHit, Index, Library, ProjectList, RemovedSession,
-    SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage, Settings,
-    SubagentSummary, SuggestKind, Theme, TranscriptPage,
+    SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
+    Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -345,6 +345,17 @@ pub fn update_settings<R: Runtime>(
     library: State<'_, Library>,
     changes: Map<String, Value>,
 ) -> CommandResult<Settings> {
+    // Changed at once, before it is saved: a shortcut that cannot be
+    // registered leaves the setting as it was.
+    if let Some(value) = changes.get("quickSearchHotkey") {
+        let wanted = match value {
+            Value::Null => None,
+            Value::String(hotkey) => Some(hotkey.as_str()),
+            _ => return Err(CommandError::new("A hotkey is a shortcut or none.")),
+        };
+        let current = read_index(&library, |index| index.settings())?.quick_search_hotkey;
+        crate::panel::change_hotkey(&app, current.as_deref(), wanted).map_err(CommandError::new)?;
+    }
     // Turned on or off at once, before it is saved: a login item that cannot
     // be registered leaves the setting as it was.
     if let Some(Value::Bool(enabled)) = changes.get("launchAtLogin") {
@@ -362,6 +373,30 @@ pub fn update_settings<R: Runtime>(
         indexing.rescan();
     }
     Ok(settings)
+}
+
+/// Says the quick-search panel is on screen, drawn, so the core logs how
+/// long it took after it was asked for (NFR-04).
+#[tauri::command]
+pub fn panel_shown<R: Runtime>(app: AppHandle<R>) {
+    crate::panel::shown(&app);
+}
+
+/// Puts the quick-search panel away, the focus back on the app that was in
+/// front (Esc).
+#[tauri::command]
+pub fn hide_panel<R: Runtime>(app: AppHandle<R>) {
+    crate::panel::dismiss(&app);
+}
+
+/// Puts the quick-search panel away and opens the main window on `hit`,
+/// highlighted (US-19).
+#[tauri::command]
+pub fn open_hit<R: Runtime>(app: AppHandle<R>, hit: PanelHit) -> CommandResult<()> {
+    crate::panel::hide(&app);
+    crate::tray::show_main_window(&app);
+    emit(&app, &CoreEvent::OpenHit(hit))
+        .map_err(|error| CommandError::new(format!("The hit could not be opened: {error}")))
 }
 
 /// Pauses or resumes indexing as the settings screen does, for the menu bar
@@ -742,7 +777,7 @@ pub fn transcript_position(
 /// The events the core sends the interface, each named by its tag and
 /// carrying its payload. The interface's event names and payload types are
 /// generated from this one declaration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "event", content = "payload", rename_all = "camelCase")]
 pub enum CoreEvent {
@@ -755,6 +790,18 @@ pub enum CoreEvent {
     /// The main window should show a view, such as settings chosen from
     /// the menu bar menu (D-109).
     Show(View),
+    /// The main window should open a hit chosen in the quick-search panel,
+    /// on its message (US-19).
+    OpenHit(PanelHit),
+}
+
+/// A hit chosen in the quick-search panel, with the session it is listed
+/// under.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct PanelHit {
+    pub group: SearchGroup,
+    pub hit: SearchHit,
 }
 
 /// A view of the main window the core can ask for.
@@ -976,7 +1023,8 @@ mod tests {
                 "archiveEnabled": true,
                 "indexingPaused": false,
                 "extraFolders": [],
-                "launchAtLogin": false
+                "launchAtLogin": false,
+                "quickSearchHotkey": "Alt+Shift+Space"
             })
         );
 
@@ -989,6 +1037,43 @@ mod tests {
                 .clone(),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_hotkey_that_is_not_one_leaves_the_setting_as_it_was() {
+        let (_data, index) = crate::test_support::temp_index();
+        let app = app("/tmp/claudex-bridge-test");
+        app.manage(Library::Open(std::sync::Mutex::new(index)));
+        let change = |value: serde_json::Value| {
+            update_settings(
+                app.handle().clone(),
+                app.state::<Library>(),
+                serde_json::json!({ "quickSearchHotkey": value })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+        };
+        let refused = change(serde_json::json!("KeyK")).unwrap_err();
+        assert!(
+            refused.message.contains("needs Command, Control or Option"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(
+            settings(app.state::<Library>())
+                .unwrap()
+                .quick_search_hotkey
+                .as_deref(),
+            Some(crate::panel::DEFAULT_HOTKEY)
+        );
+        let changed = change(serde_json::json!("Alt+KeyK")).unwrap();
+        assert_eq!(changed.quick_search_hotkey.as_deref(), Some("Alt+KeyK"));
+        let cleared = change(serde_json::Value::Null).unwrap();
+        assert_eq!(
+            cleared.quick_search_hotkey, None,
+            "the hotkey can be cleared"
+        );
     }
 
     #[test]

@@ -124,6 +124,13 @@ export function AppShell() {
     if (view === "settings") setSettingsOpen(true);
   });
 
+  // A hit chosen in the quick-search panel opens here, on its message
+  // (US-19).
+  useCoreEvent("openHit", ({ group, hit }) => {
+    setSettingsOpen(false);
+    openHit({ group, hit, index: 0 });
+  });
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (isToggleSidebar(event)) {

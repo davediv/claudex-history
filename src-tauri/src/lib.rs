@@ -3,6 +3,7 @@ pub mod bridge;
 pub mod db;
 pub mod indexer;
 pub mod model;
+pub mod panel;
 pub mod paths;
 #[cfg(all(test, target_os = "macos"))]
 mod perf;
@@ -38,6 +39,17 @@ pub fn run() {
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .with_filename(paths::window_state_file())
+                // The panel is placed where the pointer is, each time.
+                .with_denylist(&[panel::PANEL_WINDOW])
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        panel::summon(app);
+                    }
+                })
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
@@ -48,6 +60,7 @@ pub fn run() {
             // not by failing to start (DB-P1-001).
             let library = db::Library::open_in(&data_dir);
             let open = library.problem().is_none();
+            panel::create(app.handle())?;
             // The settings as saved, read once for everything set up here.
             let saved = match &library {
                 db::Library::Open(index) => lock(index).settings().ok(),
@@ -59,6 +72,12 @@ pub fn run() {
             if let Some(settings) = &saved {
                 bridge::apply_settings(app.handle(), settings);
             }
+            // The quick-search hotkey, as saved; the default before any is.
+            let hotkey = saved.as_ref().map_or_else(
+                || Some(panel::DEFAULT_HOTKEY.to_owned()),
+                |settings| settings.quick_search_hotkey.clone(),
+            );
+            panel::register_hotkey(app.handle(), hotkey.as_deref());
             let login = saved
                 .as_ref()
                 .is_some_and(|settings| settings.launch_at_login);
@@ -82,13 +101,21 @@ pub fn run() {
         })
         // Closing the window leaves the app in the menu bar, still indexing
         // (US-20); only Quit ends it.
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == MAIN_WINDOW
-            {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
                 api.prevent_close();
                 tray::hide_main_window(window);
             }
+            // The panel is only ever hidden.
+            WindowEvent::CloseRequested { api, .. } if window.label() == panel::PANEL_WINDOW => {
+                api.prevent_close();
+                panel::hide(window.app_handle());
+            }
+            // Clicking elsewhere puts the panel away (US-18).
+            WindowEvent::Focused(false) if window.label() == panel::PANEL_WINDOW => {
+                panel::hide(window.app_handle());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             bridge::app_info,
@@ -121,7 +148,10 @@ pub fn run() {
             bridge::include_project,
             bridge::search,
             bridge::transcript_position,
-            bridge::chip_values
+            bridge::chip_values,
+            bridge::panel_shown,
+            bridge::hide_panel,
+            bridge::open_hit
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

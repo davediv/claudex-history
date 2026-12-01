@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 
 import { sessionKey } from "../bridge";
-import type { SearchKind } from "../bridge/generated/SearchKind";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import { FILTERS } from "../library/filters";
@@ -10,9 +9,9 @@ import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { SourceBadge } from "../ui/SourceBadge";
-import { knownSource } from "../ui/sources";
 import { formatAgo, formatFull } from "../ui/time";
 import { hitId, type ListedHit, resultsOf } from "./hits";
+import { kindLabel } from "./kinds";
 import { chipText, type FilterChip } from "./operators";
 import type { SearchState } from "./useSearch";
 import { sessionTitle } from "../ui/titles";
@@ -22,24 +21,6 @@ const ORDERS: readonly { value: SearchOrder; label: string }[] = [
   { value: "relevance", label: "Relevance" },
   { value: "newest", label: "Newest" },
 ];
-
-/** Who said a hit's words, or what part of the work they are. */
-function kindLabel(kind: SearchKind, source: string): string {
-  switch (kind) {
-    case "person":
-      return "You";
-    case "agent":
-      return knownSource(source)?.agent ?? "Agent";
-    case "thinking":
-      return "Thinking";
-    case "toolInput":
-      return "Tool input";
-    case "toolOutput":
-      return "Tool output";
-    case "context":
-      return "Context";
-  }
-}
 
 type SearchPaneProps = {
   query: string;

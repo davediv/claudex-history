@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Listener, Manager, Runtime};
 
 use crate::bridge::{self, CoreEvent, View};
@@ -70,7 +70,19 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .icon_templated(Image::from_bytes(ICON)?)
         .tooltip("Claudex History")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        // A click opens the quick-search panel; a secondary click, the menu
+        // (D-89).
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                crate::panel::summon(tray.app_handle());
+            }
+        })
         .on_menu_event(|app, event| choose(app, event.id().as_ref()))
         .build(app)?;
     app.manage(Tray {

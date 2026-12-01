@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   indexingPaused: false,
   extraFolders: [],
   launchAtLogin: false,
+  quickSearchHotkey: "Alt+Shift+Space",
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -608,6 +609,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         }),
       ),
 
+    panelShown: () => respond("panelShown", undefined),
+    hidePanel: () => respond("hidePanel", undefined),
+    async openHit(hit) {
+      await respond("openHit", undefined);
+      // The mock is one page: the main window hears it at once.
+      emit("openHit", hit);
+    },
+
     async chipValues(kind, prefix) {
       const values =
         kind === "project"
@@ -628,6 +637,21 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     settings: () => respond("settings", settings),
 
     async updateSettings(changes) {
+      // As the core, a hotkey must hold Command, Control or Option.
+      const hotkey = changes.quickSearchHotkey;
+      if (
+        typeof hotkey === "string" &&
+        !/(^|\+)(Control|Ctrl|Alt|Option|Super|Cmd|Command|CommandOrControl)\+/i.test(
+          hotkey,
+        )
+      ) {
+        return Promise.reject(
+          new BridgeError(
+            COMMANDS.updateSettings,
+            `“${hotkey}” needs Command, Control or Option, so it does not take a key from typing.`,
+          ),
+        );
+      }
       const updated = await respond("updateSettings", {
         ...settings,
         ...changes,

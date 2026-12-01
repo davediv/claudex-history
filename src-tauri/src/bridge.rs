@@ -19,7 +19,7 @@ use crate::db::{
     SearchGroup, SearchHit, SearchQuery, SearchResults, SessionDetail, SessionFilter, SessionPage,
     Settings, SubagentSummary, SuggestKind, Theme, TranscriptPage,
 };
-use crate::db::{MarkCounts, ProjectTimeline, SessionMarks, tag_name};
+use crate::db::{MarkCounts, ProjectTimeline, SessionMarks, UsageQuery, UsageStats, tag_name};
 use crate::export::{self, ExportOptions};
 use crate::indexer::stores::{self, FolderReport, Retention};
 use crate::indexer::{IndexStatus, Indexing};
@@ -287,6 +287,14 @@ pub fn message_markdown(
 #[tauri::command]
 pub fn mask_secrets(text: String) -> String {
     export::outgoing(text, true)
+}
+
+/// Tokens and their estimated cost over `query`'s period by day, week or
+/// month, split by source and model, with each project's (US-35, US-36).
+/// Every session counts, whatever the list filter (D-57).
+#[tauri::command(async)]
+pub fn usage_stats(library: State<'_, Library>, query: UsageQuery) -> CommandResult<UsageStats> {
+    read_index(&library, |index| index.usage_stats(&query))
 }
 
 /// The project at `project` as its timeline's header shows it (US-26): its

@@ -51,7 +51,8 @@
 }
 
 .pane--list,
-.pane--detail {
+.pane--detail,
+.pane--stats {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -160,4 +161,13 @@
   color: var(--color-warning-text);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+}
+
+/* Stats take the list's place and the detail pane's (D-109). */
+.pane--stats {
+  grid-column: 3 / -1;
+}
+
+.shell__panes[data-sidebar="collapsed"] .pane--stats {
+  grid-column: 1 / -1;
 }

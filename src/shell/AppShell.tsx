@@ -16,6 +16,7 @@ import { SessionList } from "../library/SessionList";
 import { type Collection, collectionChips } from "../library/collection";
 import { ProjectTimeline } from "../library/ProjectTimeline";
 import { Sidebar } from "../library/Sidebar";
+import { Stats } from "../stats/Stats";
 import { IconButton } from "../ui/Button";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SettingsIcon, SidebarIcon } from "../ui/icons";
@@ -80,6 +81,8 @@ export function AppShell() {
   const [project, setProject] = useState<number | null>(null);
   // Starred or a tag, chosen in the sidebar instead of a project.
   const [collection, setCollection] = useState<Collection | null>(null);
+  // The stats screen, opened from the sidebar into the main area (D-109).
+  const [statsOpen, setStatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The session the person asked to remove, while they confirm (US-38).
   const [removing, setRemoving] = useState<SessionRow | null>(null);
@@ -110,6 +113,8 @@ export function AppShell() {
   const search = useSearch(text, filter, order, chipFilters, includeTools);
   const hits = listedHits(search);
   const searching = text.trim() !== "";
+  // A search shows its hits in the list, so it puts the stats away.
+  const showStats = statsOpen && !searching;
   const indexing = useIndexRunning();
   // Each new answer starts at its best hit.
   const answer = search.status === "done" ? search.results : null;
@@ -282,12 +287,16 @@ export function AppShell() {
               onSelectProject={(chosen) => {
                 setProject(chosen);
                 setCollection(null);
+                setStatsOpen(false);
               }}
               collection={collection}
               onSelectCollection={(chosen) => {
                 setCollection(chosen);
                 setProject(null);
+                setStatsOpen(false);
               }}
+              statsOpen={showStats}
+              onOpenStats={() => setStatsOpen(true)}
               onExclude={setExcluding}
             />
           </nav>
@@ -301,87 +310,95 @@ export function AppShell() {
             />
           )}
 
-          <section
-            className="pane pane--list"
-            aria-label={searching ? "Search results" : "Sessions"}
-          >
-            {searching ? (
-              <SearchPane
-                query={text}
-                filter={filter}
-                order={order}
-                onOrderChange={setOrder}
-                includeTools={includeTools}
-                onIncludeToolsChange={setIncludeTools}
-                state={search}
-                hits={hits}
-                chips={chips}
-                partial={indexing}
-                active={activeHit}
-                onOpen={(entry) => {
-                  setActiveHit(entry.index);
-                  openHit(entry);
-                }}
-              />
-            ) : (
-              <>
-                <IndexProgress />
-                {project === null ? (
-                  <SessionList
+          {showStats ? (
+            <section className="pane pane--stats" aria-label="Stats">
+              <Stats />
+            </section>
+          ) : (
+            <>
+              <section
+                className="pane pane--list"
+                aria-label={searching ? "Search results" : "Sessions"}
+              >
+                {searching ? (
+                  <SearchPane
+                    query={text}
                     filter={filter}
-                    onFilterChange={setFilter}
-                    project={project}
-                    chips={listChips}
-                    selected={selected && sessionKey(selected.row)}
-                    onSelect={select}
-                    onRemove={setRemoving}
+                    order={order}
+                    onOrderChange={setOrder}
+                    includeTools={includeTools}
+                    onIncludeToolsChange={setIncludeTools}
+                    state={search}
+                    hits={hits}
+                    chips={chips}
+                    partial={indexing}
+                    active={activeHit}
+                    onOpen={(entry) => {
+                      setActiveHit(entry.index);
+                      openHit(entry);
+                    }}
                   />
                 ) : (
-                  // A project shows as one timeline (US-26); its branch
-                  // filter starts over for each project.
-                  <ProjectTimeline
-                    key={project}
-                    project={project}
-                    filter={filter}
-                    onFilterChange={setFilter}
-                    chips={chips}
-                    selected={selected && sessionKey(selected.row)}
-                    onSelect={select}
+                  <>
+                    <IndexProgress />
+                    {project === null ? (
+                      <SessionList
+                        filter={filter}
+                        onFilterChange={setFilter}
+                        project={project}
+                        chips={listChips}
+                        selected={selected && sessionKey(selected.row)}
+                        onSelect={select}
+                        onRemove={setRemoving}
+                      />
+                    ) : (
+                      // A project shows as one timeline (US-26); its branch
+                      // filter starts over for each project.
+                      <ProjectTimeline
+                        key={project}
+                        project={project}
+                        filter={filter}
+                        onFilterChange={setFilter}
+                        chips={chips}
+                        selected={selected && sessionKey(selected.row)}
+                        onSelect={select}
+                      />
+                    )}
+                  </>
+                )}
+              </section>
+              <PaneDivider
+                label="Resize session list"
+                width={layout.list}
+                min={LIST.min}
+                max={LIST.max}
+                onResize={(width) => resizePane("list", width)}
+              />
+
+              <section
+                className="pane pane--detail"
+                aria-label="Transcript"
+                // An open transcript's messages take focus instead.
+                tabIndex={selected ? undefined : 0}
+              >
+                {selected ? (
+                  <Transcript
+                    key={sessionKey(selected.row)}
+                    source={selected.row.source}
+                    id={selected.row.id}
+                    openedAt={selected.at}
+                    onRemove={() => setRemoving(selected.row)}
+                    target={target}
+                  />
+                ) : (
+                  <EmptyState
+                    title="No session open"
+                    description="Choose a session to read its transcript."
                   />
                 )}
-              </>
-            )}
-          </section>
-          <PaneDivider
-            label="Resize session list"
-            width={layout.list}
-            min={LIST.min}
-            max={LIST.max}
-            onResize={(width) => resizePane("list", width)}
-          />
-
-          <section
-            className="pane pane--detail"
-            aria-label="Transcript"
-            // An open transcript's messages take focus instead.
-            tabIndex={selected ? undefined : 0}
-          >
-            {selected ? (
-              <Transcript
-                key={sessionKey(selected.row)}
-                source={selected.row.source}
-                id={selected.row.id}
-                openedAt={selected.at}
-                onRemove={() => setRemoving(selected.row)}
-                target={target}
-              />
-            ) : (
-              <EmptyState
-                title="No session open"
-                description="Choose a session to read its transcript."
-              />
-            )}
-          </section>
+              </section>
+            </>
+          )}
         </div>
         {excluding && (
           <ExcludeProjectDialog

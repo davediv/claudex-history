@@ -22,6 +22,9 @@ type SidebarProps = {
   /** The collection the list is narrowed to, if any. */
   collection?: Collection | null;
   onSelectCollection?: (collection: Collection) => void;
+  /** Whether the stats screen is open in the main area (D-109). */
+  statsOpen?: boolean;
+  onOpenStats?: () => void;
   /**
    * Asks to keep a project out of the app, from its entry's context menu
    * (US-39).
@@ -59,6 +62,8 @@ export function Sidebar({
   onSelectProject,
   collection = null,
   onSelectCollection,
+  statsOpen = false,
+  onOpenStats,
   onExclude,
 }: SidebarProps) {
   const revision = indexRevision(useIndexStatus());
@@ -86,7 +91,7 @@ export function Sidebar({
           <SidebarItem
             label="All"
             count={list?.all}
-            current={project === null && collection === null}
+            current={!statsOpen && project === null && collection === null}
             onSelect={() => onSelectProject(null)}
           />
         </li>
@@ -94,12 +99,16 @@ export function Sidebar({
           <SidebarItem
             label="Starred"
             count={counts?.starred}
-            current={collection?.kind === "starred"}
+            current={!statsOpen && collection?.kind === "starred"}
             onSelect={() => onSelectCollection?.({ kind: "starred" })}
           />
         </li>
         <li>
-          <SidebarItem label="Stats" />
+          <SidebarItem
+            label="Stats"
+            current={statsOpen}
+            onSelect={onOpenStats}
+          />
         </li>
       </ul>
       <h2 className="sidebar__heading" id="sidebar-projects">
@@ -113,7 +122,7 @@ export function Sidebar({
                 label={entry.name}
                 count={entry.sessions}
                 title={[entry.root, entry.remote].filter(Boolean).join("\n")}
-                current={project === entry.id}
+                current={!statsOpen && project === entry.id}
                 onSelect={() => onSelectProject(entry.id)}
                 onMenu={
                   onExclude &&
@@ -139,6 +148,7 @@ export function Sidebar({
                 label={`#${tag.name}`}
                 count={tag.sessions}
                 current={
+                  !statsOpen &&
                   collection?.kind === "tag" &&
                   collection.tag.toLowerCase() === tag.name.toLowerCase()
                 }

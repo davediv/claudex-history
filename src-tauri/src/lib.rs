@@ -134,6 +134,7 @@ pub fn run() {
             bridge::message_markdown,
             bridge::mask_secrets,
             bridge::project_timeline,
+            bridge::usage_stats,
             bridge::set_starred,
             bridge::add_tag,
             bridge::remove_tag,

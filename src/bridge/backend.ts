@@ -26,6 +26,8 @@ import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { SuggestKind } from "./generated/SuggestKind";
 import type { TranscriptPage } from "./generated/TranscriptPage";
+import type { UsageQuery } from "./generated/UsageQuery";
+import type { UsageStats } from "./generated/UsageStats";
 
 /** The name of each event the core sends. */
 export type EventName = CoreEvent["event"];
@@ -174,6 +176,13 @@ export interface Backend {
    * copies; the message it came from is unchanged.
    */
   maskSecrets(text: string): Promise<string>;
+
+  /**
+   * Tokens and their estimated cost over `query`'s period by day, week or
+   * month, split by source and model, with each project's. Every session
+   * counts, whatever the list filter.
+   */
+  usageStats(query: UsageQuery): Promise<UsageStats>;
 
   /**
    * The project at `project` as its timeline's header shows it: its counts
@@ -378,6 +387,7 @@ export const COMMANDS: Record<Command, string> = {
   messageMarkdown: "message_markdown",
   maskSecrets: "mask_secrets",
   projectTimeline: "project_timeline",
+  usageStats: "usage_stats",
   setStarred: "set_starred",
   addTag: "add_tag",
   removeTag: "remove_tag",

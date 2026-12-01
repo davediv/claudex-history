@@ -566,3 +566,23 @@ fn usage_stats_cross_the_bridge_in_camel_case_with_local_days() {
         })
     );
 }
+
+#[test]
+fn the_stats_command_serves_the_usage_of_every_session() {
+    use tauri::Manager;
+    let (_corpus, _data, index) = crate::test_support::indexed_corpus();
+    let app = crate::test_support::mock_app();
+    app.manage(crate::db::Library::Open(std::sync::Mutex::new(index)));
+    let stats = crate::bridge::usage_stats(
+        app.state(),
+        UsageQuery {
+            bucket: Bucket::Month,
+            from: None,
+            to: None,
+        },
+    )
+    .unwrap();
+    // Every session of the corpus, Headless and Subagent ones included.
+    assert_eq!(stats.summary.spend.tokens.total(), 678_813);
+    assert_eq!(stats.summary.unpriced_models, ["fixture-unpriced-model"]);
+}

@@ -4,6 +4,11 @@
 // estimates.
 
 import PRICES from "../../src-tauri/src/model/prices.json";
+import { bucketStart, dayOf } from "../stats/period";
+import type { Message } from "./generated/Message";
+import type { Session } from "./generated/Session";
+import type { UsageQuery } from "./generated/UsageQuery";
+import type { UsageStats } from "./generated/UsageStats";
 import type { ModelSpend } from "./generated/ModelSpend";
 import type { Source } from "./generated/Source";
 import type { SourceSpend } from "./generated/SourceSpend";
@@ -115,5 +120,136 @@ export function summarise(entries: readonly UsageEntry[]): UsageSummary {
           totalTokens(entry.spend.tokens) > 0,
       )
       .map((entry) => entry.model as string),
+  };
+}
+
+/** The usage the mock's stats add up, and where each session belongs. */
+export type UsageCorpus = {
+  /** Every session that counts, subagents included. */
+  sessions: readonly Session[];
+  /** Each session's messages, by `<source>:<id>`. */
+  messages: (session: Session) => readonly Message[];
+  /** The project a session is in. */
+  projectOf: (session: Session) => number | null;
+  projectName: (id: number) => string | null;
+};
+
+/** A quarter hour, in milliseconds: the stretch the core dates usage by. */
+const QUARTER_HOUR = 15 * 60 * 1000;
+
+type Dated = UsageEntry & { session: string; time: number | null };
+
+/** `time`'s local day, as YYYY-MM-DD. */
+function localDay(time: number): string {
+  return dayOf(new Date(time));
+}
+
+/**
+ * The usage of `corpus`'s sessions, dated as the core dates it: what each
+ * message carries at its quarter hour, and what the session records beyond
+ * that at its last activity.
+ */
+function gather(corpus: UsageCorpus): Dated[] {
+  const entries: Dated[] = [];
+  for (const session of corpus.sessions) {
+    const key = `${session.source}:${session.id}`;
+    const last = session.lastActive ? Date.parse(session.lastActive) : null;
+    const carried = new Map<string | null, TokenCounts>();
+    for (const message of corpus.messages(session)) {
+      const usage = message.usage;
+      if (!usage || totalTokens(usage.tokens) === 0) continue;
+      const time = message.time
+        ? Math.floor(Date.parse(message.time) / QUARTER_HOUR) * QUARTER_HOUR
+        : last;
+      carried.set(
+        usage.model,
+        add(carried.get(usage.model) ?? NO_TOKENS, usage.tokens),
+      );
+      entries.push({
+        session: key,
+        source: session.source,
+        model: usage.model,
+        tokens: usage.tokens,
+        time,
+      });
+    }
+    for (const usage of session.usage) {
+      const on = carried.get(usage.model) ?? NO_TOKENS;
+      const rest: TokenCounts = {
+        input: Math.max(0, usage.tokens.input - on.input),
+        cacheRead: Math.max(0, usage.tokens.cacheRead - on.cacheRead),
+        cacheWrite: Math.max(0, usage.tokens.cacheWrite - on.cacheWrite),
+        output: Math.max(0, usage.tokens.output - on.output),
+        reasoning: Math.max(0, usage.tokens.reasoning - on.reasoning),
+      };
+      if (totalTokens(rest) + rest.reasoning === 0) continue;
+      entries.push({
+        session: key,
+        source: session.source,
+        model: usage.model,
+        tokens: rest,
+        time: last,
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Usage over `query`'s period, by day, week or month, with the period's
+ * totals and each project's, as the core's stats command answers it.
+ */
+export function mockUsageStats(
+  query: UsageQuery,
+  corpus: UsageCorpus,
+): UsageStats {
+  const projectBySession = new Map(
+    corpus.sessions.map((session) => [
+      `${session.source}:${session.id}`,
+      corpus.projectOf(session),
+    ]),
+  );
+  const holds = (day: string | null) =>
+    day === null
+      ? query.from === null && query.to === null
+      : (query.from === null || day >= query.from) &&
+        (query.to === null || day <= query.to);
+  const kept = gather(corpus).filter((entry) =>
+    holds(entry.time === null ? null : localDay(entry.time)),
+  );
+
+  const points = new Map<string, Dated[]>();
+  const projects = new Map<number | null, Dated[]>();
+  for (const entry of kept) {
+    if (entry.time !== null) {
+      const start = bucketStart(query.bucket, localDay(entry.time));
+      points.set(start, [...(points.get(start) ?? []), entry]);
+    }
+    const project = projectBySession.get(entry.session) ?? null;
+    projects.set(project, [...(projects.get(project) ?? []), entry]);
+  }
+
+  return {
+    bucket: query.bucket,
+    summary: summarise(kept),
+    points: [...points.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([start, entries]) => {
+        const { spend, sources, models } = summarise(entries);
+        return { start, spend, sources, models };
+      }),
+    projects: [...projects.entries()]
+      .map(([id, entries]) => ({
+        id,
+        name: id === null ? null : corpus.projectName(id),
+        sessions: new Set(entries.map((entry) => entry.session)).size,
+        spend: spendOf(entries),
+      }))
+      .sort(
+        (a, b) =>
+          totalTokens(b.spend.tokens) - totalTokens(a.spend.tokens) ||
+          (a.name ?? "").localeCompare(b.name ?? "") ||
+          (a.id ?? -1) - (b.id ?? -1),
+      ),
   };
 }

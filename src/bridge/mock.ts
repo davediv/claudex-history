@@ -29,7 +29,7 @@ import { resumeBlocked } from "../resume/resume";
 import { occurrences, outputOf, searchable } from "./messages";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
-import { summarise } from "./mock-usage";
+import { mockUsageStats, summarise } from "./mock-usage";
 import { holdsChips, mockSearch, NO_CHIPS } from "./mock-search";
 import { sessionKey } from "./keys";
 import data from "./mock-data.json";
@@ -468,6 +468,32 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         readProblem: null,
         ...marksOf(key),
       });
+    },
+
+    async usageStats(query) {
+      const gone = (session: Session): boolean => {
+        const key = sessionKey(session);
+        if (removed.some((entry) => sessionKey(entry) === key)) return true;
+        const project = projectOf(session);
+        if (excluded.some((entry) => entry.id === project)) return true;
+        const parent = session.subagent?.parentId;
+        const above =
+          parent &&
+          sessions().find(
+            (each) => each.source === session.source && each.id === parent,
+          );
+        return above ? gone(above) : false;
+      };
+      return respond(
+        "usageStats",
+        mockUsageStats(query, {
+          sessions: sessions().filter((session) => !gone(session)),
+          messages: (session) => transcripts()[sessionKey(session)] ?? [],
+          projectOf,
+          projectName: (id) =>
+            allProjects().find((project) => project.id === id)?.name ?? null,
+        }),
+      );
     },
 
     async projectTimeline(filter, id) {

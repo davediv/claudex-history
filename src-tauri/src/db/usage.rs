@@ -35,6 +35,7 @@ const QUARTER_HOUR_MS: i64 = 15 * 60 * 1000;
 
 /// How usage over time is split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Bucket {
     /// By local day.
@@ -63,6 +64,7 @@ impl Bucket {
 /// What the stats screen asks for: usage by day, week or month over a
 /// period of local days.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageQuery {
     /// How usage over time is split.
@@ -155,6 +157,7 @@ pub struct UsageSummary {
 
 /// One day, week or month of usage.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct UsagePoint {
     /// Its first local day.
@@ -169,6 +172,7 @@ pub struct UsagePoint {
 
 /// One project's usage over a period (US-36).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSpend {
     /// The project's row; `None` for the sessions in no project.
@@ -183,6 +187,7 @@ pub struct ProjectSpend {
 
 /// Usage over a period, as the stats screen shows it (US-35, US-36).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageStats {
     /// How `points` split the period.

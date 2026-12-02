@@ -31,6 +31,7 @@ import { sameTag, TAG_MAX_CHARS, tagKey, tagName } from "../tags/names";
 import { knownSource, sourceName } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
 import { messageText } from "./mock-copy";
+import { mockDiagnostics } from "./mock-diagnostics";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
 import {
@@ -889,6 +890,23 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
 
     storage: () => respond("storage", storage()),
+
+    diagnostics: () =>
+      respond(
+        "diagnostics",
+        mockDiagnostics({
+          version: "0.1.0-mock",
+          stores: status.stores,
+          sessions: sessions().filter(
+            (session) =>
+              !removed.some(
+                (entry) => sessionKey(entry) === sessionKey(session),
+              ),
+          ),
+          transcripts: transcripts(),
+          storage: storage(),
+        }),
+      ),
 
     async purgeArchive() {
       await respond("purgeArchive", undefined);

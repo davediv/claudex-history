@@ -299,6 +299,15 @@ export interface Backend {
   storage(): Promise<Storage>;
 
   /**
+   * Diagnostics for a bug report, as text to paste (US-44, D-96): the app's,
+   * macOS's and the sources' CLI versions, the machine's architecture, the
+   * stores and sessions by source and kind, the records not recognised by
+   * CLI version, and the space the index and the archive take. It holds no
+   * message, title, project name or folder path.
+   */
+  diagnostics(): Promise<string>;
+
+  /**
    * Purges the archive: turns it off, takes the sessions only it kept out of
    * the library, deletes every copy, and returns the space taken after.
    */
@@ -457,6 +466,7 @@ export const COMMANDS: Record<Command, string> = {
   saveSessionMarkdown: "save_session_markdown",
   rebuildIndex: "rebuild_index",
   storage: "storage",
+  diagnostics: "diagnostics",
   purgeArchive: "purge_archive",
   vendorRetention: "vendor_retention",
   pickFolder: "pick_folder",

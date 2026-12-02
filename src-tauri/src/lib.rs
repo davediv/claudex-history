@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod bridge;
 pub mod db;
+pub mod diagnostics;
 pub mod export;
 pub mod indexer;
 pub mod model;
@@ -158,6 +159,7 @@ pub fn run() {
             bridge::hotkey_problem,
             bridge::rebuild_index,
             bridge::storage,
+            bridge::diagnostics,
             bridge::purge_archive,
             bridge::vendor_retention,
             bridge::pick_folder,

@@ -224,6 +224,11 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
             .collect();
         assert_eq!(session.folders, folders, "{key}");
         assert_eq!(session.branch.as_deref(), want["branch"].as_str(), "{key}");
+        assert_eq!(
+            serde_json::to_value(&session.cli_versions).unwrap(),
+            want["cliVersions"],
+            "{key} CLI versions"
+        );
 
         // Messages.
         let messages = counted(&got);

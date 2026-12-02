@@ -58,6 +58,12 @@ remote: string | null,
  */
 models: Array<string>, 
 /**
+ * Every version of the source's CLI that wrote it, as its records name
+ * them, in the order first seen: a resumed session may span several.
+ * Diagnostics report them (US-44, D-96).
+ */
+cliVersions: Array<string>, 
+/**
  * When its first record was written.
  */
 started: string | null, 

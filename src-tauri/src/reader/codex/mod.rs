@@ -72,6 +72,12 @@ impl Reader for CodexReader {
         super::CODEX.tool
     }
 
+    /// 2: records the versions of the CLI that wrote each session
+    /// (FEAT-P5-003).
+    fn version(&self) -> u32 {
+        2
+    }
+
     /// Whether `folder` holds a rollout: under `sessions/` or
     /// `archived_sessions/` for a store, anywhere within it otherwise.
     fn recognises(&self, folder: &Path) -> Result<bool, ReadError> {

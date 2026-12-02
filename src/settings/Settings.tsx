@@ -12,6 +12,7 @@ import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { ArchiveSection } from "./ArchiveSection";
+import { DiagnosticsSection } from "./DiagnosticsSection";
 import { FoldersSection } from "./FoldersSection";
 import { HotkeySetting } from "./HotkeySetting";
 import { SettingRow, SettingsSection } from "./parts";
@@ -204,8 +205,10 @@ function RebuildRow() {
 }
 
 /**
- * The settings screen (US-43), over the main window: each feature adds its
- * section here. Esc closes it and focus goes back to where it was.
+ * The settings screen (US-43), over the main window: theme; login, hotkey
+ * and terminal; stores and extra folders; pausing and rebuilding the index;
+ * the archive; excluded projects and removed sessions; updates; and copying
+ * diagnostics. Esc closes it and focus goes back to where it was.
  */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
@@ -247,6 +250,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <ArchiveSection />
           <PrivacySection />
           <UpdatesSection />
+          <DiagnosticsSection />
         </div>
       </div>
     </div>

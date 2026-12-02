@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import {
   createMockBackend,
   DEFAULT_SETTINGS,
   type MockBackend,
+  mockData,
 } from "../bridge/mock";
 import { cachedTheme } from "./theme";
 import { renderShell } from "../test/shell";
@@ -209,5 +210,131 @@ describe("the settings screen", () => {
       await screen.findByText("The library database failed."),
     ).toBeTruthy();
     expect(theme()).toBe("dark");
+  });
+});
+
+/** The settings screen with a session removed and a project excluded, so
+ * each of Privacy's lists holds one. */
+async function openFullSettings() {
+  const backend = renderWith();
+  const [row] = mockData.library;
+  const [project] = mockData.projects;
+  if (!row || !project) throw new Error("the mock corpus has sessions");
+  await backend.removeSession(row.source, row.id);
+  await backend.excludeProject(project.id);
+  const dialog = await openSettings();
+  // Every control is ready once the settings have loaded.
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("switch", { name: "Paused" }) as HTMLInputElement)
+        .disabled,
+    ).toBe(false),
+  );
+  await within(dialog).findByRole("button", { name: /^Restore / });
+  await within(dialog).findByRole("button", { name: /^Include / });
+  await waitFor(() =>
+    expect(within(dialog).queryByText("Measuring…")).toBeNull(),
+  );
+  return { backend, dialog: within(dialog), element: dialog };
+}
+
+/** The controls in `root` a Tab can stop on: each radio group once. */
+function tabStops(root: HTMLElement): HTMLElement[] {
+  return [
+    ...root.querySelectorAll<HTMLElement>("button, input, [tabindex]"),
+  ].filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !(element as HTMLButtonElement).disabled &&
+      element !== root,
+  );
+}
+
+describe("the settings screen's controls", () => {
+  it("holds every control the PRD lists for settings (US-43)", async () => {
+    const { dialog } = await openFullSettings();
+    const section = (name: string) =>
+      within(dialog.getByRole("region", { name }));
+
+    // Theme.
+    section("Appearance").getByRole("radiogroup", { name: "Theme" });
+    // Hotkey, launch at login, and the terminal for Resume.
+    const general = section("General");
+    general.getByRole("switch", { name: "Open at login" });
+    general.getByLabelText("Current hotkey");
+    general.getByRole("button", { name: "Change…" });
+    general.getByRole("radiogroup", { name: "Terminal" });
+    // Stores and extra folders.
+    const folders = section("Folders");
+    folders.getByRole("list", { name: "Stores found" });
+    folders.getByRole("button", { name: "Add folder…" });
+    // Pause indexing and Rebuild index.
+    const indexing = section("Indexing");
+    indexing.getByRole("switch", { name: "Paused" });
+    indexing.getByRole("button", { name: "Rebuild index" });
+    // The archive switch, its sizes and purge.
+    const archive = section("Archive");
+    archive.getByRole("switch", { name: "On" });
+    archive.getByText("Space used");
+    archive.getByRole("button", { name: "Purge archive…" });
+    // Removed sessions and excluded projects.
+    const privacy = section("Privacy");
+    within(privacy.getByRole("list", { name: "Removed sessions" })).getByRole(
+      "button",
+      { name: /^Restore / },
+    );
+    within(privacy.getByRole("list", { name: "Excluded projects" })).getByRole(
+      "button",
+      { name: /^Include / },
+    );
+    // The update check.
+    const updates = section("Updates");
+    updates.getByRole("switch", { name: "Automatically" });
+    updates.getByRole("button", { name: "Check now" });
+    // Copy diagnostics.
+    section("Diagnostics").getByRole("button", { name: "Copy diagnostics" });
+  });
+
+  it("reaches every control by Tab alone, and operates them by key", async () => {
+    const user = userEvent.setup();
+    const { backend, dialog, element } = await openFullSettings();
+    const stops = tabStops(element);
+    expect(stops.length).toBeGreaterThan(15);
+
+    // Tab goes round every stop and comes back to the first.
+    const reached = new Set<Element>();
+    for (let step = 0; step < stops.length * 2; step++) {
+      await user.tab();
+      const focused = document.activeElement;
+      expect(element.contains(focused)).toBe(true);
+      if (focused) reached.add(focused);
+    }
+    const missed = stops.filter((stop) => !reached.has(stop));
+    expect(
+      missed.map((stop) => stop.getAttribute("aria-label") ?? stop.textContent),
+    ).toEqual([]);
+
+    // The theme by arrow key, a switch by Space, a button by Enter.
+    const focusOn = async (target: HTMLElement) => {
+      for (let step = 0; step < stops.length * 2; step++) {
+        if (document.activeElement === target) return;
+        await user.tab();
+      }
+      throw new Error("Tab never reached it");
+    };
+    await focusOn(dialog.getByRole("radio", { name: "Dark" }));
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(theme()).toBe("light"));
+    await focusOn(dialog.getByRole("switch", { name: "Automatically" }));
+    await user.keyboard(" ");
+    await expect(backend.settings()).resolves.toMatchObject({
+      updateCheck: false,
+    });
+    await focusOn(dialog.getByRole("button", { name: "Copy diagnostics" }));
+    await user.keyboard("{Enter}");
+    await dialog.findByText(/Diagnostics copied/);
+    await expect(navigator.clipboard.readText()).resolves.toContain(
+      "Claudex History diagnostics",
+    );
   });
 });

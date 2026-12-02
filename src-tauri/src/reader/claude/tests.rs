@@ -181,6 +181,11 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
             figure["branch"].as_str(),
             "{key} branch"
         );
+        assert_eq!(
+            json!(session.cli_versions),
+            figure["cliVersions"],
+            "{key} CLI versions"
+        );
         let link = session.subagent.as_ref();
         assert_eq!(
             link.map(|link| link.parent_id.as_str()),

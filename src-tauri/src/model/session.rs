@@ -105,6 +105,10 @@ pub struct Session {
     pub remote: Option<String>,
     /// Every model it used, in the order first seen.
     pub models: Vec<String>,
+    /// Every version of the source's CLI that wrote it, as its records name
+    /// them, in the order first seen: a resumed session may span several.
+    /// Diagnostics report them (US-44, D-96).
+    pub cli_versions: Vec<String>,
     /// When its first record was written.
     pub started: Option<Timestamp>,
     /// When its last record was written.
@@ -127,6 +131,7 @@ impl Session {
             branch: None,
             remote: None,
             models: Vec::new(),
+            cli_versions: Vec::new(),
             started: None,
             last_active: None,
             usage: Vec::new(),
@@ -153,6 +158,14 @@ impl Session {
     pub fn see_model(&mut self, model: &str) {
         if !self.models.iter().any(|seen| seen == model) {
             self.models.push(model.to_owned());
+        }
+    }
+
+    /// Records a version of the source's CLI that wrote the session, listing
+    /// each once.
+    pub fn see_cli_version(&mut self, version: &str) {
+        if !version.is_empty() && !self.cli_versions.iter().any(|seen| seen == version) {
+            self.cli_versions.push(version.to_owned());
         }
     }
 
@@ -201,8 +214,8 @@ impl Session {
 
     /// Folds in what a later read of the same session found: its kind and
     /// subagent link as now known, the latest titles, the first prompt,
-    /// starting folder, branch and remote seen earliest, every folder and model, the
-    /// widest span of time, and the sum of the usage.
+    /// starting folder, branch and remote seen earliest, every folder, model
+    /// and CLI version, the widest span of time, and the sum of the usage.
     pub fn merge(&mut self, later: Session) {
         debug_assert!(
             self.source == later.source && self.id == later.id,
@@ -218,6 +231,9 @@ impl Session {
         self.remote = self.remote.take().or(later.remote);
         for model in &later.models {
             self.see_model(model);
+        }
+        for version in &later.cli_versions {
+            self.see_cli_version(version);
         }
         for time in later.started.into_iter().chain(later.last_active) {
             self.see_time(time);
@@ -315,6 +331,7 @@ mod tests {
         first.see_time(at("10:00:00"));
         first.see_time(at("10:05:00"));
         first.add_usage(&usage("model-a", 100, 20));
+        first.see_cli_version("2.1.284");
 
         let mut later = Session::new(TEST, "s1", SessionKind::Mine);
         later.titles.custom = Some("Login loop".into());
@@ -324,6 +341,9 @@ mod tests {
         later.see_time(at("10:10:00"));
         later.add_usage(&usage("model-a", 5, 1));
         later.add_usage(&usage("model-b", 7, 3));
+        later.see_cli_version("2.1.284");
+        later.see_cli_version("2.1.332");
+        later.see_cli_version("");
 
         first.merge(later);
 
@@ -341,6 +361,7 @@ mod tests {
             "the branch it started on"
         );
         assert_eq!(first.models, ["model-a", "model-b"]);
+        assert_eq!(first.cli_versions, ["2.1.284", "2.1.332"], "each once");
         assert_eq!(first.started, Some(at("10:00:00")));
         assert_eq!(first.last_active, Some(at("10:10:00")));
         assert_eq!(
@@ -381,6 +402,7 @@ mod tests {
         session.see_time(at("10:00:00"));
         session.see_time(at("10:05:00"));
         session.add_usage(&usage("model-a", 10, 5));
+        session.see_cli_version("2.1.332");
 
         let json = serde_json::to_value(&session).unwrap();
         assert_eq!(
@@ -402,6 +424,7 @@ mod tests {
                 "branch": "main",
                 "remote": null,
                 "models": ["model-a"],
+                "cliVersions": ["2.1.332"],
                 "started": "2026-11-29T10:00:00Z",
                 "lastActive": "2026-11-29T10:05:00Z",
                 "usage": [{

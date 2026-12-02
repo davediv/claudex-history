@@ -66,6 +66,8 @@ pub(super) struct Envelope {
     pub git_branch: Option<String>,
     /// What started the process that wrote it (D-74).
     pub entrypoint: Option<String>,
+    /// The version of Claude Code that wrote it.
+    pub version: Option<String>,
 }
 
 /// The two fields the start of a file is read for, when a read begins part

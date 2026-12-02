@@ -847,6 +847,28 @@ fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<St
     })
 }
 
+/// Diagnostics for a bug report (US-44, D-96): the app's, macOS's and the
+/// CLIs' versions, and counts of stores, sessions and unrecognised records,
+/// and the space the app takes. None of the person's conversations, titles,
+/// projects or folders; the interface copies it to the clipboard.
+#[tauri::command(async)]
+pub fn diagnostics<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, Library>,
+    indexing: State<'_, Indexing>,
+    data_dir: State<'_, DataDir>,
+) -> CommandResult<String> {
+    let system = crate::diagnostics::System::current(&app.package_info().version.to_string());
+    let sessions = read_index(&library, Index::session_tallies)?;
+    let storage = storage_in(&library, &data_dir.0)?;
+    Ok(crate::diagnostics::report(
+        &system,
+        &indexing.status().stores,
+        &sessions,
+        &storage,
+    ))
+}
+
 /// The space the archive, by source, and the index take, and how many
 /// sessions only the archive keeps (US-23, D-86).
 #[tauri::command(async)]

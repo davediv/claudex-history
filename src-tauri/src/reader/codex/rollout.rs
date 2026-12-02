@@ -190,6 +190,9 @@ impl Rollout {
                     if let Some(folder) = str_at(meta, "cwd") {
                         self.session.see_folder(folder);
                     }
+                    if let Some(version) = str_at(meta, "cli_version") {
+                        self.session.see_cli_version(version);
+                    }
                     let git = meta.get("git");
                     self.session.branch =
                         git.and_then(|git| str_at(git, "branch")).map(str::to_owned);

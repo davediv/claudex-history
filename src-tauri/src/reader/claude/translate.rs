@@ -146,6 +146,9 @@ impl<'a> Translator<'a> {
         if let Some(cwd) = envelope.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
             self.session.see_folder(cwd);
         }
+        if let Some(version) = envelope.version.as_deref() {
+            self.session.see_cli_version(version);
+        }
         if self.first.is_none() && envelope.entrypoint.is_some() {
             self.first = Some(Head {
                 entrypoint: envelope.entrypoint.clone(),

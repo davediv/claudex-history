@@ -62,6 +62,7 @@ export function createTauriBackend(): Backend {
       call("saveSessionMarkdown", { source, id, options }),
     rebuildIndex: () => call("rebuildIndex"),
     storage: () => call("storage"),
+    diagnostics: () => call("diagnostics"),
     purgeArchive: () => call("purgeArchive"),
     vendorRetention: () => call("vendorRetention"),
     pickFolder: () => call("pickFolder"),

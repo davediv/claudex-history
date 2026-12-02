@@ -88,6 +88,12 @@ impl Reader for ClaudeReader {
         super::CLAUDE_CODE.tool
     }
 
+    /// 2: records the versions of the CLI that wrote each session
+    /// (FEAT-P5-003).
+    fn version(&self) -> u32 {
+        2
+    }
+
     /// Whether `folder` holds a Claude Code transcript, as a store or as an
     /// extra folder (D-67); `false` when it does not exist.
     fn recognises(&self, folder: &Path) -> Result<bool, ReadError> {

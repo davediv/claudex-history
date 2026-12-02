@@ -64,6 +64,9 @@
       "models": [
         "gpt-5.3-codex"
       ],
+      "cliVersions": [
+        "0.172.0"
+      ],
       "started": "2026-11-26T12:00:03.137Z",
       "lastActive": "2026-11-26T12:01:53.932Z",
       "usage": [
@@ -103,6 +106,9 @@
       "remote": "https://example.com/fixtures/quartz-app.git",
       "models": [
         "gpt-5.1-codex-mini"
+      ],
+      "cliVersions": [
+        "0.172.0"
       ],
       "started": "2026-11-24T12:15:03.137Z",
       "lastActive": "2026-11-24T12:15:43.918Z",
@@ -144,6 +150,9 @@
       "models": [
         "gpt-5.3-codex"
       ],
+      "cliVersions": [
+        "0.172.0"
+      ],
       "started": "2026-11-24T12:13:03.137Z",
       "lastActive": "2026-11-24T12:14:09.014Z",
       "usage": [
@@ -178,6 +187,9 @@
       "models": [
         "gpt-5.3-codex",
         "gpt-5.1-codex"
+      ],
+      "cliVersions": [
+        "0.172.0"
       ],
       "started": "2026-11-24T12:10:03.137Z",
       "lastActive": "2026-11-24T12:12:43.124Z",
@@ -223,6 +235,9 @@
       "models": [
         "claude-opus-4-5-20251101"
       ],
+      "cliVersions": [
+        "2.1.332"
+      ],
       "started": "2026-11-24T12:00:08.274Z",
       "lastActive": "2026-11-24T12:02:16.521Z",
       "usage": [
@@ -262,6 +277,9 @@
       "remote": null,
       "models": [
         "claude-haiku-4-5-20251001"
+      ],
+      "cliVersions": [
+        "2.1.332"
       ],
       "started": "2026-11-24T12:01:47.562Z",
       "lastActive": "2026-11-24T12:01:59.973Z",
@@ -303,6 +321,9 @@
       "models": [
         "claude-haiku-4-5-20251001"
       ],
+      "cliVersions": [
+        "2.1.332"
+      ],
       "started": "2026-11-24T12:01:14.466Z",
       "lastActive": "2026-11-24T12:01:31.014Z",
       "usage": [
@@ -336,6 +357,9 @@
       "remote": null,
       "models": [
         "claude-sonnet-4-5-20250929"
+      ],
+      "cliVersions": [
+        "2.1.332"
       ],
       "started": "2026-11-20T12:00:04.137Z",
       "lastActive": "2026-11-20T12:01:26.877Z",
@@ -371,6 +395,9 @@
       "models": [
         "claude-opus-4-5-20251101"
       ],
+      "cliVersions": [
+        "2.1.332"
+      ],
       "started": "2026-11-18T12:30:04.137Z",
       "lastActive": "2026-11-18T12:30:16.548Z",
       "usage": [
@@ -404,6 +431,10 @@
       "remote": null,
       "models": [
         "claude-sonnet-4-5-20250929"
+      ],
+      "cliVersions": [
+        "2.1.284",
+        "2.1.332"
       ],
       "started": "2026-11-18T11:00:16.548Z",
       "lastActive": "2026-11-18T12:00:16.548Z",
@@ -439,6 +470,9 @@
       "models": [
         "gpt-5.1-codex-mini"
       ],
+      "cliVersions": [
+        "0.172.0"
+      ],
       "started": "2026-11-16T12:34:03.137Z",
       "lastActive": "2026-11-16T12:34:40.781Z",
       "usage": [
@@ -472,6 +506,9 @@
       "remote": "https://example.com/fixtures/quartz-app.git",
       "models": [
         "gpt-5.3-codex"
+      ],
+      "cliVersions": [
+        "0.172.0"
       ],
       "started": "2026-11-16T12:30:03.137Z",
       "lastActive": "2026-11-16T12:31:27.836Z",
@@ -507,6 +544,9 @@
       "models": [
         "claude-sonnet-4-5-20250929"
       ],
+      "cliVersions": [
+        "2.1.284"
+      ],
       "started": "2026-11-16T12:00:04.137Z",
       "lastActive": "2026-11-16T12:00:37.233Z",
       "usage": [
@@ -540,6 +580,9 @@
       "remote": null,
       "models": [
         "claude-opus-4-5-20251101"
+      ],
+      "cliVersions": [
+        "2.1.332"
       ],
       "started": "2026-11-12T12:30:04.137Z",
       "lastActive": "2026-11-12T12:30:20.685Z",
@@ -576,6 +619,9 @@
       "models": [
         "claude-opus-4-5-20251101"
       ],
+      "cliVersions": [
+        "2.1.332"
+      ],
       "started": "2026-11-12T11:30:04.137Z",
       "lastActive": "2026-11-12T11:30:49.644Z",
       "usage": [
@@ -609,6 +655,9 @@
       "remote": null,
       "models": [
         "fixture-unpriced-model"
+      ],
+      "cliVersions": [
+        "0.172.0"
       ],
       "started": "2026-11-10T12:30:03.137Z",
       "lastActive": "2026-11-10T12:30:47.055Z",
@@ -644,6 +693,9 @@
       "models": [
         "claude-sonnet-4-5-20250929"
       ],
+      "cliVersions": [
+        "2.1.284"
+      ],
       "started": "2026-11-10T12:00:04.137Z",
       "lastActive": "2026-11-10T12:00:16.548Z",
       "usage": [
@@ -677,6 +729,9 @@
       "remote": "https://example.com/fixtures/quartz-app.git",
       "models": [
         "gpt-5.1-codex"
+      ],
+      "cliVersions": [
+        "0.104.0"
       ],
       "started": "2026-11-10T11:30:03.137Z",
       "lastActive": "2026-11-10T11:30:56.466Z",
@@ -712,6 +767,9 @@
       "models": [
         "gpt-5.1-codex"
       ],
+      "cliVersions": [
+        "0.172.0"
+      ],
       "started": "2026-11-02T12:00:03.137Z",
       "lastActive": "2026-11-02T12:00:43.918Z",
       "usage": [
@@ -746,6 +804,9 @@
       "models": [
         "claude-opus-4-5-20251101"
       ],
+      "cliVersions": [
+        "2.1.332"
+      ],
       "started": "2026-10-02T12:00:04.137Z",
       "lastActive": "2026-10-02T12:00:20.685Z",
       "usage": [
@@ -778,6 +839,7 @@
       "branch": null,
       "remote": null,
       "models": [],
+      "cliVersions": [],
       "started": "2025-09-14T12:00:00Z",
       "lastActive": "2025-09-14T12:00:00Z",
       "usage": []

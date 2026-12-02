@@ -7,6 +7,7 @@
 //! `schema/0001_base.sql` for how the two are told apart.
 
 mod content;
+mod diagnostics;
 mod find;
 mod library;
 pub mod migrations;
@@ -37,6 +38,7 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionFile};
 
+pub use diagnostics::SessionTally;
 pub use find::{FindHit, FindPart};
 pub use library::{ChipFilters, SessionFilter, SessionPage, SessionRow};
 pub use privacy::{ExcludedProject, RemovedSession};
@@ -783,9 +785,9 @@ fn upsert_session(
             "INSERT INTO sessions (
             source, session_id, kind, state, parent_session_id, spawned_by, agent_type,
             agent_description, custom_title, generated_title, first_prompt, folder, folders,
-            branch, models, started, last_active, usage, remote, agent_task
+            branch, models, started, last_active, usage, remote, agent_task, cli_versions
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-            ?19, ?20)
+            ?19, ?20, ?21)
         ON CONFLICT (source, session_id) DO UPDATE SET
             kind = excluded.kind, state = excluded.state,
             parent_session_id = excluded.parent_session_id, spawned_by = excluded.spawned_by,
@@ -795,7 +797,7 @@ fn upsert_session(
             folders = excluded.folders, branch = excluded.branch, models = excluded.models,
             started = excluded.started, last_active = excluded.last_active,
             usage = excluded.usage, remote = excluded.remote,
-            agent_task = excluded.agent_task
+            agent_task = excluded.agent_task, cli_versions = excluded.cli_versions
         RETURNING id",
         )?
         .query_row(
@@ -820,6 +822,7 @@ fn upsert_session(
                 serde_json::to_string(&session.usage)?,
                 session.remote,
                 link.and_then(|link| link.task.as_ref()),
+                serde_json::to_string(&session.cli_versions)?,
             ],
             |row| row.get(0),
         )?;
@@ -941,7 +944,7 @@ macro_rules! select_session {
             "SELECT id, source, session_id, kind, state, project_id, parent_session_id,
             spawned_by, agent_type, agent_description, custom_title, generated_title,
             first_prompt, folder, folders, branch, models, started, last_active, usage,
-            remote, agent_task
+            remote, agent_task, cli_versions
             FROM sessions ",
             $tail
         )
@@ -981,6 +984,7 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         branch: row.get(15)?,
         remote: row.get(20)?,
         models: from_json(row.get(16)?)?,
+        cli_versions: from_json(row.get(22)?)?,
         started: to_time(row.get(17)?),
         last_active: to_time(row.get(18)?),
         usage: from_json(row.get(19)?)?,

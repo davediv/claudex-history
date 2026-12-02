@@ -13,6 +13,7 @@ import { useModal } from "../ui/modal";
 import { plural } from "../ui/plural";
 import { SourceBadge } from "../ui/SourceBadge";
 import { Switch } from "../ui/Switch";
+import { ariaKeys } from "../shortcuts/registry";
 import { useAction } from "../ui/useAction";
 import "../settings/settings.css";
 import "./firstrun.css";
@@ -98,7 +99,7 @@ function FirstRun() {
         )}
         <div className="first-run__actions">
           {step > 0 && (
-            <Button aria-keyshortcuts="Escape" onClick={back}>
+            <Button aria-keyshortcuts={ariaKeys("close")} onClick={back}>
               Back
             </Button>
           )}

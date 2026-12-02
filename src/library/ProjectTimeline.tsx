@@ -22,6 +22,7 @@ import { dateOf, dayOf, formatClock, formatFull } from "../ui/time";
 import { sessionTitle } from "../ui/titles";
 import { FILTERS } from "./filters";
 import { RowActionsView } from "./RowActions";
+import { ariaKeys } from "../shortcuts/registry";
 import { groupByDay } from "./timeline";
 import { isResumeKey, useRowActions } from "./useRowActions";
 import "./timeline.css";
@@ -177,7 +178,7 @@ export function ProjectTimeline({
                       selected === sessionKey(row) ? "true" : undefined
                     }
                     aria-haspopup="menu"
-                    aria-keyshortcuts="Meta+Enter"
+                    aria-keyshortcuts={ariaKeys("resume")}
                     onClick={() => onSelect(row)}
                     onContextMenu={(event) => actions.openMenu(row, event)}
                     onKeyDown={(event) => {

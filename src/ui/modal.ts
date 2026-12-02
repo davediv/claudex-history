@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type RefObject, useEffect } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
+
 /** Every element in `root` that Tab can reach, in order. */
 function tabbable(root: HTMLElement): HTMLElement[] {
   return [
@@ -39,7 +41,7 @@ export function useModal(
   return (event) => {
     // Nothing behind a modal hears its keys.
     event.stopPropagation();
-    if (event.key === "Escape") {
+    if (isShortcut("close", event)) {
       event.preventDefault();
       onClose();
       return;

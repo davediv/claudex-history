@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { useBackend } from "../bridge";
+import { ariaKeys, isShortcut } from "../shortcuts/registry";
 import { ContextMenu } from "../ui/ContextMenu";
 import { IconButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
@@ -112,7 +113,7 @@ export function SearchBar({
   function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     if (suggestions.length > 0) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (isShortcut("searchMove", event)) {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
         setActiveSuggestion(
@@ -120,20 +121,20 @@ export function SearchBar({
         );
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if (isShortcut("searchOpen", event) || isShortcut("searchTake", event)) {
         event.preventDefault();
         choose(suggestions[activeSuggestion] ?? suggestions[0]);
         return;
       }
     }
     // Enter finishes an operator still being typed.
-    if (event.key === "Enter" && pending && take(text, true)) {
+    if (isShortcut("searchOpen", event) && pending && take(text, true)) {
       event.preventDefault();
       return;
     }
     // Backspace at the start of the field takes the last chip off.
     if (
-      event.key === "Backspace" &&
+      isShortcut("searchChipOff", event) &&
       input.selectionStart === 0 &&
       input.selectionEnd === 0 &&
       chips.length > 0
@@ -142,7 +143,7 @@ export function SearchBar({
       onChipsChange(chips.slice(0, -1));
       return;
     }
-    if (event.key === "Escape") setError(null);
+    if (isShortcut("searchClear", event)) setError(null);
     onKeyDown(event);
   }
 
@@ -172,7 +173,7 @@ export function SearchBar({
               ? "Search these sessions…"
               : "Search across everything…"
           }
-          aria-keyshortcuts="Meta+K"
+          aria-keyshortcuts={ariaKeys("focusSearch")}
           aria-controls={controls}
           aria-activedescendant={activeDescendant}
           aria-invalid={error !== null}

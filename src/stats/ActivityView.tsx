@@ -14,6 +14,7 @@ import { runRevision, useRevision } from "../shell/useIndexStatus";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
+import { isShortcut } from "../shortcuts/registry";
 import { dateOf, formatLongDay, formatMonth } from "../ui/time";
 import { type Cell, cellsOf, type Counted } from "./heatmap";
 import type { Period } from "./period";
@@ -247,6 +248,7 @@ const HeatmapGrid = memo(function HeatmapGrid({
   const { cells, labels, places, months, weeks } = layout;
 
   function onKeyDown(event: KeyboardEvent<SVGSVGElement>) {
+    if (!isShortcut("chartMove", event)) return;
     const day = dayOfEvent(event);
     const index = day === null ? undefined : places.get(day);
     if (index === undefined) return;

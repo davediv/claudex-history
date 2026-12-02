@@ -4,22 +4,31 @@
 
 import type { KeyboardEvent, MouseEvent } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
+
 /** Whether `event` asks for the focused entry's menu: its key or Shift+F10. */
 export function isMenuKey(event: KeyboardEvent): boolean {
-  return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+  return isShortcut("menu", event);
 }
 
 /**
  * Where a context menu opens: at the pointer for a click, under the entry
- * for the keyboard's menu key or Shift+F10.
+ * for the keyboard's menu key or Shift+F10. The entry is the element the
+ * key was pressed on, unless `entry` names it, as a list does for its
+ * selected option.
  */
-export function menuPoint(event: MouseEvent | KeyboardEvent): {
+export function menuPoint(
+  event: MouseEvent | KeyboardEvent,
+  entry?: Element | null,
+): {
   x: number;
   y: number;
 } {
   if ("clientX" in event && (event.clientX || event.clientY)) {
     return { x: event.clientX, y: event.clientY };
   }
-  const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const box = (
+    entry ?? (event.currentTarget as Element)
+  ).getBoundingClientRect();
   return { x: box.left + 16, y: box.bottom };
 }

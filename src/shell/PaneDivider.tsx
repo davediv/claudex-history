@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, useRef } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
+
 type PaneDividerProps = {
   /** Which pane it resizes, for its accessible name. */
   label: string;
@@ -56,6 +58,7 @@ export function PaneDivider({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!isShortcut("resizePane", event)) return;
     const from = shownWidth(event.currentTarget, width);
     const next = {
       ArrowLeft: from - STEP,

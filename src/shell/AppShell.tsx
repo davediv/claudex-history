@@ -28,6 +28,8 @@ import { hitId, listedHits } from "../search/hits";
 import { type FilterChip, searchText, toFilters } from "../search/operators";
 import { SearchBar } from "../search/SearchBar";
 import { SearchPane } from "../search/SearchPane";
+import { ariaKeys, isShortcut } from "../shortcuts/registry";
+import { ShortcutSheet } from "../shortcuts/ShortcutSheet";
 import { useSearch } from "../search/useSearch";
 import type { SearchTarget } from "../transcript/target";
 import { useIndexRunning } from "./useIndexStatus";
@@ -49,26 +51,6 @@ import { IndexProgress } from "./IndexProgress";
 import { PaneDivider } from "./PaneDivider";
 import "./shell.css";
 
-/** Whether `event` is Cmd with `key` and no other modifier but `ctrl`. */
-function isCommand(event: KeyboardEvent, key: string, ctrl = false): boolean {
-  return (
-    event.metaKey &&
-    event.ctrlKey === ctrl &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === key
-  );
-}
-
-/** Ctrl+Cmd+S shows or hides the sidebar, as in macOS's own apps. */
-const isToggleSidebar = (event: KeyboardEvent) => isCommand(event, "s", true);
-
-/** Cmd+K focuses the search field (D-88). */
-const isFocusSearch = (event: KeyboardEvent) => isCommand(event, "k");
-
-/** Cmd+, opens settings, as in every Mac app (D-109). */
-const isOpenSettings = (event: KeyboardEvent) => isCommand(event, ",");
-
 const libraryProblem = (backend: Backend) => backend.libraryProblem();
 
 /**
@@ -84,6 +66,7 @@ export function AppShell() {
   // Every session, a project, a collection, or the stats screen (D-109).
   const [place, setPlace] = useState<Place>(ALL);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // The session the person asked to remove, while they confirm (US-38).
   const [removing, setRemoving] = useState<SessionRow | null>(null);
   // The project the person asked to exclude, while they confirm (US-39).
@@ -143,18 +126,23 @@ export function AppShell() {
   // (US-19).
   useCoreEvent("openHit", (chosen) => {
     setSettingsOpen(false);
+    setShortcutsOpen(false);
     openHit(chosen);
   });
 
   useEffect(() => {
+    // A dialog keeps its keys from reaching here (see useModal).
     function onKeyDown(event: KeyboardEvent) {
-      if (isToggleSidebar(event)) {
+      if (isShortcut("toggleSidebar", event)) {
         event.preventDefault();
         setLayout(toggleSidebar);
-      } else if (isOpenSettings(event)) {
+      } else if (isShortcut("settings", event)) {
         event.preventDefault();
         setSettingsOpen(true);
-      } else if (isFocusSearch(event)) {
+      } else if (isShortcut("shortcuts", event)) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+      } else if (isShortcut("focusSearch", event)) {
         event.preventDefault();
         searchField.current?.focus();
         searchField.current?.select();
@@ -196,17 +184,17 @@ export function AppShell() {
    * one, and Esc clears the search and returns to the list. */
   function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.defaultPrevented) return;
-    if (event.key === "Escape") {
+    if (isShortcut("searchClear", event)) {
       event.preventDefault();
       clearSearch();
       return;
     }
     if (!searching || hits.length === 0) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (isShortcut("searchMove", event)) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       setActiveHit((at) => Math.min(Math.max(at + step, 0), hits.length - 1));
-    } else if (event.key === "Enter") {
+    } else if (isShortcut("searchOpen", event)) {
       event.preventDefault();
       const entry = hits[activeHit];
       if (entry) openHit(entry);
@@ -233,7 +221,7 @@ export function AppShell() {
             icon={<SidebarIcon />}
             aria-expanded={!collapsed}
             aria-controls="sidebar"
-            aria-keyshortcuts="Control+Meta+S"
+            aria-keyshortcuts={ariaKeys("toggleSidebar")}
             onClick={() => setLayout(toggleSidebar)}
           />
           <SearchBar
@@ -255,7 +243,7 @@ export function AppShell() {
             label="Settings"
             icon={<SettingsIcon />}
             aria-haspopup="dialog"
-            aria-keyshortcuts="Meta+,"
+            aria-keyshortcuts={ariaKeys("settings")}
             onClick={() => setSettingsOpen(true)}
           />
         </header>
@@ -421,7 +409,16 @@ export function AppShell() {
           />
         )}
         {settingsOpen && (
-          <SettingsDialog onClose={() => setSettingsOpen(false)} />
+          <SettingsDialog
+            onClose={() => setSettingsOpen(false)}
+            onShowShortcuts={() => {
+              setSettingsOpen(false);
+              setShortcutsOpen(true);
+            }}
+          />
+        )}
+        {shortcutsOpen && (
+          <ShortcutSheet onClose={() => setShortcutsOpen(false)} />
         )}
         {/* The first run comes first; then the update prompt, over settings
             too, as Check now there offers what it finds. */}

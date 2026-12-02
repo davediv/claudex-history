@@ -1,0 +1,76 @@
+/* The shortcut sheet, over the main window. Colours come from tokens.css. */
+
+.confirm.shortcuts {
+  width: min(620px, 100%);
+  max-height: min(720px, calc(100vh - 2 * var(--space-6)));
+}
+
+.shortcuts .confirm__body {
+  min-height: 0;
+}
+
+/* Every place's shortcuts, scrolled within; it scrolls by key too. */
+.shortcuts__places {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-height: min(560px, calc(100vh - 220px));
+  overflow: auto;
+  padding-right: var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+.shortcuts__places:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.shortcuts__heading {
+  margin: 0 0 var(--space-1);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.shortcuts__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.shortcuts__line {
+  display: grid;
+  grid-template-columns: minmax(150px, 38%) 1fr;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.shortcuts__combos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: baseline;
+}
+
+.shortcuts__keys {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.shortcuts__or {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.shortcuts__action {
+  margin: 0;
+  color: var(--color-text-secondary);
+}

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
 import { IconButton } from "../ui/Button";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/icons";
 
@@ -42,10 +43,10 @@ export function FindBar({
   }, [focusRequest]);
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter") {
+    if (isShortcut("findNext", event) || isShortcut("findPrevious", event)) {
       event.preventDefault();
       onStep(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
+    } else if (isShortcut("findClose", event)) {
       event.preventDefault();
       onClose();
     }

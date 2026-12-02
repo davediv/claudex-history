@@ -259,7 +259,10 @@ describe("the hotkey", () => {
     render(
       <BackendContext value={backend}>
         <SettingsProvider>
-          <SettingsDialog onClose={() => undefined} />
+          <SettingsDialog
+            onClose={() => undefined}
+            onShowShortcuts={() => undefined}
+          />
         </SettingsProvider>
       </BackendContext>,
     );

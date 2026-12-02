@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useRef } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
+
 type SegmentedProps<T extends string> = {
   /** What the choice is about, read out for the group. */
   label: string;
@@ -21,10 +23,8 @@ export function Segmented<T extends string>({
   const group = useRef<HTMLDivElement>(null);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
-      event.key
-    ];
-    if (step === undefined) return;
+    if (!isShortcut("choose", event)) return;
+    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
     event.preventDefault();
     const at = options.findIndex((option) => option.value === value);
     const next = (at + step + options.length) % options.length;

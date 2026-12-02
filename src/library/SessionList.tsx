@@ -27,6 +27,7 @@ import { FILTERS } from "./filters";
 import { useSessionPager } from "./pager";
 import { RowActionsView } from "./RowActions";
 import { isResumeKey, useRowActions } from "./useRowActions";
+import { ariaKeys, isShortcut } from "../shortcuts/registry";
 import { formatAgo, formatFull } from "../ui/time";
 import { sessionTitle } from "../ui/titles";
 import "./library.css";
@@ -141,12 +142,25 @@ export function SessionList({
       void pager.row(at).then((row) => row && actions.resume.resume(row));
       return;
     }
-    if ((event.key === "Delete" || event.key === "Backspace") && onRemove) {
+    // The menu key opens the selected session's menu, under its row.
+    if (isShortcut("menu", event)) {
+      const row = at < 0 ? undefined : pager.rowAt(at);
+      if (!row) return;
+      const entry = document.getElementById(optionId(sessionKey(row)));
+      actions.openMenu(row, event, entry);
+      return;
+    }
+    if (isShortcut("remove", event) && onRemove) {
       if (at < 0) return;
       event.preventDefault();
       void pager.row(at).then((row) => row && onRemove(row));
       return;
     }
+    const moves =
+      isShortcut("listMove", event) ||
+      isShortcut("listPage", event) ||
+      isShortcut("listEnds", event);
+    if (!moves) return;
     const step = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     // With nothing selected, the first move lands on the top row in view.
     const from = at < 0 ? Math.floor(scrollTop / ROW_HEIGHT) : at;
@@ -229,6 +243,11 @@ export function SessionList({
         className="session-list__viewport"
         role="listbox"
         aria-label="Sessions"
+        aria-keyshortcuts={[
+          ariaKeys("menu"),
+          ariaKeys("resume"),
+          ...(onRemove ? [ariaKeys("remove")] : []),
+        ].join(" ")}
         tabIndex={0}
         hidden={
           pager.total === 0 || (pager.error !== null && pager.total === null)

@@ -4,6 +4,7 @@ import { type Backend, useBackend, useCommand } from "../bridge";
 import type { TerminalChoice } from "../bridge/generated/TerminalChoice";
 import type { Theme } from "../bridge/generated/Theme";
 import { useIndexRunning } from "../shell/useIndexStatus";
+import { ariaKeys, keysLabel } from "../shortcuts/registry";
 import { Button, IconButton } from "../ui/Button";
 import { NoticeBanner } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
@@ -53,8 +54,11 @@ function AppearanceSection() {
   );
 }
 
-/** Whether the app opens at login (D-40). */
-function GeneralSection() {
+/**
+ * Whether the app opens at login (D-40), the hotkey, the terminal for
+ * Resume, and the way to the shortcut sheet (D-88).
+ */
+function GeneralSection({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   const { settings, update } = useSettings();
   const { problem, run } = useAction();
   return (
@@ -77,6 +81,17 @@ function GeneralSection() {
       )}
       <HotkeyRow />
       <TerminalRow />
+      <SettingRow
+        label="Keyboard shortcuts"
+        description={`Every shortcut, by where it works. ${keysLabel("Meta+/").shown} shows them anywhere in the window.`}
+      >
+        <Button
+          aria-keyshortcuts={ariaKeys("shortcuts")}
+          onClick={onShowShortcuts}
+        >
+          Show shortcuts
+        </Button>
+      </SettingRow>
     </SettingsSection>
   );
 }
@@ -208,9 +223,16 @@ function RebuildRow() {
  * The settings screen (US-43), over the main window: theme; login, hotkey
  * and terminal; stores and extra folders; pausing and rebuilding the index;
  * the archive; excluded projects and removed sessions; updates; and copying
- * diagnostics. Esc closes it and focus goes back to where it was.
+ * diagnostics; and the way to the shortcut sheet. Esc closes it and focus goes back to where it was.
  */
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
+export function SettingsDialog({
+  onClose,
+  onShowShortcuts,
+}: {
+  onClose: () => void;
+  /** Closes settings and opens the shortcut sheet. */
+  onShowShortcuts: () => void;
+}) {
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const onKeyDown = useModal(dialog, onClose);
@@ -238,13 +260,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <IconButton
             label="Close settings"
             icon={<CloseIcon />}
-            aria-keyshortcuts="Escape"
+            aria-keyshortcuts={ariaKeys("close")}
             onClick={onClose}
           />
         </header>
         <div className="settings__body">
           <AppearanceSection />
-          <GeneralSection />
+          <GeneralSection onShowShortcuts={onShowShortcuts} />
           <FoldersSection />
           <IndexingSection />
           <ArchiveSection />

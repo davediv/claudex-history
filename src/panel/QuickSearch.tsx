@@ -23,6 +23,7 @@ import { SettingsProvider } from "../settings/SettingsProvider";
 import { useIndexRunning } from "../shell/useIndexStatus";
 import { EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
+import { isShortcut } from "../shortcuts/registry";
 import { formatAgo } from "../ui/time";
 import { sessionTitle } from "../ui/titles";
 import "./panel.css";
@@ -136,7 +137,7 @@ function Panel() {
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (isShortcut("panelMove", event)) {
       if (rows.length === 0) return;
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -144,18 +145,17 @@ function Panel() {
         for: results,
         at: (active + step + rows.length) % rows.length,
       });
-    } else if (event.key === "Enter" && event.metaKey) {
+    } else if (isShortcut("panelResume", event)) {
       event.preventDefault();
       void resume(rows[active]);
-    } else if (event.key === "Enter") {
+    } else if (isShortcut("panelOpen", event)) {
       event.preventDefault();
       open(rows[active]);
-    } else if (event.key === "Escape") {
+    } else if (isShortcut("panelHide", event)) {
       event.preventDefault();
       backend.hidePanel().catch(() => undefined);
     } else if (
-      event.key === "c" &&
-      event.metaKey &&
+      isShortcut("panelCopy", event) &&
       input.selectionStart === input.selectionEnd
     ) {
       // With text selected in the field, Cmd+C copies that instead.

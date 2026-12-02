@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { Button, IconButton } from "../ui/Button";
 import { ContextMenu } from "../ui/ContextMenu";
 import { ChevronDownIcon } from "../ui/icons";
+import { ariaKeys } from "../shortcuts/registry";
 import { type Resumable, resumeMenuItems } from "./resume";
 import type { ResumeActions } from "./useResume";
 import "./resume.css";
@@ -40,7 +41,7 @@ export function ResumeButton({ session, actions }: ResumeButtonProps) {
       <Button
         className="resume__main"
         aria-disabled={blocked ? true : undefined}
-        aria-keyshortcuts="Meta+Enter"
+        aria-keyshortcuts={ariaKeys("resume")}
         title={blocked ?? "Resume in your terminal"}
         disabled={actions.busy}
         onClick={() => void actions.resume(session)}

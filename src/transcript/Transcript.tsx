@@ -46,6 +46,7 @@ import {
 import { useFind } from "./useFind";
 import { SessionContext } from "./session";
 import { recordLabel } from "./tools";
+import { isShortcut } from "../shortcuts/registry";
 import "./transcript.css";
 import { useLatest } from "../ui/useLatest";
 import { sessionTitle } from "../ui/titles";
@@ -138,6 +139,8 @@ export function Transcript({
   }
   const find = useFind(source, id, context, bringIntoView);
   const { show: showFind } = find;
+  // Where the focus was as Find opened, which it goes back to on closing.
+  const findReturn = useRef<HTMLElement | null>(null);
 
   // A search hit opens the transcript on its message, highlighted (US-15):
   // in this session, or in a subagent whose chip it opens (D-80).
@@ -182,8 +185,12 @@ export function Transcript({
   // Cmd+F finds in the open transcript.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.metaKey && !event.altKey && event.key.toLowerCase() === "f") {
+      if (isShortcut("find", event)) {
         event.preventDefault();
+        const from = document.activeElement;
+        if (from instanceof HTMLElement && !from.closest(".find-bar")) {
+          findReturn.current = from;
+        }
         showFind();
       }
     }
@@ -223,7 +230,11 @@ export function Transcript({
           onStep={find.step}
           onClose={() => {
             find.close();
-            scroller.current?.focus();
+            // Back to where it was, or to the transcript when that is gone.
+            const back = findReturn.current;
+            findReturn.current = null;
+            const there = back?.isConnected && back !== document.body;
+            (there ? back : scroller.current)?.focus();
           }}
           focusRequest={find.focusRequest}
         />

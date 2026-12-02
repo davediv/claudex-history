@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 
+import { isShortcut } from "../shortcuts/registry";
+
 /** One choice of a menu. */
 export type MenuItem = {
   label: string;
@@ -75,10 +77,10 @@ export function ContextMenu({
       ...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
     ];
     const at = entries.indexOf(document.activeElement as HTMLElement);
-    if (event.key === "Escape" || event.key === "Tab") {
+    if (isShortcut("close", event) || event.key === "Tab") {
       event.preventDefault();
       close();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    } else if (isShortcut("menuMove", event)) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       entries[(at + step + entries.length) % entries.length]?.focus();

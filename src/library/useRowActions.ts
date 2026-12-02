@@ -14,6 +14,7 @@ import {
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { resumeMenuItems } from "../resume/resume";
 import { useResume } from "../resume/useResume";
+import { isShortcut } from "../shortcuts/registry";
 import { useMarking } from "../tags/useMarks";
 import type { MenuItem } from "../ui/ContextMenu";
 import { menuPoint } from "../ui/menu";
@@ -61,16 +62,21 @@ export function useRowActions({
   const home = useLatest(focusHome);
   /**
    * A row's context-menu handler, for a right click or the menu key: it
-   * selects the row and opens its menu there. Kept the same between
+   * selects the row and opens its menu there, or under `entry` when the
+   * key was pressed on the list rather than the row. Kept the same between
    * renders, so memoised rows need not render again.
    */
   const openMenu = useCallback(
-    (row: SessionRow, event: MouseEvent | KeyboardEvent) => {
+    (
+      row: SessionRow,
+      event: MouseEvent | KeyboardEvent,
+      entry?: Element | null,
+    ) => {
       event.preventDefault();
       select.current(row);
       setMenu({
         row,
-        ...menuPoint(event),
+        ...menuPoint(event, entry),
         returnFocus:
           home.current?.current ?? (event.currentTarget as HTMLElement),
       });
@@ -94,7 +100,7 @@ export type RowActions = ReturnType<typeof useRowActions>;
 
 /** Whether `event` is Cmd+Enter, which resumes a row's session (US-27). */
 export function isResumeKey(event: KeyboardEvent): boolean {
-  return event.key === "Enter" && event.metaKey;
+  return isShortcut("resume", event);
 }
 
 /** What `row`'s context menu offers. */

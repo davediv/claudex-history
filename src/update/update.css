@@ -1,0 +1,17 @@
+/* The update prompt, over the main window. Colours come from tokens.css. */
+
+.confirm.update {
+  width: min(520px, 100%);
+}
+
+/* The release's notes as written, scrolled within when long. */
+.update__notes {
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

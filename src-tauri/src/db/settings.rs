@@ -51,6 +51,9 @@ pub struct Settings {
     pub quick_search_hotkey: Option<String>,
     /// The terminal Resume opens (D-82); Terminal until another is chosen.
     pub terminal: Terminal,
+    /// Whether the app checks its release feed for a newer version at launch
+    /// and once a day: its only network request, on by default (D-66, D-96).
+    pub update_check: bool,
 }
 
 impl Default for Settings {
@@ -63,6 +66,7 @@ impl Default for Settings {
             launch_at_login: false,
             quick_search_hotkey: Some(crate::panel::DEFAULT_HOTKEY.to_owned()),
             terminal: Terminal::default(),
+            update_check: true,
         }
     }
 }
@@ -172,6 +176,7 @@ mod tests {
         assert!(settings.archive_enabled, "the archive is on by default");
         assert!(!settings.launch_at_login, "never on unasked (D-40)");
         assert_eq!(settings.terminal, Terminal::Terminal, "Terminal (D-82)");
+        assert!(settings.update_check, "the update check is on (D-66)");
     }
 
     #[test]
@@ -198,6 +203,7 @@ mod tests {
                 launch_at_login: true,
                 quick_search_hotkey: Some("Alt+KeyK".into()),
                 terminal: Terminal::ITerm2,
+                update_check: false,
             })
             .unwrap(),
             json!({
@@ -207,7 +213,8 @@ mod tests {
                 "extraFolders": ["/backups/codex"],
                 "launchAtLogin": true,
                 "quickSearchHotkey": "Alt+KeyK",
-                "terminal": "iTerm2"
+                "terminal": "iTerm2",
+                "updateCheck": false
             })
         );
     }

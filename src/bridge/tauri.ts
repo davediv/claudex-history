@@ -80,6 +80,10 @@ export function createTauriBackend(): Backend {
       call("transcriptPosition", { source, id, context, order }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
+    updateOffer: () => call("updateOffer"),
+    checkForUpdate: () => call("checkForUpdate"),
+    dismissUpdate: () => call("dismissUpdate"),
+    installUpdate: () => call("installUpdate"),
     async openUrl(url) {
       try {
         await openUrl(url);

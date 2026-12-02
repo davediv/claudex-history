@@ -14,6 +14,7 @@ pub mod resume;
 #[cfg(test)]
 mod test_support;
 pub mod tray;
+pub mod update;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
@@ -55,6 +56,9 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        // The release feed and the key a download must be signed with are
+        // its configuration, `plugins.updater` in tauri.conf.json (D-66).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = paths::data_dir(app.handle())?;
             std::fs::create_dir_all(&data_dir)?;
@@ -71,6 +75,7 @@ pub fn run() {
             // Managed first, so following the settings sets a pause at once.
             app.manage(indexer::Indexing::default());
             app.manage(bridge::Searching::default());
+            app.manage(update::Updates::from_env());
             if let Some(settings) = &saved {
                 bridge::apply_settings(app.handle(), settings);
             }
@@ -99,6 +104,8 @@ pub fn run() {
             }
             app.manage(paths::DataDir(data_dir));
             tray::setup(app.handle())?;
+            // At launch and once a day, while the check is on (D-66).
+            update::start(app.handle())?;
             Ok(())
         })
         // Closing the window leaves the app in the menu bar, still indexing
@@ -168,7 +175,11 @@ pub fn run() {
             bridge::chip_values,
             bridge::panel_shown,
             bridge::hide_panel,
-            bridge::open_hit
+            bridge::open_hit,
+            bridge::update_offer,
+            bridge::check_for_update,
+            bridge::dismiss_update,
+            bridge::install_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -34,6 +34,7 @@ import { useIndexRunning } from "./useIndexStatus";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
+import { UpdatePrompt } from "../update/UpdatePrompt";
 import {
   LIST,
   type Layout,
@@ -421,6 +422,8 @@ export function AppShell() {
         {settingsOpen && (
           <SettingsDialog onClose={() => setSettingsOpen(false)} />
         )}
+        {/* Over settings too, as Check now there offers what it finds. */}
+        <UpdatePrompt />
       </div>
     </SettingsProvider>
   );

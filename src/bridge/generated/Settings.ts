@@ -39,4 +39,9 @@ quickSearchHotkey: string | null,
 /**
  * The terminal Resume opens (D-82); Terminal until another is chosen.
  */
-terminal: Terminal, };
+terminal: Terminal, 
+/**
+ * Whether the app checks its release feed for a newer version at launch
+ * and once a day: its only network request, on by default (D-66, D-96).
+ */
+updateCheck: boolean, };

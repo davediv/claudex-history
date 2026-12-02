@@ -3,6 +3,7 @@ import type { IndexStatus } from "./IndexStatus";
 import type { PanelHit } from "./PanelHit";
 import type { Progress } from "./Progress";
 import type { Settings } from "./Settings";
+import type { UpdateOffer } from "./UpdateOffer";
 import type { View } from "./View";
 
 /**
@@ -10,4 +11,4 @@ import type { View } from "./View";
  * carrying its payload. The interface's event names and payload types are
  * generated from this one declaration.
  */
-export type CoreEvent = { "event": "progress", "payload": Progress } | { "event": "indexStatus", "payload": IndexStatus } | { "event": "settings", "payload": Settings } | { "event": "show", "payload": View } | { "event": "openHit", "payload": PanelHit };
+export type CoreEvent = { "event": "progress", "payload": Progress } | { "event": "indexStatus", "payload": IndexStatus } | { "event": "settings", "payload": Settings } | { "event": "show", "payload": View } | { "event": "openHit", "payload": PanelHit } | { "event": "updateOffer", "payload": UpdateOffer | null };

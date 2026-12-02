@@ -21,6 +21,7 @@ import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
 import { SettingRow, SettingsSection } from "./parts";
 import { PrivacySection } from "./PrivacySection";
+import { UpdatesSection } from "./UpdatesSection";
 import { useSettings } from "./useSettings";
 import "./settings.css";
 
@@ -321,6 +322,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <IndexingSection />
           <ArchiveSection />
           <PrivacySection />
+          <UpdatesSection />
         </div>
       </div>
     </div>

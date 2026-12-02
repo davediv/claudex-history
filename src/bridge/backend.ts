@@ -31,6 +31,7 @@ import type { SuggestKind } from "./generated/SuggestKind";
 import type { TranscriptPage } from "./generated/TranscriptPage";
 import type { UsageQuery } from "./generated/UsageQuery";
 import type { UsageStats } from "./generated/UsageStats";
+import type { UpdateOffer } from "./generated/UpdateOffer";
 
 /** The name of each event the core sends. */
 export type EventName = CoreEvent["event"];
@@ -377,6 +378,33 @@ export interface Backend {
   updateSettings(changes: Partial<Settings>): Promise<Settings>;
 
   /**
+   * The update on offer: the newer version the last check found, with its
+   * notes, unless it was put off with Later; null when there is none. The
+   * `updateOffer` event carries the same as it changes.
+   */
+  updateOffer(): Promise<UpdateOffer | null>;
+
+  /**
+   * Checks the release feed now, whether or not the scheduled check is on,
+   * and resolves to the newer version it lists, or null when this one is the
+   * newest; a newer one is offered in every window again. Rejects saying why
+   * when the feed cannot be read.
+   */
+  checkForUpdate(): Promise<UpdateOffer | null>;
+
+  /** Puts the update on offer off until the next check (Later). */
+  dismissUpdate(): Promise<void>;
+
+  /**
+   * Downloads the update on offer, verifies its signature against the app's
+   * updater key, installs it and relaunches the app. Rejects saying why it
+   * did not, such as a download whose signature does not verify, which is
+   * refused. The download's progress comes in the `progress` event, as the
+   * `update` job.
+   */
+  installUpdate(): Promise<void>;
+
+  /**
    * Opens `url` in the default browser. Only ever called when the person
    * clicks a link: nothing in a transcript is fetched on its own (NFR-07).
    */
@@ -443,5 +471,9 @@ export const COMMANDS: Record<Command, string> = {
   openHit: "open_hit",
   settings: "settings",
   updateSettings: "update_settings",
+  updateOffer: "update_offer",
+  checkForUpdate: "check_for_update",
+  dismissUpdate: "dismiss_update",
+  installUpdate: "install_update",
   openUrl: "plugin:opener|open_url",
 };

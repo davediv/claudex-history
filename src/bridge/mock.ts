@@ -26,6 +26,7 @@ import type { SessionMarks } from "./generated/SessionMarks";
 import type { TagCount } from "./generated/TagCount";
 import type { Terminal } from "./generated/Terminal";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
+import type { UpdateOffer } from "./generated/UpdateOffer";
 import { sameTag, TAG_MAX_CHARS, tagKey, tagName } from "../tags/names";
 import { knownSource, sourceName } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
@@ -67,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   launchAtLogin: false,
   quickSearchHotkey: "Alt+Shift+Space",
   terminal: "terminal",
+  updateCheck: true,
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -110,6 +112,11 @@ type MockOptions = {
   saveFolder?: string | null;
   /** The terminals installed, instead of Terminal and iTerm2. */
   terminals?: Terminal[];
+  /**
+   * The newer version the release feed lists, which a check finds; none
+   * unless given. With the check on, the check at launch has found it.
+   */
+  update?: UpdateOffer | null;
 };
 
 /** The terminals the mock finds installed unless a test gives its own. */
@@ -323,6 +330,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...(options.indexStatus ?? mockData.indexStatus),
     paused: settings.indexingPaused,
   };
+  // The newer version the last check found, and whether it was put off with
+  // Later (D-66).
+  let updateFound: UpdateOffer | null = settings.updateCheck
+    ? (options.update ?? null)
+    : null;
+  let updateDismissed = false;
+  const updateOffered = () => (updateDismissed ? null : updateFound);
 
   /** The space the archive and the index take, as the core reports it. */
   function storage(): Storage {
@@ -1070,6 +1084,34 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         emit("indexStatus", status);
       }
       return updated;
+    },
+
+    updateOffer: () => respond("updateOffer", updateOffered()),
+
+    async checkForUpdate() {
+      // As the core, a check offers what it finds again, even after Later.
+      updateFound = await respond("checkForUpdate", options.update ?? null);
+      updateDismissed = false;
+      emit("updateOffer", updateOffered());
+      return updateFound;
+    },
+
+    async dismissUpdate() {
+      await respond("dismissUpdate", undefined);
+      updateDismissed = true;
+      emit("updateOffer", null);
+    },
+
+    async installUpdate() {
+      if (!updateFound) {
+        throw new BridgeError(
+          COMMANDS.installUpdate,
+          "There is no update to install. Check for updates again.",
+        );
+      }
+      await respond("installUpdate", undefined);
+      // A browser has no app to replace or relaunch: it only downloads.
+      emit("progress", { job: "update", done: 1, total: 1 });
     },
 
     openUrl: (url) =>

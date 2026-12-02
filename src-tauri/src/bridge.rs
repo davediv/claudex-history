@@ -27,6 +27,7 @@ use crate::lock;
 use crate::model::{Message, Source};
 use crate::paths::DataDir;
 use crate::resume::{self, TerminalChoice};
+use crate::update::{UpdateOffer, Updates};
 
 /// The error a failing command returns to the interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -738,6 +739,43 @@ pub fn open_hit<R: Runtime>(app: AppHandle<R>, hit: PanelHit) -> CommandResult<(
         .map_err(|error| CommandError::new(format!("The hit could not be opened: {error}")))
 }
 
+/// The update on offer: the newer version the last check found, with its
+/// notes, unless the person put it off with Later (US-43, D-66). The
+/// `updateOffer` event carries the same as it changes.
+#[tauri::command]
+pub fn update_offer(updates: State<'_, Updates>) -> Option<UpdateOffer> {
+    updates.offer()
+}
+
+/// Checks the release feed now, as Settings' Check now asks, whether or not
+/// the scheduled check is on, and returns the newer version it lists, or
+/// none when this is the newest; a newer one is offered in every window
+/// again. A feed that cannot be read is the error, saying why.
+#[tauri::command]
+pub async fn check_for_update<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<UpdateOffer>> {
+    crate::update::check(&app)
+        .await
+        .map_err(|error| CommandError::new(format!("The release feed could not be read: {error}")))
+}
+
+/// Puts the update on offer off until the next check (Later), in every
+/// window.
+#[tauri::command]
+pub fn dismiss_update<R: Runtime>(app: AppHandle<R>) {
+    crate::update::dismiss(&app);
+}
+
+/// Downloads the update on offer, verifies its signature against the app's
+/// updater key, installs it and relaunches the app (US-43, D-66); or says why
+/// it did not, such as a download whose signature does not verify, which is
+/// refused. The download's progress is the `progress` event's `update` job.
+#[tauri::command]
+pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> CommandResult<()> {
+    crate::update::install(&app)
+        .await
+        .map_err(CommandError::new)
+}
+
 /// Pauses or resumes indexing as the settings screen does, for the menu bar
 /// menu: the choice is saved, holds across a relaunch, and every window
 /// hears it (D-94).
@@ -1120,6 +1158,9 @@ pub enum CoreEvent {
     /// The main window should open a hit chosen in the quick-search panel,
     /// on its message (US-19).
     OpenHit(PanelHit),
+    /// The update on offer changed: the newer version a check found, or
+    /// none, once put off with Later or when a check finds none (D-66).
+    UpdateOffer(Option<UpdateOffer>),
 }
 
 /// A hit chosen in the quick-search panel, with the session it is listed
@@ -1357,7 +1398,8 @@ mod tests {
                 "extraFolders": [],
                 "launchAtLogin": false,
                 "quickSearchHotkey": "Alt+Shift+Space",
-                "terminal": "terminal"
+                "terminal": "terminal",
+                "updateCheck": true
             })
         );
 

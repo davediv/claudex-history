@@ -69,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quickSearchHotkey: "Alt+Shift+Space",
   terminal: "terminal",
   updateCheck: true,
+  firstRunDone: false,
 };
 
 /** The data the mock serves unless a test gives its own. */
@@ -86,7 +87,7 @@ export interface MockBackend extends Backend {
   fail(command: Command, message: string): void;
 }
 
-type MockOptions = {
+export type MockOptions = {
   /** Serve the library as unavailable, for this reason. */
   libraryProblem?: string;
   /** Serve this index status instead of the finished fixture run. */
@@ -117,6 +118,11 @@ type MockOptions = {
    * unless given. With the check on, the check at launch has found it.
    */
   update?: UpdateOffer | null;
+  /**
+   * Why the hotkey the settings hold could not be registered as the app
+   * started; none unless given. Changing the hotkey clears it.
+   */
+  hotkeyProblem?: string;
 };
 
 /** The terminals the mock finds installed unless a test gives its own. */
@@ -325,7 +331,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   }
   const transcripts = () => options.transcripts ?? mockData.transcripts;
   const sessions = () => options.sessions ?? mockData.sessions;
-  let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
+  // The mock starts past the first run, unless a test or `?firstrun=` asks
+  // for it (US-41).
+  let settings: Settings = {
+    ...DEFAULT_SETTINGS,
+    firstRunDone: true,
+    ...options.settings,
+  };
+  let hotkeyProblem = options.hotkeyProblem ?? null;
   let status: IndexStatus = {
     ...(options.indexStatus ?? mockData.indexStatus),
     paused: settings.indexingPaused,
@@ -1093,6 +1106,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         ...changes,
       });
       settings = updated;
+      if ("quickSearchHotkey" in changes) hotkeyProblem = null;
       emit("settings", updated);
       if (status.paused !== updated.indexingPaused) {
         status = { ...status, paused: updated.indexingPaused };
@@ -1100,6 +1114,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       }
       return updated;
     },
+
+    hotkeyProblem: () => respond("hotkeyProblem", hotkeyProblem),
 
     updateOffer: () => respond("updateOffer", updateOffered()),
 

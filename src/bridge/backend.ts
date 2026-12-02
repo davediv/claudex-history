@@ -378,6 +378,13 @@ export interface Backend {
   updateSettings(changes: Partial<Settings>): Promise<Settings>;
 
   /**
+   * Why the quick-search hotkey the settings hold is not registered: it could
+   * not be as the app started, and no other has been since. Null when it is,
+   * or when there is none.
+   */
+  hotkeyProblem(): Promise<string | null>;
+
+  /**
    * The update on offer: the newer version the last check found, with its
    * notes, unless it was put off with Later; null when there is none. The
    * `updateOffer` event carries the same as it changes.
@@ -471,6 +478,7 @@ export const COMMANDS: Record<Command, string> = {
   openHit: "open_hit",
   settings: "settings",
   updateSettings: "update_settings",
+  hotkeyProblem: "hotkey_problem",
   updateOffer: "update_offer",
   checkForUpdate: "check_for_update",
   dismissUpdate: "dismiss_update",

@@ -715,6 +715,14 @@ pub fn update_settings<R: Runtime>(
     Ok(settings)
 }
 
+/// Why the quick-search hotkey the settings hold is not registered, when it
+/// could not be as the app started and no other has been since; none when it
+/// is, or when there is none (US-41, D-85).
+#[tauri::command]
+pub fn hotkey_problem<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    crate::panel::hotkey_problem(&app)
+}
+
 /// Says the quick-search panel is on screen, drawn, so the core logs how
 /// long it took after it was asked for (NFR-04).
 #[tauri::command]
@@ -1399,7 +1407,8 @@ mod tests {
                 "launchAtLogin": false,
                 "quickSearchHotkey": "Alt+Shift+Space",
                 "terminal": "terminal",
-                "updateCheck": true
+                "updateCheck": true,
+                "firstRunDone": false
             })
         );
 

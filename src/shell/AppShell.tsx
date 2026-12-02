@@ -34,6 +34,7 @@ import { useIndexRunning } from "./useIndexStatus";
 import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { Transcript } from "../transcript/Transcript";
+import { FirstRunGate } from "../firstrun/FirstRun";
 import { UpdatePrompt } from "../update/UpdatePrompt";
 import {
   LIST,
@@ -422,8 +423,11 @@ export function AppShell() {
         {settingsOpen && (
           <SettingsDialog onClose={() => setSettingsOpen(false)} />
         )}
-        {/* Over settings too, as Check now there offers what it finds. */}
-        <UpdatePrompt />
+        {/* The first run comes first; then the update prompt, over settings
+            too, as Check now there offers what it finds. */}
+        <FirstRunGate>
+          <UpdatePrompt />
+        </FirstRunGate>
       </div>
     </SettingsProvider>
   );

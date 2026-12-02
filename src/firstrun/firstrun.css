@@ -1,0 +1,98 @@
+/* The first run (US-41): over the library it fills, above anything else. */
+.modal-backdrop--first-run {
+  z-index: 30;
+}
+
+.first-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(600px, 100%);
+  max-height: min(680px, calc(100vh - 2 * var(--space-5)));
+  padding: var(--space-5);
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--color-bg) 60%, transparent);
+}
+
+.first-run__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.first-run__step {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.first-run__title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+
+.first-run__title:focus {
+  outline: none;
+}
+
+.first-run__title:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.first-run__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--color-text-secondary);
+}
+
+.first-run__body p {
+  margin: 0;
+}
+
+.first-run__stores {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-run__store {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.first-run__store strong {
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.first-run__problem {
+  color: var(--color-warning-text);
+}
+
+.first-run__none {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.first-run__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

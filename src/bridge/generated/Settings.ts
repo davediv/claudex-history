@@ -44,4 +44,10 @@ terminal: Terminal,
  * Whether the app checks its release feed for a newer version at launch
  * and once a day: its only network request, on by default (D-66, D-96).
  */
-updateCheck: boolean, };
+updateCheck: boolean, 
+/**
+ * Whether the person has been through the first run, which says what
+ * the app found and will do before it does it; it shows on a fresh data
+ * folder and never again once finished (US-41, D-85).
+ */
+firstRunDone: boolean, };

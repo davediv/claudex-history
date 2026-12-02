@@ -80,6 +80,7 @@ export function createTauriBackend(): Backend {
       call("transcriptPosition", { source, id, context, order }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
+    hotkeyProblem: () => call("hotkeyProblem"),
     updateOffer: () => call("updateOffer"),
     checkForUpdate: () => call("checkForUpdate"),
     dismissUpdate: () => call("dismissUpdate"),

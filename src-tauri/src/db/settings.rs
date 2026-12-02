@@ -54,6 +54,10 @@ pub struct Settings {
     /// Whether the app checks its release feed for a newer version at launch
     /// and once a day: its only network request, on by default (D-66, D-96).
     pub update_check: bool,
+    /// Whether the person has been through the first run, which says what
+    /// the app found and will do before it does it; it shows on a fresh data
+    /// folder and never again once finished (US-41, D-85).
+    pub first_run_done: bool,
 }
 
 impl Default for Settings {
@@ -67,6 +71,7 @@ impl Default for Settings {
             quick_search_hotkey: Some(crate::panel::DEFAULT_HOTKEY.to_owned()),
             terminal: Terminal::default(),
             update_check: true,
+            first_run_done: false,
         }
     }
 }
@@ -177,6 +182,7 @@ mod tests {
         assert!(!settings.launch_at_login, "never on unasked (D-40)");
         assert_eq!(settings.terminal, Terminal::Terminal, "Terminal (D-82)");
         assert!(settings.update_check, "the update check is on (D-66)");
+        assert!(!settings.first_run_done, "the first run is still to come");
     }
 
     #[test]
@@ -204,6 +210,7 @@ mod tests {
                 quick_search_hotkey: Some("Alt+KeyK".into()),
                 terminal: Terminal::ITerm2,
                 update_check: false,
+                first_run_done: true,
             })
             .unwrap(),
             json!({
@@ -214,7 +221,8 @@ mod tests {
                 "launchAtLogin": true,
                 "quickSearchHotkey": "Alt+KeyK",
                 "terminal": "iTerm2",
-                "updateCheck": false
+                "updateCheck": false,
+                "firstRunDone": true
             })
         );
     }

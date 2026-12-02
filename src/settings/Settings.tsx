@@ -1,9 +1,4 @@
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { useId, useRef, useState } from "react";
 
 import { type Backend, useBackend, useCommand } from "../bridge";
 import type { TerminalChoice } from "../bridge/generated/TerminalChoice";
@@ -16,9 +11,9 @@ import { useModal } from "../ui/modal";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
-import { hotkeyFromEvent, hotkeyLabel } from "../panel/hotkey";
 import { ArchiveSection } from "./ArchiveSection";
 import { FoldersSection } from "./FoldersSection";
+import { HotkeySetting } from "./HotkeySetting";
 import { SettingRow, SettingsSection } from "./parts";
 import { PrivacySection } from "./PrivacySection";
 import { UpdatesSection } from "./UpdatesSection";
@@ -140,81 +135,10 @@ function TerminalRow() {
   );
 }
 
-/**
- * The quick-search hotkey (US-18): shown as macOS writes it, recorded from
- * the next shortcut pressed, or cleared. One the core cannot register is
- * reported, and the previous one is kept.
- */
+/** The quick-search hotkey (US-18). */
 function HotkeyRow() {
-  const { settings, update } = useSettings();
-  const [recording, setRecording] = useState(false);
-  const { problem, setProblem, run } = useAction();
-  const hotkey = settings?.quickSearchHotkey ?? null;
-
-  function save(value: string | null) {
-    void run(update({ quickSearchHotkey: value }));
-  }
-
-  function onRecordKey(event: ReactKeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "Tab") return;
-    event.preventDefault();
-    event.stopPropagation();
-    const plain =
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (event.key === "Escape" && plain) {
-      setRecording(false);
-      return;
-    }
-    const pressed = hotkeyFromEvent(event.nativeEvent);
-    if (!pressed) return;
-    setRecording(false);
-    save(pressed);
-  }
-
   return (
-    <>
-      <SettingRow
-        label="Quick search hotkey"
-        description="Opens the quick-search panel over any app. Clicking the menu bar icon opens it too."
-      >
-        <div className="hotkey">
-          {recording ? (
-            <button
-              type="button"
-              className="hotkey__keys hotkey__keys--recording"
-              autoFocus
-              onKeyDown={onRecordKey}
-              onBlur={() => setRecording(false)}
-            >
-              Press a shortcut…
-            </button>
-          ) : (
-            <kbd className="hotkey__keys" aria-label="Current hotkey">
-              {hotkey ? hotkeyLabel(hotkey) : "None"}
-            </kbd>
-          )}
-          <Button
-            disabled={!settings || recording}
-            onClick={() => {
-              setProblem(null);
-              setRecording(true);
-            }}
-          >
-            {hotkey ? "Change…" : "Set…"}
-          </Button>
-          {hotkey && (
-            <Button disabled={!settings} onClick={() => save(null)}>
-              Clear
-            </Button>
-          )}
-        </div>
-      </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The hotkey could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
-    </>
+    <HotkeySetting description="Opens the quick-search panel over any app. Clicking the menu bar icon opens it too." />
   );
 }
 

@@ -5,6 +5,7 @@ import type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
 import { BridgeError } from "./error";
 import { useLatest } from "../ui/useLatest";
 import { createMockBackend, mockData } from "./mock";
+import { withFirstRun } from "./mock-firstrun";
 import { withGenerated } from "./mock-generate";
 import { createTauriBackend } from "./tauri";
 
@@ -19,7 +20,10 @@ export { sessionKey } from "./keys";
  */
 export const backend: Backend =
   import.meta.env.MODE === "mock"
-    ? createMockBackend(withGenerated(mockData, window.location.search))
+    ? createMockBackend({
+        ...withGenerated(mockData, window.location.search),
+        ...withFirstRun(mockData, window.location.search),
+      })
     : createTauriBackend();
 
 /** Provides the backend to components; tests provide a mock. */

@@ -36,6 +36,9 @@ pub struct Panel {
     /// focus back when the panel is dismissed.
     #[cfg(target_os = "macos")]
     previous: Mutex<Option<i32>>,
+    /// Why the hotkey the settings hold could not be registered, while it
+    /// cannot: the first run and settings say so (US-41, D-85).
+    hotkey_problem: Mutex<Option<String>>,
 }
 
 /// Creates the panel, hidden. The page tells itself apart from the main
@@ -152,7 +155,8 @@ pub fn parse_hotkey(text: &str) -> Result<Shortcut, String> {
 }
 
 /// Registers `hotkey`, the one the settings hold, as the app starts. One that
-/// cannot be registered is reported, and the app runs without it.
+/// cannot be registered is kept as the [`hotkey_problem`], and the app runs
+/// without it.
 pub fn register_hotkey<R: Runtime>(app: &AppHandle<R>, hotkey: Option<&str>) {
     let (Some(hotkey), Some(shortcuts)) = (hotkey, app.try_state::<GlobalShortcut<R>>()) else {
         return;
@@ -164,6 +168,24 @@ pub fn register_hotkey<R: Runtime>(app: &AppHandle<R>, hotkey: Option<&str>) {
     });
     if let Err(error) = registered {
         eprintln!("Claudex History: the quick-search hotkey could not be registered: {error}");
+        set_hotkey_problem(
+            app,
+            Some(format!(
+                "{hotkey} could not be registered ({error}): another app may be using it. Choose another shortcut."
+            )),
+        );
+    }
+}
+
+/// Why the hotkey the settings hold is not registered, when it is not: it
+/// could not be as the app started, and no other has been since.
+pub fn hotkey_problem<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    lock(&app.try_state::<Panel>()?.hotkey_problem).clone()
+}
+
+fn set_hotkey_problem<R: Runtime>(app: &AppHandle<R>, problem: Option<String>) {
+    if let Some(state) = app.try_state::<Panel>() {
+        *lock(&state.hotkey_problem) = problem;
     }
 }
 
@@ -176,11 +198,13 @@ pub fn change_hotkey<R: Runtime>(
     wanted: Option<&str>,
 ) -> Result<(), String> {
     let wanted_shortcut = wanted.map(parse_hotkey).transpose()?;
-    if current == wanted {
+    // The same one again is registered again only if it could not be.
+    if current == wanted && (wanted.is_none() || hotkey_problem(app).is_none()) {
         return Ok(());
     }
     // A build without the plugin, such as the tests', only checks the value.
     let Some(shortcuts) = app.try_state::<GlobalShortcut<R>>() else {
+        set_hotkey_problem(app, None);
         return Ok(());
     };
     let current_shortcut = current.and_then(|text| parse_hotkey(text).ok());
@@ -197,6 +221,7 @@ pub fn change_hotkey<R: Runtime>(
             "That shortcut could not be registered ({error}): another app may be using it. The previous one is kept."
         ));
     }
+    set_hotkey_problem(app, None);
     Ok(())
 }
 
@@ -268,6 +293,21 @@ mod tests {
         assert!(change_hotkey(app.handle(), Some(DEFAULT_HOTKEY), Some("Alt+KeyK")).is_ok());
         assert!(change_hotkey(app.handle(), Some(DEFAULT_HOTKEY), None).is_ok());
         assert!(change_hotkey(app.handle(), Some(DEFAULT_HOTKEY), Some("KeyK")).is_err());
+    }
+
+    #[test]
+    fn a_hotkey_that_could_not_be_registered_is_reported_until_one_is() {
+        let app = crate::test_support::mock_app();
+        app.manage(Panel::default());
+        assert_eq!(hotkey_problem(app.handle()), None);
+        set_hotkey_problem(app.handle(), Some("taken".into()));
+        assert_eq!(hotkey_problem(app.handle()).as_deref(), Some("taken"));
+        // A shortcut that is no use leaves it as it is.
+        assert!(change_hotkey(app.handle(), Some(DEFAULT_HOTKEY), Some("KeyK")).is_err());
+        assert_eq!(hotkey_problem(app.handle()).as_deref(), Some("taken"));
+        // The same one is tried again, rather than taken as registered.
+        assert!(change_hotkey(app.handle(), Some(DEFAULT_HOTKEY), Some(DEFAULT_HOTKEY)).is_ok());
+        assert_eq!(hotkey_problem(app.handle()), None);
     }
 
     #[test]

@@ -155,6 +155,7 @@ pub fn run() {
             bridge::save_session_markdown,
             bridge::settings,
             bridge::update_settings,
+            bridge::hotkey_problem,
             bridge::rebuild_index,
             bridge::storage,
             bridge::purge_archive,

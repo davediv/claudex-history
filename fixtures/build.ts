@@ -1215,7 +1215,7 @@ function ccMultifolder() {
     start: "2026-11-12T11:30:00.000Z",
     kind: "mine",
     exercises:
-      "A session whose records name two folders: it starts in harbor-cli and moves to scratch-notes, and belongs to harbor-cli (D-107). A Markdown-rich reply with a table, fenced code, raw HTML (a script tag and an image with an error handler) and a remote image; a prompt and reply in Japanese.",
+      "A session whose records name two folders: it starts in harbor-cli and moves to scratch-notes, and belongs to harbor-cli (D-107). A Markdown-rich reply with a table, fenced code, raw HTML (a script tag and an image with an error handler) and a remote image; a prompt in Japanese, and a reply in Japanese and in Arabic, which reads right to left.",
   });
   multi.prompt("Summarise the harbor-cli changes since v0.4.");
   {
@@ -1278,11 +1278,17 @@ function ccMultifolder() {
         "- A link: [release checklist](https://example.com/fixtures/checklist)",
       ].join("\n"),
     );
-  multi.prompt("日本語の短い要約も付けてください。");
+  // Text in other scripts (D-90): Japanese, and Arabic, which reads right to
+  // left; no Latin word in the Arabic, so no search test finds it.
+  multi.prompt("日本語とアラビア語の短い要約も付けてください。");
   multi
     .reply(MODEL.opus, tk(3, 14600, 170, 96, 0), "end_turn")
     .text(
-      "要約: harbor-cli 0.5 では JSON 出力、Windows の設定パスの修正、clap の更新が入りました。",
+      [
+        "要約: harbor-cli 0.5 では JSON 出力、Windows の設定パスの修正、clap の更新が入りました。",
+        "",
+        "ملخص: يضيف الإصدار 0.5 مخرجات منظمة، ويصلح مسار الإعدادات على نظام ويندوز، ويحدّث المكتبات.",
+      ].join("\n"),
     );
   return multi;
 }

@@ -4,17 +4,22 @@ import { sessionKey } from "../bridge";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import { FILTERS } from "../library/filters";
-import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import {
+  Announcement,
+  EmptyState,
+  NoticeBanner,
+  ProgressIndicator,
+} from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
 import { SourceBadge } from "../ui/SourceBadge";
 import { formatAgo, formatFull } from "../ui/time";
-import { hitId, type ListedHit, resultsOf } from "./hits";
+import { hitId, type ListedHit, resultsOf, searchAnnouncement } from "./hits";
 import { kindLabel } from "./kinds";
 import { chipText, type FilterChip } from "./operators";
 import type { SearchState } from "./useSearch";
-import { sessionTitle } from "../ui/titles";
+import { sessionLabel, sessionTitle } from "../ui/titles";
 import "./search.css";
 
 const ORDERS: readonly { value: SearchOrder; label: string }[] = [
@@ -83,8 +88,9 @@ export function SearchPane({
           value={order}
           onChange={onOrderChange}
         />
+        <Announcement text={searchAnnouncement(state)} />
         {results && (
-          <span className="meta search__count" role="status">
+          <span className="meta search__count">
             {plural(results.groups.length, "session")}
             {results.more ? "+" : ""}
           </span>
@@ -145,10 +151,15 @@ export function SearchPane({
                 key={key}
                 className="search-group"
                 role="group"
-                aria-labelledby={`search-group-${key}`}
+                aria-label={
+                  group.hitCount > group.hits.length
+                    ? `${sessionLabel(row)}, ${plural(group.hitCount, "hit")}`
+                    : sessionLabel(row)
+                }
               >
-                <div id={`search-group-${key}`} className="search-group__head">
-                  <span className="search-group__title">
+                {/* The group's label says all its head shows, in words. */}
+                <div className="search-group__head" aria-hidden="true">
+                  <span className="search-group__title" dir="auto">
                     {sessionTitle(row)}
                   </span>
                   <span className="search-group__meta">
@@ -184,7 +195,7 @@ export function SearchPane({
                         {kindLabel(hit.kind, row.source)}
                         {hit.inSubagent && " · subagent"}
                       </span>
-                      <span className="search-hit__snippet">
+                      <span className="search-hit__snippet" dir="auto">
                         {hit.snippet.map((piece, at) =>
                           piece.matched ? (
                             <mark key={at} className="search-hit__match">

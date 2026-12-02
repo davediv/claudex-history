@@ -106,7 +106,10 @@ describe("a project's timeline", () => {
     const headings = timeline().getAllByRole("heading", { level: 3 });
     expect(headings.length).toBeGreaterThan(0);
     const sources = rows().map(
-      (row) => within(row).getByRole("img").getAttribute("aria-label") ?? "",
+      (row) =>
+        within(row)
+          .getByRole("img", { hidden: true })
+          .getAttribute("aria-label") ?? "",
     );
     expect(new Set(sources)).toEqual(new Set(["Claude Code", "Codex"]));
     const main = rows().find((row) =>

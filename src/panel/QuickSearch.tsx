@@ -16,16 +16,16 @@ import {
 } from "../search/operators";
 import { useResume } from "../resume/useResume";
 import { SearchBar } from "../search/SearchBar";
-import { resultsOf } from "../search/hits";
+import { resultsOf, searchAnnouncement } from "../search/hits";
 import { kindLabel } from "../search/kinds";
 import { useSearch } from "../search/useSearch";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { useIndexRunning } from "../shell/useIndexStatus";
-import { EmptyState, NoticeBanner } from "../ui/Feedback";
+import { Announcement, EmptyState, NoticeBanner } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { isShortcut } from "../shortcuts/registry";
 import { formatAgo } from "../ui/time";
-import { sessionTitle } from "../ui/titles";
+import { sessionLabel, sessionTitle } from "../ui/titles";
 import "./panel.css";
 
 /** What the footer last said, and whether it was a failure. */
@@ -192,6 +192,7 @@ function Panel() {
         </div>
       )}
       <div className="panel__body">
+        <Announcement text={searching ? searchAnnouncement(search) : ""} />
         {!searching && (
           <EmptyState
             title="Search every session"
@@ -240,9 +241,13 @@ function Panel() {
                     index !== active && setCursor({ for: results, at: index })
                   }
                 >
-                  <span className="panel-hit__head">
+                  {/* Heard in words; its short forms are only seen. */}
+                  <span className="visually-hidden">
+                    {`${sessionLabel(session)}; ${kindLabel(row.hit.kind, session.source)}: ${row.hit.snippet.map((piece) => piece.text).join("")}`}
+                  </span>
+                  <span className="panel-hit__head" aria-hidden="true">
                     <SourceBadge source={session.source} />
-                    <span className="panel-hit__title">
+                    <span className="panel-hit__title" dir="auto">
                       {sessionTitle(session)}
                     </span>
                     <span className="panel-hit__meta">
@@ -251,7 +256,7 @@ function Panel() {
                         ` · ${formatAgo(session.lastActive)}`}
                     </span>
                   </span>
-                  <span className="panel-hit__snippet">
+                  <span className="panel-hit__snippet" aria-hidden="true">
                     <span className="panel-hit__kind">
                       {kindLabel(row.hit.kind, session.source)}
                     </span>

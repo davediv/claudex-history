@@ -38,7 +38,9 @@ describe("searching", () => {
     await type(user, BOTH);
     await waitFor(() => expect(groups().length).toBeGreaterThanOrEqual(2));
     const badges = groups().map((group) =>
-      within(group).getAllByRole("img")[0].getAttribute("aria-label"),
+      within(group)
+        .getAllByRole("img", { hidden: true })[0]
+        .getAttribute("aria-label"),
     );
     expect(badges).toContain("Claude Code");
     expect(badges).toContain("Codex");

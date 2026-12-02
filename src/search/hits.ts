@@ -1,5 +1,6 @@
 import type { PanelHit } from "../bridge/generated/PanelHit";
 import type { SearchResults } from "../bridge/generated/SearchResults";
+import { plural } from "../ui/plural";
 import type { SearchState } from "./useSearch";
 
 /** A hit with its group, and its place in the order the results list them. */
@@ -27,4 +28,19 @@ export function listedHits(state: SearchState): ListedHit[] {
 /** The id of the hit at `index`, for the field's active descendant. */
 export function hitId(index: number): string {
   return `search-hit-${index}`;
+}
+
+/**
+ * What a search's answer says through a live region (D-90): how many hits
+ * in how many sessions, that nothing matched, or that it failed. It says
+ * nothing while the search asks, so each answer is read out as it comes.
+ */
+export function searchAnnouncement(state: SearchState): string {
+  if (state.status === "failed") return "The search failed";
+  if (state.status !== "done") return "";
+  const { groups, more } = state.results;
+  if (groups.length === 0) return "No matches";
+  const hits = groups.reduce((sum, group) => sum + group.hitCount, 0);
+  const found = `${plural(hits, "hit")} in ${plural(groups.length, "session")}`;
+  return more ? `${found}, and more sessions` : found;
 }

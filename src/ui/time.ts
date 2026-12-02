@@ -2,10 +2,39 @@
 // and the dates the timeline and the stats screen read, all in one locale's
 // words; and the local days they count in.
 
+import { plural } from "./plural";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
+
+/** How long ago a moment was: under a minute, a count of a unit, or a date. */
+type Elapsed =
+  | { kind: "now" }
+  | { kind: "count"; count: number; unit: "minute" | "hour" | "day" | "week" }
+  | { kind: "date"; then: Date; sameYear: boolean };
+
+/** Minutes, hours, days and weeks up to five weeks, then the date. */
+function elapsed(time: string, now: number): Elapsed {
+  const then = new Date(time);
+  const since = now - then.getTime();
+  if (since < MINUTE) return { kind: "now" };
+  if (since < HOUR) {
+    return { kind: "count", count: Math.floor(since / MINUTE), unit: "minute" };
+  }
+  if (since < DAY) {
+    return { kind: "count", count: Math.floor(since / HOUR), unit: "hour" };
+  }
+  if (since < WEEK) {
+    return { kind: "count", count: Math.floor(since / DAY), unit: "day" };
+  }
+  if (since < 5 * WEEK) {
+    return { kind: "count", count: Math.floor(since / WEEK), unit: "week" };
+  }
+  const sameYear = then.getFullYear() === new Date(now).getFullYear();
+  return { kind: "date", then, sameYear };
+}
 
 /**
  * How long before `now` the moment `time` (RFC 3339) was, compactly: "now",
@@ -13,15 +42,21 @@ const WEEK = 7 * DAY;
  * when it is not this year's.
  */
 export function formatAgo(time: string, now: number = Date.now()): string {
-  const then = new Date(time);
-  const since = now - then.getTime();
-  if (since < MINUTE) return "now";
-  if (since < HOUR) return `${Math.floor(since / MINUTE)}m`;
-  if (since < DAY) return `${Math.floor(since / HOUR)}h`;
-  if (since < WEEK) return `${Math.floor(since / DAY)}d`;
-  if (since < 5 * WEEK) return `${Math.floor(since / WEEK)}w`;
-  const sameYear = then.getFullYear() === new Date(now).getFullYear();
-  return (sameYear ? DATE : DATE_AND_YEAR).format(then);
+  const ago = elapsed(time, now);
+  if (ago.kind === "now") return "now";
+  if (ago.kind === "count") return `${ago.count}${ago.unit[0]}`;
+  return (ago.sameYear ? DATE : DATE_AND_YEAR).format(ago.then);
+}
+
+/**
+ * The same span as {@link formatAgo}, in the words a screen reader speaks:
+ * "just now", "5 minutes ago", "3 hours ago", then the date in full (D-90).
+ */
+export function spokenAgo(time: string, now: number = Date.now()): string {
+  const ago = elapsed(time, now);
+  if (ago.kind === "now") return "just now";
+  if (ago.kind === "count") return `${plural(ago.count, ago.unit)} ago`;
+  return (ago.sameYear ? LONG_DATE : LONG_DATE_AND_YEAR).format(ago.then);
 }
 
 // Each list row, message and chart formats dates: the formats are built
@@ -32,6 +67,15 @@ const DATE = new Intl.DateTimeFormat("en-US", {
 });
 const DATE_AND_YEAR = new Intl.DateTimeFormat("en-US", {
   month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const LONG_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+});
+const LONG_DATE_AND_YEAR = new Intl.DateTimeFormat("en-US", {
+  month: "long",
   day: "numeric",
   year: "numeric",
 });

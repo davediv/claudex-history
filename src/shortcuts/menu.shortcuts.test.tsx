@@ -64,7 +64,9 @@ describe("the session list by keyboard alone", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(list);
     await waitFor(() =>
-      expect(within(selected()).getByRole("img", { name: "Starred" })),
+      expect(
+        within(selected()).getByRole("img", { name: "Starred", hidden: true }),
+      ),
     );
 
     // Tag it from its menu.

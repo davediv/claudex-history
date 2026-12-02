@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useBackend } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import { Button } from "../ui/Button";
-import { NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { Announcement, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { useIndexStatus } from "./useIndexStatus";
 
@@ -50,15 +50,53 @@ function useVisibleRun(status: IndexStatus | null): boolean {
 }
 
 /**
+ * What a run says through a live region (D-90): that it is finding or
+ * indexing sessions, how far it has got by quarters, so a long run is not
+ * read out at every session, then what it found, or that it is paused.
+ */
+function announcement(status: IndexStatus, showRun: boolean): string {
+  if (status.problem) return "";
+  if (status.paused) return "Indexing paused";
+  if (showRun) {
+    const progress = status.progress;
+    if (!progress) return "Finding sessions…";
+    const quarters = progress.total
+      ? Math.floor((progress.done / progress.total) * 4)
+      : 0;
+    return quarters > 0
+      ? `Indexing sessions… ${quarters * 25}% done`
+      : "Indexing sessions…";
+  }
+  return summarise(status) ?? "";
+}
+
+/**
  * How far indexing has got while it runs, then what it found (US-01), or
- * that it is paused (D-94): the library is usable all the while.
+ * that it is paused (D-94): the library is usable all the while. A screen
+ * reader hears each change.
  */
 export function IndexProgress() {
-  const backend = useBackend();
   const status = useIndexStatus();
   const showRun = useVisibleRun(status);
-  const [resuming, setResuming] = useState(false);
   if (!status) return null;
+  return (
+    <>
+      <Announcement text={announcement(status, showRun)} />
+      <IndexLine status={status} showRun={showRun} />
+    </>
+  );
+}
+
+/** The run's line, as it is seen. */
+function IndexLine({
+  status,
+  showRun,
+}: {
+  status: IndexStatus;
+  showRun: boolean;
+}) {
+  const backend = useBackend();
+  const [resuming, setResuming] = useState(false);
   if (status.problem) {
     return (
       <div className="index-progress">
@@ -71,9 +109,7 @@ export function IndexProgress() {
   if (status.paused) {
     return (
       <div className="index-progress index-progress--paused">
-        <p className="index-progress__line" role="status">
-          Indexing paused
-        </p>
+        <p className="index-progress__line">Indexing paused</p>
         <Button
           variant="ghost"
           disabled={resuming}
@@ -107,9 +143,5 @@ export function IndexProgress() {
   }
   const summary = summarise(status);
   if (!summary) return null;
-  return (
-    <p className="index-progress index-progress--done" role="status">
-      {summary}
-    </p>
-  );
+  return <p className="index-progress index-progress--done">{summary}</p>;
 }

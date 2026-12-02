@@ -72,9 +72,11 @@ describe("the quick-search panel", () => {
     ).toEqual(["source:codex"]);
     const rows = within(await results()).getAllByRole("option");
     for (const row of rows) {
-      expect(within(row).getByRole("img").getAttribute("aria-label")).toBe(
-        "Codex",
-      );
+      expect(
+        within(row)
+          .getByRole("img", { hidden: true })
+          .getAttribute("aria-label"),
+      ).toBe("Codex");
     }
   });
 
@@ -128,7 +130,9 @@ describe("the quick-search panel", () => {
     await user.keyboard("{Meta>}c{/Meta}");
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(writeText.mock.calls[0][0]).toMatch(/cobalt heron/i);
-    expect(screen.getByRole("status").textContent).toBe("Copied the message.");
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContain("Copied the message.");
     await user.keyboard("{Escape}");
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });

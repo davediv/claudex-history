@@ -57,6 +57,19 @@ export function ProgressIndicator({ label, value }: ProgressIndicatorProps) {
   );
 }
 
+/**
+ * A polite live region that stays in the page, so a screen reader reads out
+ * each new thing it says (D-90). It is not seen: what it says is on screen
+ * already, in the screen's own words.
+ */
+export function Announcement({ text }: { text: string }) {
+  return (
+    <p className="visually-hidden" role="status">
+      {text}
+    </p>
+  );
+}
+
 type NoticeBannerProps = {
   tone?: "info" | "success" | "warning" | "error";
   title?: string;

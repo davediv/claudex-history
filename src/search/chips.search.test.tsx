@@ -25,7 +25,9 @@ function resultSources(): string[] {
     .getAllByRole("group")
     .map(
       (group) =>
-        within(group).getAllByRole("img")[0].getAttribute("aria-label") ?? "",
+        within(group)
+          .getAllByRole("img", { hidden: true })[0]
+          .getAttribute("aria-label") ?? "",
     );
 }
 
@@ -130,9 +132,11 @@ describe("search chips", () => {
       expect(within(list()).getAllByRole("option").length).toBeLessThan(before),
     );
     for (const option of within(list()).getAllByRole("option")) {
-      expect(within(option).getByRole("img").getAttribute("aria-label")).toBe(
-        "Codex",
-      );
+      expect(
+        within(option)
+          .getByRole("img", { hidden: true })
+          .getAttribute("aria-label"),
+      ).toBe("Codex");
     }
   });
 

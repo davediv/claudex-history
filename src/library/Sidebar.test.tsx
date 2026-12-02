@@ -79,7 +79,10 @@ describe("the sidebar's projects", () => {
     expect(item("quartz-app").getAttribute("aria-current")).toBe("page");
     await waitFor(() => expect(timelineRows()).toHaveLength(6));
     const sources = timelineRows().map(
-      (row) => within(row).getByRole("img").getAttribute("aria-label") ?? "",
+      (row) =>
+        within(row)
+          .getByRole("img", { hidden: true })
+          .getAttribute("aria-label") ?? "",
     );
     expect(new Set(sources)).toEqual(new Set(["Claude Code", "Codex"]));
 

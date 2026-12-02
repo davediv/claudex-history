@@ -394,7 +394,7 @@ describe("a transcript's chips", () => {
     renderTranscript(MAIN);
     await untilShown();
     const command = chip("Bash rg --count marzipanpylon");
-    expect(command.getAttribute("aria-label")).toMatch(/ passed$/);
+    expect(chip(/^Bash rg --count marzipanpylon .* passed$/)).toBe(command);
     expect(command.querySelector(".chip__status--passed")).toBeTruthy();
     await user.click(command);
     expect(detailOf(command)?.textContent).toContain(
@@ -405,8 +405,8 @@ describe("a transcript's chips", () => {
     renderTranscript(ROBUST);
     await untilShown();
     const failed = within(screen.getByLabelText("Messages"))
-      .getAllByRole("button")
-      .find((button) => button.getAttribute("aria-label")?.endsWith("failed"));
+      .getAllByRole("button", { name: / failed$/ })
+      .find((button) => button.classList.contains("chip"));
     expect(failed?.querySelector(".chip__status--failed")).toBeTruthy();
     await user.click(failed!);
     expect(detailOf(failed!)?.textContent).toContain("Output · failed");

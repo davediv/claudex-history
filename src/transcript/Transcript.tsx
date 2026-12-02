@@ -352,7 +352,7 @@ function TranscriptHeader({
   const resume = useResume();
   return (
     <header className="transcript__header">
-      <h2 className="transcript__title">
+      <h2 className="transcript__title" dir="auto">
         {detail ? sessionTitle(detail) : " "}
       </h2>
       {detail && (

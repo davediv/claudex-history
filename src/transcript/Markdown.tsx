@@ -16,6 +16,7 @@ import { useBackend } from "../bridge";
 import type { FindPart } from "../bridge/generated/FindPart";
 import type { Image } from "../bridge/generated/Image";
 import { HitsContext } from "./find";
+import { rehypeDirection } from "./rehype-direction";
 import { rehypeMark } from "./rehype-mark";
 
 /** A link that opens in the default browser, and only when clicked. */
@@ -79,8 +80,12 @@ const urlTransform: Options["urlTransform"] = (url, key) =>
   key === "src" && url.startsWith("data:image/")
     ? url
     : defaultUrlTransform(url);
-// Fenced code is highlighted by its language, never guessed.
-const rehypePlugins: Options["rehypePlugins"] = [rehypeHighlight];
+// Fenced code is highlighted by its language, never guessed; each block of
+// text reads in its own direction.
+const rehypePlugins: Options["rehypePlugins"] = [
+  rehypeHighlight,
+  rehypeDirection,
+];
 const AGENT: Options["remarkPlugins"] = [remarkGfm];
 // What the person typed keeps its line breaks.
 const PERSON: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
@@ -103,6 +108,7 @@ export const Markdown = memo(function Markdown({
   const plugins: Options["rehypePlugins"] = needle
     ? [
         rehypeHighlight,
+        rehypeDirection,
         [
           rehypeMark,
           { needle, active: active?.part === part ? active.nth : -1 },

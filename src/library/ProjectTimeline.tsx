@@ -19,7 +19,7 @@ import { sourceName } from "../ui/sources";
 import { isMenuKey } from "../ui/menu";
 import { formatSpend, formatTokens, tokensOf } from "../ui/spend";
 import { dateOf, dayOf, formatClock, formatFull } from "../ui/time";
-import { sessionTitle } from "../ui/titles";
+import { sessionLabel, sessionTitle } from "../ui/titles";
 import { FILTERS } from "./filters";
 import { RowActionsView } from "./RowActions";
 import { ariaKeys } from "../shortcuts/registry";
@@ -190,11 +190,22 @@ export function ProjectTimeline({
                       }
                     }}
                   >
-                    <SourceBadge source={row.source} />
-                    <span className="timeline__title">{sessionTitle(row)}</span>
-                    <span className="timeline__branch">{row.branch ?? ""}</span>
+                    {/* Heard in words; its short forms are only seen. */}
+                    <span className="visually-hidden">{sessionLabel(row)}</span>
+                    <SourceBadge source={row.source} hidden />
+                    <span
+                      className="timeline__title"
+                      dir="auto"
+                      aria-hidden="true"
+                    >
+                      {sessionTitle(row)}
+                    </span>
+                    <span className="timeline__branch" aria-hidden="true">
+                      {row.branch ?? ""}
+                    </span>
                     {row.lastActive && (
                       <time
+                        aria-hidden="true"
                         className="meta"
                         dateTime={row.lastActive}
                         title={formatFull(row.lastActive)}

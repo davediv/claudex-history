@@ -29,7 +29,7 @@ import { RowActionsView } from "./RowActions";
 import { isResumeKey, useRowActions } from "./useRowActions";
 import { ariaKeys, isShortcut } from "../shortcuts/registry";
 import { formatAgo, formatFull } from "../ui/time";
-import { sessionTitle } from "../ui/titles";
+import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
 import "./library.css";
 
 /** No chip, kept the same between renders. */
@@ -316,7 +316,7 @@ const SessionOption = memo(function SessionOption({
   onMenu,
 }: SessionOptionProps) {
   const detail = [
-    row.project ?? (row.folder && folderName(row.folder)),
+    sessionPlace(row),
     row.branch,
     row.subagents > 0 && plural(row.subagents, "subagent"),
     ...row.tags.map((tag) => `#${tag}`),
@@ -333,8 +333,12 @@ const SessionOption = memo(function SessionOption({
       onClick={() => onSelect(row)}
       onContextMenu={(event) => onMenu(row, event)}
     >
-      <span className="list-row__title">{sessionTitle(row)}</span>
-      <span className="session-list__trailing">
+      {/* Heard in words; its short forms ("CC", "3h") are only seen. */}
+      <span className="visually-hidden">{sessionLabel(row)}</span>
+      <span className="list-row__title" dir="auto" aria-hidden="true">
+        {sessionTitle(row)}
+      </span>
+      <span className="session-list__trailing" aria-hidden="true">
         {row.starred && (
           <span className="session-list__star" role="img" aria-label="Starred">
             <StarIcon filled />
@@ -351,7 +355,11 @@ const SessionOption = memo(function SessionOption({
           </time>
         )}
       </span>
-      <span className="list-row__detail" title={row.folder ?? undefined}>
+      <span
+        className="list-row__detail"
+        title={row.folder ?? undefined}
+        aria-hidden="true"
+      >
         <SourceDeletedMark state={row.state} />
         {detail.join(" · ")}
       </span>
@@ -438,9 +446,4 @@ function noStoreFound(status: IndexStatus): boolean {
 
 function optionId(key: string): string {
   return `session-${key}`;
-}
-
-/** The last part of a folder's path, its name. */
-function folderName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
 }

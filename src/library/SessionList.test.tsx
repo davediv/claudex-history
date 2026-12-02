@@ -114,7 +114,9 @@ describe("the library list", () => {
 
     const first = options()[0];
     expect(within(first).getByText("Rename the ranking flag")).toBeTruthy();
-    expect(within(first).getByRole("img", { name: "Codex" })).toBeTruthy();
+    expect(
+      within(first).getByRole("img", { name: "Codex", hidden: true }),
+    ).toBeTruthy();
     expect(first.textContent).toContain("quartz-app · main");
     expect(first.querySelector("time")?.getAttribute("dateTime")).toBe(
       "2026-11-26T12:01:53.932Z",
@@ -125,7 +127,7 @@ describe("the library list", () => {
     );
     expect(main?.textContent).toContain("quartz-app · main · 2 subagents");
     expect(
-      within(main!).getByRole("img", { name: "Claude Code" }),
+      within(main!).getByRole("img", { name: "Claude Code", hidden: true }),
     ).toBeTruthy();
     const codexMain = options().find((option) =>
       option.textContent?.includes("Tune search ranking"),

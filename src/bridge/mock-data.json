@@ -2429,7 +2429,7 @@
         "context": null,
         "kind": {
           "type": "text",
-          "text": "日本語の短い要約も付けてください。",
+          "text": "日本語とアラビア語の短い要約も付けてください。",
           "images": []
         },
         "usage": null,
@@ -2442,7 +2442,7 @@
         "context": null,
         "kind": {
           "type": "text",
-          "text": "要約: harbor-cli 0.5 では JSON 出力、Windows の設定パスの修正、clap の更新が入りました。",
+          "text": "要約: harbor-cli 0.5 では JSON 出力、Windows の設定パスの修正、clap の更新が入りました。\n\nملخص: يضيف الإصدار 0.5 مخرجات منظمة، ويصلح مسار الإعدادات على نظام ويندوز، ويحدّث المكتبات.",
           "images": []
         },
         "usage": {

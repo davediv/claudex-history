@@ -54,10 +54,23 @@ const SURFACES = [
   "--color-surface-selected",
 ];
 
-/** Text and the backgrounds it sits on; each pair needs 4.5:1. */
+/**
+ * Text and the backgrounds it sits on; each pair needs 4.5:1. The accent
+ * and the tones also colour links, notes and essential icons, such as a
+ * starred session's star, on the plain surfaces.
+ */
 const TEXT_PAIRS: [string, string][] = [
-  ...["--color-text", "--color-text-secondary", "--color-text-muted"].flatMap(
-    (text) => SURFACES.map((surface): [string, string] => [text, surface]),
+  ...[
+    "--color-text",
+    "--color-text-secondary",
+    "--color-text-muted",
+    "--color-accent",
+    "--color-info-text",
+    "--color-success-text",
+    "--color-warning-text",
+    "--color-danger-text",
+  ].flatMap((text) =>
+    SURFACES.map((surface): [string, string] => [text, surface]),
   ),
   ["--color-on-accent", "--color-accent"],
   ["--color-on-accent", "--color-accent-hover"],

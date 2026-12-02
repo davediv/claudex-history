@@ -72,7 +72,10 @@ describe("starring a session", () => {
     await user.click(starred);
     await waitFor(() => expect(titles()).toEqual([MAIN_TITLE]));
     expect(
-      within(option(MAIN_TITLE)!).getByRole("img", { name: "Starred" }),
+      within(option(MAIN_TITLE)!).getByRole("img", {
+        name: "Starred",
+        hidden: true,
+      }),
     ).toBeTruthy();
 
     await user.click(star);
@@ -97,14 +100,20 @@ describe("starring a session", () => {
     );
     await waitFor(() =>
       expect(
-        within(option(CODEX_TITLE)!).queryByRole("img", { name: "Starred" }),
+        within(option(CODEX_TITLE)!).queryByRole("img", {
+          name: "Starred",
+          hidden: true,
+        }),
       ).toBeTruthy(),
     );
     fireEvent.contextMenu(option(CODEX_TITLE)!, { clientX: 40, clientY: 80 });
     await user.click(screen.getByRole("menuitem", { name: "Unstar" }));
     await waitFor(() =>
       expect(
-        within(option(CODEX_TITLE)!).queryByRole("img", { name: "Starred" }),
+        within(option(CODEX_TITLE)!).queryByRole("img", {
+          name: "Starred",
+          hidden: true,
+        }),
       ).toBeNull(),
     );
   });

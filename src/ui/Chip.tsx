@@ -12,7 +12,11 @@ type ChipProps = {
   pressed?: boolean;
   /** For a chip that opens content in place: whether it is open. */
   expanded?: boolean;
-  /** Its accessible name, when the visible text is not enough. */
+  /**
+   * What it is heard as, when its visible text reads badly aloud, such as
+   * "+3 −1". It is the chip's content, unseen, rather than an aria-label,
+   * so its name holds no words a speech user cannot see (WCAG 2.5.3).
+   */
   label?: string;
   title?: string;
   /**
@@ -48,8 +52,11 @@ export function Chip({
 }: ChipProps) {
   const content = (
     <>
+      {label && <span className="visually-hidden">{label}</span>}
       {icon}
-      <span className="chip__label">{children}</span>
+      <span className="chip__label" aria-hidden={label ? true : undefined}>
+        {children}
+      </span>
     </>
   );
   if (onRemove) {
@@ -71,18 +78,9 @@ export function Chip({
     );
   }
   if (!onClick) {
-    // A plain span cannot carry aria-label, so a label is read out instead
-    // of the visible text.
     return (
       <span className={cx("chip", className)} title={title}>
-        {label ? (
-          <>
-            <span className="visually-hidden">{label}</span>
-            <span aria-hidden="true">{content}</span>
-          </>
-        ) : (
-          content
-        )}
+        {content}
       </span>
     );
   }
@@ -93,7 +91,6 @@ export function Chip({
       onClick={onClick}
       aria-pressed={pressed}
       aria-expanded={expanded}
-      aria-label={label}
       title={title}
     >
       {content}

@@ -18,14 +18,13 @@ use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
 use crate::test_support::{
-    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, heard, mock_app, mock_system,
-    run, set_modified, snapshot, stores_at, temp_index, write_claude_session,
+    Corpus, GENERATED_PROJECT, MAIN, PLAIN_ROLLOUT, expected, expected_sessions, fixtures, heard,
+    mock_app, mock_system, run, set_modified, snapshot, stores_at, temp_index,
+    write_claude_session,
 };
 
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const ROBUST: &str = "c1a0de00-0000-4000-8000-000000000007";
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
-const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
 
 /// The rest of `cc-robust`'s unfinished last line.
 const ROBUST_REST: &str = "ten.\"},\"uuid\":\"c1a0de07-0000-4000-9000-00000000000c\",\"timestamp\":\"2026-11-18T12:00:20.685Z\"}\n";
@@ -277,7 +276,7 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
     )
     .unwrap();
     // cx-compact is plain in both places: the newer copy wins.
-    let older = rollout(COMPACT);
+    let older = rollout(PLAIN_ROLLOUT);
     let newer = backup.path().join(older.file_name().unwrap());
     fs::copy(&older, &newer).unwrap();
     // A copy keeps its source's modified time, so both are set.
@@ -301,7 +300,7 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
     let path_of =
         |id: &str| PathBuf::from(read_state(&index, &codex::SOURCE, id).file.unwrap().path);
     assert_eq!(path_of(CLI_MAIN), plain, "plain over compressed");
-    assert_eq!(path_of(COMPACT), newer, "then the newest");
+    assert_eq!(path_of(PLAIN_ROLLOUT), newer, "then the newest");
 }
 
 #[test]

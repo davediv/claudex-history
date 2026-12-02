@@ -6,11 +6,9 @@ use std::fs;
 
 use super::*;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, fixtures, run, snapshot, stores_at, temp_index};
-
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
-const SUBAGENTS: [&str; 2] = ["ac0ffee0000000001", "ac0ffee0000000002"];
-const ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
+use crate::test_support::{
+    Corpus, MAIN, PLAIN_ROLLOUT, SUBAGENTS, fixtures, run, snapshot, stores_at, temp_index,
+};
 
 fn indexed(index: &Index, source: &Source, id: &str) -> bool {
     index.session(source, id).unwrap().is_some()
@@ -54,7 +52,7 @@ fn a_rescan_a_relaunch_and_a_rebuild_do_not_bring_a_removed_session_back() {
         .unwrap()
         .unwrap();
     index
-        .remove_session(&codex::SOURCE, ROLLOUT)
+        .remove_session(&codex::SOURCE, PLAIN_ROLLOUT)
         .unwrap()
         .unwrap();
 
@@ -69,7 +67,7 @@ fn a_rescan_a_relaunch_and_a_rebuild_do_not_bring_a_removed_session_back() {
     for (source, id) in [
         (claude::SOURCE, MAIN),
         (claude::SOURCE, SUBAGENTS[0]),
-        (codex::SOURCE, ROLLOUT),
+        (codex::SOURCE, PLAIN_ROLLOUT),
     ] {
         assert!(!indexed(&index, &source, id), "{id} stays out");
         let _ = archive.remove(&source, id);
@@ -109,20 +107,18 @@ fn removed_sessions_are_listed_and_restored_from_their_source_files() {
 fn a_removed_session_whose_source_is_gone_cannot_be_restored() {
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
-    let rollout = corpus
-        .codex()
-        .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+    let rollout = corpus.plain_rollout();
     fs::remove_file(rollout).unwrap();
     run(&mut index, &corpus.stores());
     let state = index
-        .session(&codex::SOURCE, ROLLOUT)
+        .session(&codex::SOURCE, PLAIN_ROLLOUT)
         .unwrap()
         .unwrap()
         .state;
     assert_eq!(state, SessionState::SourceDeleted);
 
     index
-        .remove_session(&codex::SOURCE, ROLLOUT)
+        .remove_session(&codex::SOURCE, PLAIN_ROLLOUT)
         .unwrap()
         .unwrap();
     let listed = index.removed_sessions().unwrap();

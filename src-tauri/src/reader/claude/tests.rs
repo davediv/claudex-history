@@ -18,12 +18,11 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MemoryUse, assert_matches_figure,
+    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MAIN, MemoryUse, assert_matches_figure,
     claude_record, copy_tree, expected, expected_sessions, fixtures, measure_memory, serde_name,
     set_modified, snapshot, write_claude_session,
 };
 
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 const CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
 const REWIND: &str = "c1a0de00-0000-4000-8000-000000000003";
 const MULTIFOLDER: &str = "c1a0de00-0000-4000-8000-000000000004";

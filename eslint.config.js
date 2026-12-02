@@ -5,6 +5,13 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/**
+ * What the rules that forbid a request from the interface say. The release
+ * gate (scripts/gate/network.ts) finds their findings by it.
+ */
+export const NO_REQUEST =
+  "The interface makes no network request (NFR-07); the update check is the core's.";
+
 export default defineConfig([
   globalIgnores([
     "dist",
@@ -44,6 +51,32 @@ export default defineConfig([
             },
           ],
         },
+      ],
+    },
+  },
+  {
+    // The interface makes no network request (NFR-07): the update check, the
+    // only request the app makes, is the core's.
+    files: ["src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        ...[
+          "fetch",
+          "XMLHttpRequest",
+          "WebSocket",
+          "EventSource",
+          "WebTransport",
+        ].map((name) => ({ name, message: NO_REQUEST })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].map((object) => ({
+          object,
+          property: "fetch",
+          message: NO_REQUEST,
+        })),
+        { object: "navigator", property: "sendBeacon", message: NO_REQUEST },
       ],
     },
   },

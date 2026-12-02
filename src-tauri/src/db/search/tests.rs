@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::db::ChipFilters;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, expected, indexed_corpus};
-
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
+use crate::test_support::{Corpus, MAIN, expected, indexed_corpus};
 
 fn marker(key: &str) -> String {
     expected()["markers"][key].as_str().unwrap().to_owned()

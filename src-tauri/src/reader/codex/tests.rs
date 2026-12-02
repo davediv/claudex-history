@@ -17,8 +17,8 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    assert_matches_figure, copy_tree, expected_sessions, fixtures, serde_name, set_modified,
-    snapshot,
+    PLAIN_ROLLOUT, assert_matches_figure, copy_tree, expected_sessions, fixtures, serde_name,
+    set_modified, snapshot,
 };
 
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
@@ -28,7 +28,6 @@ const GUARDIAN: &str = "c0de0000-0000-7000-8000-000000000005";
 const EXEC: &str = "c0de0000-0000-7000-8000-000000000006";
 const MCP: &str = "c0de0000-0000-7000-8000-000000000007";
 const ARCHIVED: &str = "c0de0000-0000-7000-8000-000000000008";
-const COMPACT: &str = "c0de0000-0000-7000-8000-000000000009";
 const LEGACY: &str = "c0de0000-0000-7000-8000-000000000010";
 const GHOST: &str = "c0de0000-0000-7000-8000-000000000099";
 
@@ -371,7 +370,7 @@ fn codex_records_are_read_in_recorded_order_with_context_apart() {
     };
     assert_eq!(added.edits[0].change, FileChange::Created);
 
-    let compact = read_whole(&reader, &files[COMPACT]);
+    let compact = read_whole(&reader, &files[PLAIN_ROLLOUT]);
     let markers: Vec<(MarkerKind, Option<String>)> = compact
         .messages
         .iter()

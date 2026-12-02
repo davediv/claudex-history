@@ -154,10 +154,9 @@ fn call_input(call: &ToolCall) -> (FindPart, Vec<Cow<'_, str>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{expected, indexed_corpus};
+    use crate::test_support::{MAIN, expected, indexed_corpus};
 
     const CLAUDE: Source = Source::new("claudeCode");
-    const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
     const CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
     const LARGE: &str = "c1a0de00-0000-4000-8000-000000000008";
 

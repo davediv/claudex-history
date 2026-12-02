@@ -5,23 +5,17 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::Manager;
-use tauri::test::MockRuntime;
 
-use super::watch::{self, WatchConfig};
 use super::*;
 use crate::db::ArchiveState;
 use crate::reader::{claude, codex};
 use crate::test_support::{
-    Corpus, GENERATED_PROJECT, mock_app, stores_at, until, write_claude_session,
+    Corpus, GENERATED_PROJECT, PLAIN_ROLLOUT, Watched, mock_app, until, write_claude_session,
 };
-
-const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
-const ROLLOUT_NAME: &str = "rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl";
 
 /// The rest of the plain rollout's unfinished last line: the person's
 /// prompt, "half-written".
@@ -51,80 +45,6 @@ fn append(path: &Path, text: &str) {
         .unwrap()
         .write_all(text.as_bytes())
         .unwrap();
-}
-
-fn rollout(corpus: &Corpus) -> PathBuf {
-    corpus
-        .codex()
-        .join("sessions/2026/11/26")
-        .join(ROLLOUT_NAME)
-}
-
-/// Paces the service quickly, so the tests need not wait on it.
-fn quick() -> WatchConfig {
-    WatchConfig {
-        debounce: Duration::from_millis(50),
-        heartbeat: Duration::from_millis(200),
-        run: RunOptions {
-            copy_after: Duration::ZERO,
-            grace: Duration::from_millis(300),
-        },
-    }
-}
-
-/// The service watching `corpus`, indexing into `data`.
-struct Watched {
-    app: tauri::App<MockRuntime>,
-    service: Option<JoinHandle<()>>,
-}
-
-impl Watched {
-    fn start(corpus: &Corpus, data: &Path) -> Self {
-        let app = mock_app();
-        app.manage(Indexing::default());
-        let (claude, codex) = (corpus.claude(), corpus.codex());
-        let service = watch::start(
-            app.handle(),
-            data.to_owned(),
-            move || stores_at(&claude, &codex),
-            quick(),
-        )
-        .unwrap();
-        Self {
-            app,
-            service: Some(service),
-        }
-    }
-
-    fn status(&self) -> IndexStatus {
-        self.app.state::<Indexing>().status()
-    }
-
-    /// Waits for a finished run.
-    fn settled(&self) {
-        until(Duration::from_secs(20), || {
-            let status = self.status();
-            !status.running && status.last_run.is_some()
-        })
-        .expect("a run finishes");
-    }
-
-    /// Pauses or resumes indexing as the settings screen does.
-    fn set_paused(&self, data: &Path, paused: bool) {
-        let mut index = Index::open_in(data).unwrap();
-        let changes = json!({ "indexingPaused": paused });
-        let settings = index.update_settings(changes.as_object().unwrap()).unwrap();
-        follow_settings(self.app.handle(), &settings);
-    }
-}
-
-impl Drop for Watched {
-    fn drop(&mut self) {
-        self.app.state::<Indexing>().stop();
-        if let Some(service) = self.service.take() {
-            let _ = service.join();
-        }
-    }
 }
 
 #[test]
@@ -166,7 +86,7 @@ fn a_message_appended_while_watched_is_read_on_from_its_offset_and_archived_agai
     };
     let was_active = session().session.last_active;
 
-    append(&rollout(&corpus), ROLLOUT_REST);
+    append(&corpus.plain_rollout(), ROLLOUT_REST);
     until(Duration::from_secs(5), || {
         index.read_states(&codex::SOURCE).unwrap()[PLAIN_ROLLOUT].archive_state()
             == Some(ArchiveState::Current)
@@ -207,15 +127,15 @@ fn an_unfinished_last_line_waits_and_is_read_once_when_complete_while_watching()
     };
     // The rollout ends in a line still being written.
     assert_eq!(run(&mut index), messages, "the unfinished line waits");
-    append(&rollout(&corpus), ROLLOUT_REST);
+    append(&corpus.plain_rollout(), ROLLOUT_REST);
     assert_eq!(run(&mut index), messages + 1, "read once complete");
     assert_eq!(run(&mut index), messages + 1, "and only once");
 
     let line = agent_line("2026-11-30T09:00:00.000Z", "Written in two parts.");
     let (head, tail) = line.split_at(line.len() / 2);
-    append(&rollout(&corpus), head);
+    append(&corpus.plain_rollout(), head);
     assert_eq!(run(&mut index), messages + 1);
-    append(&rollout(&corpus), tail);
+    append(&corpus.plain_rollout(), tail);
     assert_eq!(run(&mut index), messages + 2);
     assert_eq!(run(&mut index), messages + 2);
 }
@@ -244,7 +164,7 @@ fn a_rollout_compressed_or_moved_to_the_archived_folder_while_watched_stays_one_
     let count = sessions(&index);
 
     // Compressed: the plain file gives way to a .jsonl.zst.
-    let plain = rollout(&corpus);
+    let plain = corpus.plain_rollout();
     let compressed = PathBuf::from(format!("{}.zst", plain.display()));
     fs::write(
         &compressed,
@@ -257,7 +177,7 @@ fn a_rollout_compressed_or_moved_to_the_archived_folder_while_watched_stays_one_
     let archived = corpus
         .codex()
         .join("archived_sessions")
-        .join(format!("{ROLLOUT_NAME}.zst"));
+        .join(compressed.file_name().unwrap());
     fs::rename(&compressed, &archived).unwrap();
     let outcome = run(&mut index);
 
@@ -294,7 +214,7 @@ fn a_file_missing_for_less_than_the_grace_is_looked_for_again_before_anything_ch
         .unwrap()
     };
     let state = |index: &Index| index.read_states(&codex::SOURCE).unwrap()[PLAIN_ROLLOUT].state;
-    let file = rollout(&corpus);
+    let file = corpus.plain_rollout();
     let aside = corpus.codex().join("aside");
 
     // Briefly gone, then back: nothing changes.
@@ -336,7 +256,7 @@ fn pausing_stops_reading_within_a_second_and_holds_across_a_relaunch_until_resum
     })
     .expect("the run gets going");
 
-    watched.set_paused(data.path(), true);
+    watched.set_paused(true);
     let stopped =
         until(Duration::from_secs(5), || !watched.status().running).expect("reading stops");
     assert!(
@@ -361,7 +281,7 @@ fn pausing_stops_reading_within_a_second_and_holds_across_a_relaunch_until_resum
     assert!(status.paused && !status.running);
     assert_eq!(status.last_run, None);
 
-    relaunched.set_paused(data.path(), false);
+    relaunched.set_paused(false);
     relaunched.settled();
     let status = relaunched.status();
     assert!(!status.paused);

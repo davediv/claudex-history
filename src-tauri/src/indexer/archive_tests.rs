@@ -2,10 +2,8 @@
 //! read, copied again as it grows, and kept, marked source deleted, once its
 //! file is gone (D-22, D-50, D-86).
 
-use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -13,11 +11,10 @@ use super::*;
 use crate::db::{ArchiveState, SessionFilter};
 use crate::reader::claude;
 use crate::reader::codex;
-use crate::test_support::{Corpus, fixtures, run, snapshot, stores_at, temp_index};
-
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
-const SUBAGENT: &str = "ac0ffee0000000001";
-const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
+use crate::test_support::{
+    Corpus, MAIN, PLAIN_ROLLOUT, SUBAGENT, files_under, fixtures, run, snapshot, stores_at,
+    temp_index,
+};
 
 fn archive_of(index: &Index) -> Archive {
     Archive::in_data_dir(index.data_dir())
@@ -30,23 +27,6 @@ fn set_archive(index: &mut Index, enabled: bool) {
 
 fn state_of(index: &Index, source: &Source, id: &str) -> ReadState {
     index.read_states(source).unwrap().remove(id).unwrap()
-}
-
-/// Every file under `root`, by its path inside it.
-fn files_under(root: &Path) -> BTreeSet<PathBuf> {
-    let mut found = BTreeSet::new();
-    let mut folders = vec![root.to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                found.insert(path.strip_prefix(root).unwrap().to_owned());
-            }
-        }
-    }
-    found
 }
 
 #[test]
@@ -123,9 +103,7 @@ fn a_session_that_grows_is_archived_again_and_its_copy_tracked_as_current_or_beh
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
     let archive = archive_of(&index);
-    let rollout = corpus
-        .codex()
-        .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+    let rollout = corpus.plain_rollout();
     let line = "{\"timestamp\":\"2026-11-26T12:30:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"Archived again.\"}}\n";
 
     // With copying paused, the grown file is read on but its copy is behind.
@@ -238,9 +216,7 @@ fn with_the_archive_off_nothing_is_copied_and_a_session_whose_source_goes_leaves
         "no copy is written while the archive is off"
     );
 
-    let rollout = corpus
-        .codex()
-        .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+    let rollout = corpus.plain_rollout();
     fs::remove_file(rollout).unwrap();
     run(&mut index, &corpus.stores());
     assert_eq!(index.session(&codex::SOURCE, PLAIN_ROLLOUT).unwrap(), None);

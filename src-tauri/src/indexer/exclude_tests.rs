@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::*;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, project_named, run};
+use crate::test_support::{Corpus, add_rollout, project_named, run};
 
 const QUARTZ: &str = "quartz-app";
 
@@ -47,13 +47,7 @@ fn start_new_sessions(corpus: &Corpus) -> [(Source, &'static str); 3] {
         worktree,
     );
     let rollout = "c0de0000-0000-7000-8000-0000000000e3";
-    let day = corpus.codex().join("sessions/2026/11/26");
-    copy_as(
-        &day.join("rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl"),
-        &day.join(format!("rollout-2026-11-28T12-00-00-{rollout}.jsonl")),
-        "c0de0000-0000-7000-8000-000000000009",
-        rollout,
-    );
+    add_rollout(&corpus.codex().join("sessions/2026/11/26"), rollout);
     [
         (claude::SOURCE, subfolder),
         (claude::SOURCE, worktree),

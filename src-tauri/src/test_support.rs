@@ -83,6 +83,21 @@ pub fn run(
     crate::indexer::index_stores(index, stores, |_| {}).unwrap()
 }
 
+/// Every session in `index`, Claude Code's then Codex's, each by id: its
+/// source, id and read state.
+pub fn read_states(index: &crate::db::Index) -> Vec<(Source, String, crate::db::ReadState)> {
+    [crate::reader::claude::SOURCE, crate::reader::codex::SOURCE]
+        .into_iter()
+        .flat_map(|source| {
+            let mut states: Vec<_> = index.read_states(&source).unwrap().into_iter().collect();
+            states.sort_by(|a, b| a.0.cmp(&b.0));
+            states
+                .into_iter()
+                .map(move |(id, state)| (source.clone(), id, state))
+        })
+        .collect()
+}
+
 /// Waits up to `limit` for `done`, looking every 10 ms: how long it took, or
 /// `None` if it never came.
 pub fn until(
@@ -108,8 +123,7 @@ impl Corpus {
     /// A fresh copy of both fixture stores, in a folder of its own.
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        copy_tree(&fixtures().join("claude"), &dir.path().join("claude"));
-        copy_tree(&fixtures().join("codex"), &dir.path().join("codex"));
+        copy_fixture_stores(dir.path());
         Self { dir }
     }
 
@@ -121,6 +135,11 @@ impl Corpus {
     /// The copy's Codex store.
     pub fn codex(&self) -> std::path::PathBuf {
         self.dir.path().join("codex")
+    }
+
+    /// The plain rollout's file in the copy (`cx-compact`).
+    pub fn plain_rollout(&self) -> std::path::PathBuf {
+        folders::plain_rollout_in(&self.codex())
     }
 
     /// Both of the copy's stores, with their readers.
@@ -303,15 +322,20 @@ pub fn assert_matches_figure(read: &crate::reader::SessionRead, figure: &serde_j
     );
 }
 
-pub use folders::{copy_tree, expected, expected_sessions, fixtures, set_modified, snapshot};
+pub use folders::{
+    BACKUP_ROLLOUT, MAIN, PLAIN_ROLLOUT, SUBAGENT, SUBAGENTS, add_rollout, copy_fixture_stores,
+    copy_tree, expected, expected_sessions, files_under, fill_flat_backup, fixtures, flat_backup,
+    set_modified, snapshot,
+};
 pub use generated::{
     GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, claude_record, write_claude_session,
 };
 pub use memory::{MemoryUse, measure_memory};
+pub use watched::Watched;
 
 /// The fixture corpus, and folder trees to copy and compare.
 mod folders {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::hash::{DefaultHasher, Hasher};
     use std::path::{Path, PathBuf};
@@ -321,6 +345,79 @@ mod folders {
     /// it in place and never write there; copy it to change it.
     pub fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
+    }
+
+    /// The fixture store's main Claude Code session (`cc-main`), and the
+    /// subagents it started.
+    pub const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
+    pub const SUBAGENTS: [&str; 2] = ["ac0ffee0000000001", "ac0ffee0000000002"];
+    pub const SUBAGENT: &str = SUBAGENTS[0];
+
+    /// A plain Codex rollout the fixture store holds (`cx-compact`): its id,
+    /// and its file's name.
+    pub const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
+    const PLAIN_ROLLOUT_NAME: &str =
+        "rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl";
+
+    /// The session a [flat backup](fill_flat_backup) holds that the stores
+    /// do not.
+    pub const BACKUP_ROLLOUT: &str = "c0de0000-0000-7000-8000-0000000000aa";
+
+    /// Copies both fixture stores into `into`, as `into/claude` and
+    /// `into/codex`.
+    pub fn copy_fixture_stores(into: &Path) {
+        copy_tree(&fixtures().join("claude"), &into.join("claude"));
+        copy_tree(&fixtures().join("codex"), &into.join("codex"));
+    }
+
+    /// Fills `folder` as a flat folder of Codex rollouts, such as one the
+    /// person added beside the stores (D-67): a copy of the plain rollout,
+    /// which the stores hold too, and [`BACKUP_ROLLOUT`], which they do not.
+    pub fn fill_flat_backup(folder: &Path) {
+        fs::copy(plain_rollout(), folder.join(PLAIN_ROLLOUT_NAME)).unwrap();
+        add_rollout(folder, BACKUP_ROLLOUT);
+    }
+
+    /// A [flat backup](fill_flat_backup) in a folder of its own.
+    pub fn flat_backup() -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        fill_flat_backup(folder.path());
+        folder
+    }
+
+    /// Writes a copy of the plain rollout into `folder` as the session `id`.
+    pub fn add_rollout(folder: &Path, id: &str) {
+        let text = fs::read_to_string(plain_rollout())
+            .unwrap()
+            .replace(PLAIN_ROLLOUT, id);
+        let path = folder.join(format!("rollout-2026-11-28T10-00-00-{id}.jsonl"));
+        fs::write(path, text).unwrap();
+    }
+
+    /// The plain rollout's file in the Codex store `codex`.
+    pub(super) fn plain_rollout_in(codex: &Path) -> PathBuf {
+        codex.join("sessions/2026/11/26").join(PLAIN_ROLLOUT_NAME)
+    }
+
+    fn plain_rollout() -> PathBuf {
+        plain_rollout_in(&fixtures().join("codex"))
+    }
+
+    /// Every file under `root`, by its path inside it.
+    pub fn files_under(root: &Path) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        let mut folders = vec![root.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    found.insert(path.strip_prefix(root).unwrap().to_owned());
+                }
+            }
+        }
+        found
     }
 
     /// The figures the corpus must produce (`fixtures/expected.json`).
@@ -727,5 +824,103 @@ mod generated {
             word += 1;
         }
         text
+    }
+}
+
+/// The indexing service watching a copy of the fixture stores, as the app
+/// runs it (FEAT-P2-002), quickly paced.
+mod watched {
+    use std::path::{Path, PathBuf};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tauri::Manager;
+    use tauri::test::MockRuntime;
+
+    use super::{Corpus, mock_app, stores_at, until};
+    use crate::db::{Index, Library};
+    use crate::indexer::watch::{self, WatchConfig};
+    use crate::indexer::{IndexStatus, Indexing, RunOptions, follow_settings};
+
+    /// Paces the service quickly, so the tests need not wait on it.
+    fn quick() -> WatchConfig {
+        WatchConfig {
+            debounce: Duration::from_millis(50),
+            heartbeat: Duration::from_millis(200),
+            run: RunOptions {
+                copy_after: Duration::ZERO,
+                grace: Duration::from_millis(300),
+            },
+        }
+    }
+
+    /// The service watching a corpus, indexing into a data folder whose
+    /// library the app's commands find, as the app's do.
+    pub struct Watched {
+        /// The app the service runs in, for its state and commands.
+        pub app: tauri::App<MockRuntime>,
+        data: PathBuf,
+        service: Option<JoinHandle<()>>,
+    }
+
+    impl Watched {
+        /// Starts the service on `corpus`, indexing into `data`, with the
+        /// library there open for the app's commands.
+        pub fn start(corpus: &Corpus, data: &Path) -> Self {
+            let app = mock_app();
+            app.manage(Indexing::default());
+            app.manage(Library::open_in(data));
+            let (claude, codex) = (corpus.claude(), corpus.codex());
+            let service = watch::start(
+                app.handle(),
+                data.to_owned(),
+                move || stores_at(&claude, &codex),
+                quick(),
+            )
+            .unwrap();
+            Self {
+                app,
+                data: data.to_owned(),
+                service: Some(service),
+            }
+        }
+
+        /// Where indexing has got to.
+        pub fn status(&self) -> IndexStatus {
+            self.app.state::<Indexing>().status()
+        }
+
+        /// Waits for a finished run.
+        pub fn settled(&self) {
+            assert!(self.settled_when(|| true), "a run finishes");
+        }
+
+        /// Waits up to 20 s for a finished run after which `done` holds:
+        /// whether one came.
+        pub fn settled_when(&self, done: impl Fn() -> bool) -> bool {
+            until(Duration::from_secs(20), || {
+                let status = self.status();
+                !status.running && status.last_run.is_some() && done()
+            })
+            .is_some()
+        }
+
+        /// Pauses or resumes indexing as the settings screen does.
+        pub fn set_paused(&self, paused: bool) {
+            let mut index = Index::open_in(&self.data).unwrap();
+            let changes = json!({ "indexingPaused": paused });
+            let settings = index.update_settings(changes.as_object().unwrap()).unwrap();
+            follow_settings(self.app.handle(), &settings);
+        }
+    }
+
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            self.app.state::<Indexing>().stop();
+            if let Some(service) = self.service.take() {
+                let _ = service.join();
+            }
+        }
     }
 }

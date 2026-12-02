@@ -15,6 +15,7 @@ import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { storeEnv } from "./store-env";
 
 const root = resolve(import.meta.dirname, "..");
 const base = join(tmpdir(), "claudex-dev-fixtures");
@@ -44,16 +45,7 @@ if (repos.status !== 0) {
   process.exit(1);
 }
 
-// Every relocation variable is set, so the app never fills one in from the
-// login shell and reaches a real store: the copy holds its own state
-// database.
-const env: NodeJS.ProcessEnv = {
-  ...process.env,
-  CLAUDE_CONFIG_DIR: join(stores, "claude"),
-  CODEX_HOME: join(stores, "codex"),
-  CODEX_SQLITE_HOME: join(stores, "codex"),
-  CLAUDEX_DATA_DIR: data,
-};
+const env: NodeJS.ProcessEnv = { ...process.env, ...storeEnv(stores, data) };
 
 console.log(`Fixture stores: ${stores}`);
 console.log(`Data folder:    ${data}`);

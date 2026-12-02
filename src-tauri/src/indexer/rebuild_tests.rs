@@ -10,10 +10,7 @@ use serde_json::json;
 use super::*;
 use crate::model::{Message, MessageKind, Unrecognised, UnrecognisedReason};
 use crate::reader::{Translation, claude};
-use crate::test_support::{Corpus, fixture_repos, run, temp_index};
-
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
-const SUBAGENT: &str = "ac0ffee0000000001";
+use crate::test_support::{Corpus, MAIN, SUBAGENT, fixture_repos, read_states, run, temp_index};
 
 /// A session as [`dump`] lists it: its source, id, state, title and
 /// messages.
@@ -21,22 +18,15 @@ type Dumped = (String, String, SessionState, Option<String>, Vec<Message>);
 
 /// Every session, with its state and messages, as a list to compare.
 fn dump(index: &Index) -> Vec<Dumped> {
-    let mut dumped = Vec::new();
-    for source in [claude::SOURCE, crate::reader::codex::SOURCE] {
-        let mut states: Vec<_> = index.read_states(&source).unwrap().into_iter().collect();
-        states.sort_by(|a, b| a.0.cmp(&b.0));
-        for (id, state) in states {
+    read_states(index)
+        .into_iter()
+        .map(|(source, id, state)| {
             let stored = index.session(&source, &id).unwrap().unwrap();
-            dumped.push((
-                source.id().to_owned(),
-                id,
-                stored.state,
-                stored.session.title(),
-                index.messages(state.row_id).unwrap(),
-            ));
-        }
-    }
-    dumped
+            let messages = index.messages(state.row_id).unwrap();
+            let title = stored.session.title();
+            (source.id().to_owned(), id, stored.state, title, messages)
+        })
+        .collect()
 }
 
 /// The vendor deletes MAIN, with its subagents, and a run notices.
@@ -52,10 +42,9 @@ fn delete_main(corpus: &Corpus, index: &mut Index) {
 }
 
 fn stale(index: &Index) -> usize {
-    [claude::SOURCE, crate::reader::codex::SOURCE]
+    read_states(index)
         .iter()
-        .flat_map(|source| index.read_states(source).unwrap().into_values())
-        .filter(|state| state.reader_version.is_none())
+        .filter(|(_, _, state)| state.reader_version.is_none())
         .count()
 }
 

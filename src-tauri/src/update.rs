@@ -418,7 +418,7 @@ mod tests {
     use tauri::test::MockRuntime;
 
     use super::*;
-    use crate::test_support::{app_with, heard, mock_app, temp_index};
+    use crate::test_support::{app_with, files_under, heard, mock_app, temp_index};
 
     /// A throwaway minisign key pair's public half, written as the updater's
     /// configuration writes one; its secret half was discarded once it had
@@ -827,15 +827,68 @@ mod tests {
                 }
             }
         }
-        // And it reaches the updater only through the core's commands.
-        let capabilities: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
-        for permission in capabilities["permissions"].as_array().unwrap() {
-            let permission = permission.as_str().unwrap_or_default();
-            assert!(
-                !permission.starts_with("updater:") && !permission.starts_with("http:"),
-                "{permission}"
-            );
+        // And its windows hold no permission that reaches the network: they
+        // use the core, which alone runs the updater, and open links in the
+        // person's browser.
+        let capabilities = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        for file in files_under(&capabilities) {
+            if file.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let capability: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(capabilities.join(&file)).unwrap())
+                    .unwrap();
+            for permission in capability["permissions"].as_array().unwrap() {
+                let name = permission
+                    .as_str()
+                    .or(permission["identifier"].as_str())
+                    .unwrap_or_default();
+                assert!(
+                    name.starts_with("core:") || name.starts_with("opener:"),
+                    "{} grants {name}",
+                    file.display()
+                );
+            }
         }
+    }
+
+    #[test]
+    fn only_the_updater_can_reach_the_network() {
+        // NFR-07, from the source: no code built into the app opens a socket,
+        // and only the app's setup and this file name the updater. A network
+        // client crate would have to be a dependency of the core, which the
+        // release gate's dependency check catches. Test files, the benchmark
+        // and each file's own test module, which ends it, are not built into
+        // the app; nor are comments.
+        let socket = regex::Regex::new(
+            r"\b(?:std::net|TcpStream|TcpListener|UdpSocket|libc::(?:socket|connect))\b",
+        )
+        .unwrap();
+        let test_module = regex::Regex::new(r"(?m)^#\[cfg\(test\)\]\s*\nmod \w+ \{").unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for file in files_under(&src) {
+            let name = file.to_string_lossy();
+            let test_only = name.ends_with("tests.rs")
+                || name == "test_support.rs"
+                || name.starts_with("perf/");
+            if test_only || file.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let may_name_updater = name == "lib.rs" || name == "update.rs";
+            let text = std::fs::read_to_string(src.join(&file)).unwrap();
+            let built = test_module
+                .find(&text)
+                .map_or(&*text, |tests| &text[..tests.start()]);
+            for (at, line) in built.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if socket.is_match(code)
+                    || (!may_name_updater && code.contains("tauri_plugin_updater"))
+                {
+                    found.push(format!("{name}:{}", at + 1));
+                }
+            }
+        }
+        assert_eq!(found, Vec::<String>::new());
     }
 }

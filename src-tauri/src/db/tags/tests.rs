@@ -4,12 +4,11 @@ use tauri::Manager;
 
 use super::*;
 use crate::db::{ChipFilters, SearchOrder, SearchQuery, SessionState};
-use crate::test_support::{Corpus, app_with, heard, indexed_corpus, run, snapshot};
+use crate::test_support::{Corpus, MAIN, app_with, heard, indexed_corpus, run, snapshot};
 
 const CLAUDE: Source = Source::new("claudeCode");
 const CODEX: Source = Source::new("codex");
 /// `cc-main`, in quartz-app, with two subagents.
-const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 /// `cx-cli-main`, in quartz-app.
 const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 /// `cc-print`, a Headless run.

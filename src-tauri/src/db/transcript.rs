@@ -281,12 +281,11 @@ mod tests {
     use super::*;
     use crate::model::{Author, MarkerKind};
     use crate::test_support::{
-        GENERATED_PROJECT, expected_sessions, indexed_corpus, stores_at, temp_index,
+        GENERATED_PROJECT, MAIN, expected_sessions, indexed_corpus, stores_at, temp_index,
         write_claude_session,
     };
 
     const CLAUDE: Source = Source::new("claudeCode");
-    const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
     const LARGE: &str = "c1a0de00-0000-4000-8000-000000000008";
 
     fn page(index: &Index, id: &str, offset: u32, limit: u32) -> TranscriptPage {

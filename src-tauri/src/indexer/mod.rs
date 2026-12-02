@@ -40,6 +40,8 @@ mod exclude_tests;
 #[cfg(test)]
 mod folders_tests;
 #[cfg(test)]
+mod read_only_tests;
+#[cfg(test)]
 mod rebuild_tests;
 #[cfg(test)]
 mod remove_tests;

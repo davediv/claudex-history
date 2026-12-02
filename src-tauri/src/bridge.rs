@@ -1544,9 +1544,7 @@ mod tests {
     fn purging_the_archive_turns_it_off_and_takes_out_the_sessions_only_it_kept() {
         let corpus = crate::test_support::Corpus::new();
         let (data, mut index) = corpus.indexed();
-        let gone = corpus
-            .codex()
-            .join("sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
+        let gone = corpus.plain_rollout();
         std::fs::remove_file(gone).unwrap();
         crate::test_support::run(&mut index, &corpus.stores());
         let app = app_on(index, data.path().to_str().unwrap());
@@ -1590,10 +1588,7 @@ mod tests {
         let (data, index) = crate::test_support::temp_index();
         let app = app_on(index, data.path().to_str().unwrap());
         app.manage(Indexing::default());
-        let flat = tempfile::tempdir().unwrap();
-        let rollout = crate::test_support::fixtures()
-            .join("codex/sessions/2026/11/26/rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl");
-        std::fs::copy(&rollout, flat.path().join(rollout.file_name().unwrap())).unwrap();
+        let flat = crate::test_support::flat_backup();
         let path = flat.path().to_string_lossy().into_owned();
         let add = |path: &str| {
             add_folder(

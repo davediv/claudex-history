@@ -12,6 +12,7 @@
 //! unless set) and is deleted at the end. `CLAUDEX_BENCH_IDLE_SECS` sets how
 //! long idle CPU is measured (30 s).
 
+mod gate;
 mod library;
 mod recall;
 
@@ -123,14 +124,24 @@ struct Settings {
     idle: Duration,
 }
 
+/// The environment variable `name`, when it is set and not empty.
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Whether the environment variable `name` is set to something other
+/// than `0`.
+fn flag(name: &str) -> bool {
+    var(name).is_some_and(|value| value != "0")
+}
+
 impl Settings {
     fn from_env() -> Self {
-        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
         let gigabytes: f64 = var("CLAUDEX_BENCH_GB")
             .and_then(|value| value.parse().ok())
             .unwrap_or(5.0);
         Self {
-            real: var("CLAUDEX_BENCH_REAL").is_some_and(|value| value != "0"),
+            real: flag("CLAUDEX_BENCH_REAL"),
             bytes: (gigabytes * GB) as u64,
             dir: var("CLAUDEX_BENCH_DIR").map_or_else(std::env::temp_dir, PathBuf::from),
             idle: Duration::from_secs(

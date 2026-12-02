@@ -1,7 +1,7 @@
 import { ResumeMessage } from "../resume/ResumeButton";
 import { TagsDialog } from "../tags/TagsDialog";
 import { ContextMenu } from "../ui/ContextMenu";
-import { NoticeBanner } from "../ui/Feedback";
+import { Problem } from "../ui/Feedback";
 import { sessionTitle } from "../ui/titles";
 import { type RowActions, rowMenuItems } from "./useRowActions";
 
@@ -23,8 +23,8 @@ export function RowActionsView({
       {menu && (
         <ContextMenu
           at={menu}
-          label={sessionTitle(menu.row)}
-          items={rowMenuItems(menu.row, actions)}
+          label={sessionTitle(menu.item)}
+          items={rowMenuItems(menu.item, actions)}
           onClose={actions.closeMenu}
           returnFocus={menu.returnFocus}
         />
@@ -33,11 +33,10 @@ export function RowActionsView({
         <TagsDialog row={tagging} onClose={() => actions.setTagging(null)} />
       )}
       <div className={className}>
-        {actions.marking.problem && (
-          <NoticeBanner tone="error" title="The star could not be changed">
-            {actions.marking.problem}
-          </NoticeBanner>
-        )}
+        <Problem
+          title="The star could not be changed"
+          problem={actions.marking.problem}
+        />
         <ResumeMessage session={null} actions={actions.resume} />
       </div>
     </>

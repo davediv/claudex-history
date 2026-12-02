@@ -3,17 +3,17 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { StoreReport } from "../bridge/generated/StoreReport";
 import { HotkeySetting } from "../settings/HotkeySetting";
-import { SettingRow } from "../settings/parts";
+import { SettingSwitch } from "../settings/parts";
 import { useAddFolder } from "../settings/useAddFolder";
 import { useSettings } from "../settings/useSettings";
 import { useIndexStatus } from "../shell/useIndexStatus";
+import { ariaKeys } from "../shortcuts/registry";
 import { Button } from "../ui/Button";
-import { NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { Problem, ProgressIndicator } from "../ui/Feedback";
 import { useModal } from "../ui/modal";
 import { plural } from "../ui/plural";
+import { fractionDone } from "../ui/progress";
 import { SourceBadge } from "../ui/SourceBadge";
-import { Switch } from "../ui/Switch";
-import { ariaKeys } from "../shortcuts/registry";
 import { useAction } from "../ui/useAction";
 import "../settings/settings.css";
 import "./firstrun.css";
@@ -29,11 +29,11 @@ export function FirstRunGate({ children }: { children?: ReactNode }) {
   return settings?.firstRunDone === false ? <FirstRun /> : children;
 }
 
-/** The steps, in the order the PRD's flow takes them (§3.13). */
+/** The steps, each its title and body, in the PRD flow's order (§3.13). */
 const STEPS = [
-  "Welcome to Claudex History",
-  "What it keeps",
-  "How you open it",
+  { title: "Welcome to Claudex History", Body: FoundStep },
+  { title: "What it keeps", Body: KeepsStep },
+  { title: "How you open it", Body: OpensStep },
 ];
 
 /**
@@ -42,7 +42,8 @@ const STEPS = [
  * and the update check with their switches, launch at login, and the
  * quick-search hotkey. Indexing is already running behind it, and finishing
  * shows the library, filling as it runs. Every step is reached and left by
- * keyboard: Tab moves, Enter or Space presses, Esc goes back a step.
+ * keyboard: the registry's `nextControl` keys move, `press` presses, and
+ * `close` goes back a step.
  */
 function FirstRun() {
   const { update } = useSettings();
@@ -54,6 +55,7 @@ function FirstRun() {
   const back = () => setStep((at) => Math.max(at - 1, 0));
   const onKeyDown = useModal(dialog, back, heading);
   const last = step === STEPS.length - 1;
+  const { title, Body } = STEPS[step];
 
   // Each step is read from its heading, as the first one is.
   const shown = useRef(step);
@@ -83,20 +85,17 @@ function FirstRun() {
             className="first-run__title"
             tabIndex={-1}
           >
-            {STEPS[step]}
+            {title}
           </h2>
         </div>
         <div className="first-run__body">
-          {step === 0 && <FoundStep />}
-          {step === 1 && <KeepsStep />}
-          {step === 2 && <OpensStep />}
+          <Body />
         </div>
         <IndexingLine />
-        {finish.problem && (
-          <NoticeBanner tone="error" title="The first run could not be saved">
-            {finish.problem}
-          </NoticeBanner>
-        )}
+        <Problem
+          title="The first run could not be saved"
+          problem={finish.problem}
+        />
         <div className="first-run__actions">
           {step > 0 && (
             <Button aria-keyshortcuts={ariaKeys("close")} onClick={back}>
@@ -106,7 +105,7 @@ function FirstRun() {
           {last ? (
             <Button
               variant="primary"
-              disabled={finish.busy}
+              busy={finish.busy}
               onClick={() => void finish.run(update({ firstRunDone: true }))}
             >
               Open the library
@@ -179,17 +178,16 @@ function FoundStep() {
           <div>
             <Button
               variant={added.length > 0 ? "secondary" : "primary"}
-              disabled={folder.busy}
+              busy={folder.busy}
               onClick={() => void folder.add()}
             >
               {added.length > 0 ? "Add another folder…" : "Add a folder…"}
             </Button>
           </div>
-          {folder.problem && (
-            <NoticeBanner tone="error" title="The folder could not be added">
-              {folder.problem}
-            </NoticeBanner>
-          )}
+          <Problem
+            title="The folder could not be added"
+            problem={folder.problem}
+          />
         </div>
       )}
     </>
@@ -229,37 +227,20 @@ function StoreLine({ store, alone }: { store: StoreReport; alone: boolean }) {
  * D-66).
  */
 function KeepsStep() {
-  const { settings, update } = useSettings();
-  const { problem, run } = useAction();
   return (
     <>
-      <SettingRow
-        label="The archive is on"
+      <SettingSwitch
+        label="The archive"
         description="It keeps a compressed copy of every session in its own folder, so a session stays readable after Claude Code or Codex deletes it. Turn it off, and see its size or purge it, in Settings."
-      >
-        <Switch
-          label="Archive sessions"
-          checked={settings?.archiveEnabled ?? true}
-          disabled={!settings}
-          onChange={(archiveEnabled) => run(update({ archiveEnabled }))}
-        />
-      </SettingRow>
-      <SettingRow
+        switchLabel="Archive sessions"
+        setting="archiveEnabled"
+      />
+      <SettingSwitch
         label="The update check is its only network request"
         description="When it opens and once a day, it asks GitHub whether a newer version exists. Nothing about you or your sessions leaves this Mac."
-      >
-        <Switch
-          label="Check for updates"
-          checked={settings?.updateCheck ?? true}
-          disabled={!settings}
-          onChange={(updateCheck) => run(update({ updateCheck }))}
-        />
-      </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The setting could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
+        switchLabel="Check for updates"
+        setting="updateCheck"
+      />
     </>
   );
 }
@@ -269,26 +250,14 @@ function KeepsStep() {
  * the quick-search hotkey it proposes, which they can change or skip (D-85).
  */
 function OpensStep() {
-  const { settings, update } = useSettings();
-  const { problem, run } = useAction();
   return (
     <>
-      <SettingRow
+      <SettingSwitch
         label="Launch at login"
         description="Opens it in the menu bar when you log in, so the library stays current. Off unless you turn it on."
-      >
-        <Switch
-          label="Open at login"
-          checked={settings?.launchAtLogin ?? false}
-          disabled={!settings}
-          onChange={(launchAtLogin) => run(update({ launchAtLogin }))}
-        />
-      </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="Launch at login could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
+        switchLabel="Open at login"
+        setting="launchAtLogin"
+      />
       <HotkeySetting
         clearLabel="Skip"
         description="Opens the quick-search panel over any app. Change it, or skip it and click the menu bar icon instead."
@@ -305,10 +274,5 @@ function IndexingLine() {
   const label = progress.total
     ? `Indexing in the background: ${progress.done.toLocaleString("en-US")} of ${plural(progress.total, "session")}`
     : "Indexing in the background";
-  return (
-    <ProgressIndicator
-      label={label}
-      value={progress.total ? progress.done / progress.total : undefined}
-    />
-  );
+  return <ProgressIndicator label={label} value={fractionDone(progress)} />;
 }

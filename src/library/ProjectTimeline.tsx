@@ -11,20 +11,20 @@ import {
   runRevision,
   useRevision,
 } from "../shell/useIndexStatus";
+import { ariaKeys, isShortcut } from "../shortcuts/registry";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { menuHandlers } from "../ui/menu";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
 import { SourceBadge } from "../ui/SourceBadge";
 import { sourceName } from "../ui/sources";
-import { isMenuKey } from "../ui/menu";
 import { formatSpend, formatTokens, tokensOf } from "../ui/spend";
 import { dateOf, dayOf, formatClock, formatFull } from "../ui/time";
 import { sessionLabel, sessionTitle } from "../ui/titles";
 import { FILTERS } from "./filters";
 import { RowActionsView } from "./RowActions";
-import { ariaKeys } from "../shortcuts/registry";
 import { groupByDay } from "./timeline";
-import { isResumeKey, useRowActions } from "./useRowActions";
+import { useRowActions } from "./useRowActions";
 import "./timeline.css";
 
 /** The most rows one call fetches. */
@@ -72,12 +72,12 @@ async function allRows(
 }
 
 /**
- * A project as one timeline (US-26, D-54): what both tools did on it, by
- * day in local time, under a header with its remote, its sessions by
- * source and what they cost, and a filter by branch. The Mine · Headless ·
- * Everything filter applies; the cost counts every session (D-57). Its rows
- * have the list's context menu, from a right click, the menu key or
- * Shift+F10, and Cmd+Enter resumes one.
+ * A project as one timeline (US-26, D-54): what Claude Code and Codex did
+ * on it, by day in local time, under a header with its remote, its
+ * sessions by source and what they cost, and a filter by branch. The Mine ·
+ * Headless · Everything filter applies; the cost counts every session
+ * (D-57). Its rows have the list's context menu, from a right click or the
+ * registry's menu key, and the registry's resume shortcut resumes one.
  */
 export function ProjectTimeline({
   project,
@@ -169,53 +169,59 @@ export function ProjectTimeline({
               {day.label}
             </h3>
             <ul className="timeline__rows">
-              {day.rows.map((row) => (
-                <li key={sessionKey(row)}>
-                  <button
-                    type="button"
-                    className="timeline__row"
-                    aria-current={
-                      selected === sessionKey(row) ? "true" : undefined
-                    }
-                    aria-haspopup="menu"
-                    aria-keyshortcuts={ariaKeys("resume")}
-                    onClick={() => onSelect(row)}
-                    onContextMenu={(event) => actions.openMenu(row, event)}
-                    onKeyDown={(event) => {
-                      if (isMenuKey(event)) {
-                        actions.openMenu(row, event);
-                      } else if (isResumeKey(event)) {
-                        event.preventDefault();
-                        void actions.resume.resume(row);
+              {day.rows.map((row) => {
+                const menu = menuHandlers((event) =>
+                  actions.openMenu(row, event),
+                );
+                return (
+                  <li key={sessionKey(row)}>
+                    <button
+                      type="button"
+                      className="timeline__row"
+                      aria-current={
+                        selected === sessionKey(row) ? "true" : undefined
                       }
-                    }}
-                  >
-                    {/* Heard in words; its short forms are only seen. */}
-                    <span className="visually-hidden">{sessionLabel(row)}</span>
-                    <SourceBadge source={row.source} hidden />
-                    <span
-                      className="timeline__title"
-                      dir="auto"
-                      aria-hidden="true"
+                      aria-haspopup="menu"
+                      aria-keyshortcuts={ariaKeys("menu", "resume")}
+                      onClick={() => onSelect(row)}
+                      onContextMenu={menu.onContextMenu}
+                      onKeyDown={(event) => {
+                        menu.onKeyDown(event);
+                        if (isShortcut("resume", event)) {
+                          event.preventDefault();
+                          void actions.resume.resume(row);
+                        }
+                      }}
                     >
-                      {sessionTitle(row)}
-                    </span>
-                    <span className="timeline__branch" aria-hidden="true">
-                      {row.branch ?? ""}
-                    </span>
-                    {row.lastActive && (
-                      <time
+                      {/* Heard in words; its short forms are only seen. */}
+                      <span className="visually-hidden">
+                        {sessionLabel(row)}
+                      </span>
+                      <SourceBadge source={row.source} hidden />
+                      <span
+                        className="timeline__title"
+                        dir="auto"
                         aria-hidden="true"
-                        className="meta"
-                        dateTime={row.lastActive}
-                        title={formatFull(row.lastActive)}
                       >
-                        {formatClock(row.lastActive)}
-                      </time>
-                    )}
-                  </button>
-                </li>
-              ))}
+                        {sessionTitle(row)}
+                      </span>
+                      <span className="timeline__branch" aria-hidden="true">
+                        {row.branch ?? ""}
+                      </span>
+                      {row.lastActive && (
+                        <time
+                          aria-hidden="true"
+                          className="meta"
+                          dateTime={row.lastActive}
+                          title={formatFull(row.lastActive)}
+                        >
+                          {formatClock(row.lastActive)}
+                        </time>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}

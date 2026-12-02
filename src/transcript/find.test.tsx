@@ -1,43 +1,16 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type Backend, BackendContext, sessionKey } from "../bridge";
+import { type Backend, sessionKey } from "../bridge";
 import { createMockBackend } from "../bridge/mock";
 import { generateSession } from "../bridge/mock-generate";
 import { occurrences } from "../bridge/messages";
+import { renderOn, stubTranscriptLayout } from "../test/shell";
 import { splitAtMatches } from "./find";
 import { Transcript } from "./Transcript";
 
-/** The heights jsdom does not lay out: the viewport's, or a message's. */
-function height(this: HTMLElement): number {
-  return this.classList.contains("transcript__scroller") ? 800 : 60;
-}
-
-beforeEach(() => {
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-    height,
-  );
-  // The scroller can scroll as far as its rows are tall.
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-    function (this: HTMLElement) {
-      const rows = this.firstElementChild as HTMLElement | null;
-      return parseInt(rows?.style.height ?? "", 10) || 0;
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
-});
+beforeEach(() => stubTranscriptLayout());
 
 afterEach(() => {
   cleanup();
@@ -48,12 +21,8 @@ const MAIN = "c1a0de00-0000-4000-8000-000000000001";
 const CONTEXT = "c1a0de00-0000-4000-8000-000000000002";
 const LARGE = "c1a0de00-0000-4000-8000-000000000008";
 
-function renderTranscript(id: string, backend: Backend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <Transcript source="claudeCode" id={id} />
-    </BackendContext>,
-  );
+function renderTranscript(id: string, backend?: Backend) {
+  renderOn(<Transcript source="claudeCode" id={id} />, backend);
 }
 
 async function openFind(user: ReturnType<typeof userEvent.setup>) {
@@ -147,12 +116,6 @@ describe("find within a transcript", () => {
       expect(screen.queryAllByRole("article").length).toBeGreaterThan(0),
     );
     expect(screen.queryByText("Turn 1249: run the ranking tests")).toBeNull();
-    // jsdom does not scroll by itself: follow the virtualizer's request.
-    const scroller = screen.getByLabelText("Messages");
-    scroller.scrollTo = ((options: ScrollToOptions) => {
-      scroller.scrollTop = options.top ?? 0;
-      fireEvent.scroll(scroller);
-    }) as typeof scroller.scrollTo;
 
     await user.type(await openFind(user), "turn 1249:");
     await waitFor(() => expect(count()).toBe("1 of 2"));

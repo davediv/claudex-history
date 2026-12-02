@@ -5,9 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Button, IconButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
-import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import {
+  EmptyState,
+  NoticeBanner,
+  Problem,
+  ProgressIndicator,
+} from "../ui/Feedback";
 import { SidebarIcon } from "../ui/icons";
-import { ListRow } from "../ui/ListRow";
 import { SourceBadge } from "../ui/SourceBadge";
 
 afterEach(cleanup);
@@ -23,6 +27,27 @@ describe("shell base components", () => {
     const button = screen.getByRole("button", { name: "Rebuild" });
     expect(button.getAttribute("type")).toBe("button");
     expect(button.className).toContain("button--primary");
+    await userEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("Button stays focusable while busy, and ignores presses meanwhile", async () => {
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <Button busy onClick={onClick}>
+        Checking…
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Checking…" });
+    button.focus();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+
+    rerender(<Button onClick={onClick}>Check now</Button>);
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
     await userEvent.click(button);
     expect(onClick).toHaveBeenCalledOnce();
   });
@@ -54,15 +79,6 @@ describe("shell base components", () => {
     expect(chip.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(chip);
     expect(onClick).toHaveBeenCalledOnce();
-
-    rerender(
-      <Chip onClick={onClick} pressed>
-        is:starred
-      </Chip>,
-    );
-    expect(screen.getByRole("button").getAttribute("aria-pressed")).toBe(
-      "true",
-    );
   });
 
   it("SourceBadge names the source and abbreviates it", () => {
@@ -78,26 +94,6 @@ describe("shell base components", () => {
     );
     expect(screen.getByRole("img", { name: "Codex" }).textContent).toBe("CX");
     expect(screen.getByRole("img", { name: "gemini" }).textContent).toBe("GE");
-  });
-
-  it("ListRow shows its title, detail and metadata, and marks the selection", async () => {
-    const onSelect = vi.fn();
-    render(
-      <ListRow
-        title="Fix auth redirect loop"
-        detail="…the login page keeps redirecting…"
-        meta="2h"
-        badge={<SourceBadge source="claudeCode" />}
-        selected
-        onSelect={onSelect}
-      />,
-    );
-    const row = screen.getByRole("button", { name: /Fix auth redirect loop/ });
-    expect(row.getAttribute("aria-current")).toBe("true");
-    expect(screen.getByText("2h").className).toBe("meta");
-    expect(screen.getByText("…the login page keeps redirecting…")).toBeTruthy();
-    await userEvent.click(row);
-    expect(onSelect).toHaveBeenCalledOnce();
   });
 
   it("EmptyState shows its title, description and action", () => {
@@ -145,5 +141,22 @@ describe("shell base components", () => {
 
     rerender(<NoticeBanner>Indexing paused.</NoticeBanner>);
     expect(screen.getByRole("status").textContent).toBe("Indexing paused.");
+  });
+
+  it("Problem says why something failed, under its title, and nothing otherwise", () => {
+    const { rerender } = render(
+      <Problem title="The index could not be rebuilt" problem={null} />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(
+      <Problem
+        title="The index could not be rebuilt"
+        problem="The library is locked."
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("The index could not be rebuilt");
+    expect(alert.textContent).toContain("The library is locked.");
   });
 });

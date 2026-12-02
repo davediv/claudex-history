@@ -9,7 +9,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMockBackend, mockData } from "../bridge/mock";
-import { option, renderShell, untilListed } from "../test/shell";
+import {
+  option,
+  renderShell,
+  sidebarItem,
+  untilListed,
+  untilSidebarItem,
+} from "../test/shell";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
@@ -68,7 +74,7 @@ describe("removing a session", () => {
     await user.click(await untilListed(TITLE));
     await user.click(
       await screen.findByRole("button", {
-        name: "Remove from Claudex History",
+        name: "Remove from Claudex History…",
       }),
     );
     await user.click(
@@ -154,15 +160,6 @@ describe("removing a session", () => {
   });
 });
 
-function sidebarProject(name: string): HTMLElement | undefined {
-  const sidebar = screen.getByRole("navigation", { name: "Sidebar" });
-  return within(sidebar)
-    .queryAllByRole("button")
-    .find(
-      (button) => button.querySelector(".sidebar__label")?.textContent === name,
-    );
-}
-
 describe("excluding a project", () => {
   const QUARTZ = mockData.projects.find((p) => p.name === "quartz-app")!;
   const inQuartz = mockData.library.filter(
@@ -172,8 +169,7 @@ describe("excluding a project", () => {
   it("asks first from the project's context menu, naming the copies it deletes", async () => {
     const user = userEvent.setup();
     renderShell();
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
-    fireEvent.contextMenu(sidebarProject("quartz-app")!, {
+    fireEvent.contextMenu(await untilSidebarItem("quartz-app"), {
       clientX: 20,
       clientY: 200,
     });
@@ -195,7 +191,7 @@ describe("excluding a project", () => {
     );
     await user.click(within(confirm).getByRole("button", { name: "Exclude" }));
 
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
+    await waitFor(() => expect(sidebarItem("quartz-app")).toBeUndefined());
     for (const row of inQuartz) {
       if (row.title) expect(option(row.title)).toBeUndefined();
     }
@@ -204,9 +200,8 @@ describe("excluding a project", () => {
   it("opens the menu from the keyboard, and returns to All when the open project goes", async () => {
     const user = userEvent.setup();
     renderShell();
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
-    await user.click(sidebarProject("quartz-app")!);
-    expect(sidebarProject("quartz-app")!.getAttribute("aria-current")).toBe(
+    await user.click(await untilSidebarItem("quartz-app"));
+    expect(sidebarItem("quartz-app")!.getAttribute("aria-current")).toBe(
       "page",
     );
     await user.keyboard("{Shift>}{F10}{/Shift}");
@@ -224,16 +219,16 @@ describe("excluding a project", () => {
       ).toBe(false),
     );
     await user.click(within(confirm).getByRole("button", { name: "Exclude" }));
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
-    expect(sidebarProject("All")!.getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(sidebarItem("quartz-app")).toBeUndefined());
+    expect(sidebarItem("All")!.getAttribute("aria-current")).toBe("page");
   });
 
   it("is listed in Settings and included again from there", async () => {
     const user = userEvent.setup();
     const backend = renderShell();
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+    await untilSidebarItem("quartz-app");
     await backend.excludeProject(QUARTZ.id);
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeUndefined());
+    await waitFor(() => expect(sidebarItem("quartz-app")).toBeUndefined());
 
     const privacy = await openRemovedSessions(user);
     const list = await within(privacy).findByRole("list", {
@@ -247,6 +242,6 @@ describe("excluding a project", () => {
       await within(privacy).findByText("No project is excluded."),
     ).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(sidebarProject("quartz-app")).toBeTruthy());
+    await untilSidebarItem("quartz-app");
   });
 });

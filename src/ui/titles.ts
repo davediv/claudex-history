@@ -25,12 +25,12 @@ export function sessionPlace(
  * file is gone (D-90). The row's own short forms ("3h", a badge's "CC")
  * read badly aloud.
  */
-export function sessionLabel(session: SessionRow, now?: number): string {
+export function sessionLabel(session: SessionRow): string {
   return [
     sessionTitle(session),
     sourceName(session.source),
     sessionPlace(session),
-    session.lastActive && spokenAgo(session.lastActive, now),
+    session.lastActive && spokenAgo(session.lastActive),
     session.starred && "starred",
     session.branch && `branch ${session.branch}`,
     session.subagents > 0 && plural(session.subagents, "subagent"),

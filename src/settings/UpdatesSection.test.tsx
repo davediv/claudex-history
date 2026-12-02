@@ -1,16 +1,10 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
 import type { UpdateOffer } from "../bridge/generated/UpdateOffer";
-import { createMockBackend, type MockBackend } from "../bridge/mock";
+import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
+import { renderOn } from "../test/shell";
 import { SettingsProvider } from "./SettingsProvider";
 import { UpdatesSection } from "./UpdatesSection";
 
@@ -18,19 +12,17 @@ afterEach(cleanup);
 
 const NEWER: UpdateOffer = {
   version: "9.9.9",
-  currentVersion: "0.1.0-mock",
+  currentVersion: mockData.appVersion,
   notes: "Faster search.",
 };
 
-function renderSection(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <SettingsProvider>
-        <UpdatesSection />
-      </SettingsProvider>
-    </BackendContext>,
+function renderSection(backend?: MockBackend) {
+  return renderOn(
+    <SettingsProvider>
+      <UpdatesSection />
+    </SettingsProvider>,
+    backend,
   );
-  return backend;
 }
 
 function section() {
@@ -51,7 +43,9 @@ describe("the updates settings", () => {
     renderSection();
     expect((await checkSwitch()).checked).toBe(true);
     expect(
-      await within(section()).findByText("Claudex History 0.1.0-mock"),
+      await within(section()).findByText(
+        `Claudex History ${mockData.appVersion}`,
+      ),
     ).toBeTruthy();
     expect(section().textContent).toContain(
       "It is the only network request the app makes",

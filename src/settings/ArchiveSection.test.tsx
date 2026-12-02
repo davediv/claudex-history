@@ -1,15 +1,9 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
+import { createMockBackend, mockData } from "../bridge/mock";
+import { renderOn } from "../test/shell";
 import { formatBytes } from "../ui/bytes";
 import { ArchiveSection } from "./ArchiveSection";
 import { SettingsProvider } from "./SettingsProvider";
@@ -21,15 +15,13 @@ const library = mockData.library.map((row, at) =>
   at < 2 ? { ...row, state: "sourceDeleted" as const } : row,
 );
 
-function renderSection(backend: MockBackend = createMockBackend({ library })) {
-  render(
-    <BackendContext value={backend}>
-      <SettingsProvider>
-        <ArchiveSection />
-      </SettingsProvider>
-    </BackendContext>,
+function renderSection(backend = createMockBackend({ library })) {
+  return renderOn(
+    <SettingsProvider>
+      <ArchiveSection />
+    </SettingsProvider>,
+    backend,
   );
-  return backend;
 }
 
 function section() {

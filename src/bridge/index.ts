@@ -7,6 +7,7 @@ import { useLatest } from "../ui/useLatest";
 import { createMockBackend, mockData } from "./mock";
 import { withFirstRun } from "./mock-firstrun";
 import { withGenerated } from "./mock-generate";
+import { withTheme } from "./mock-url";
 import { createTauriBackend } from "./tauri";
 
 export type { Backend, EventName, EventPayloads, Unlisten } from "./backend";
@@ -15,15 +16,21 @@ export { sessionKey } from "./keys";
 
 /**
  * The backend for this build: the mock under `vite --mode mock`
- * (`bun run dev:mock`), otherwise the Rust core. The choice is made at build
- * time, so a release build carries no mock.
+ * (`bun run dev:mock`), its data as the address asks, otherwise the Rust
+ * core. The choice is made at build time, so a release build carries no
+ * mock.
  */
 export const backend: Backend =
   import.meta.env.MODE === "mock"
-    ? createMockBackend({
-        ...withGenerated(mockData, window.location.search),
-        ...withFirstRun(mockData, window.location.search),
-      })
+    ? createMockBackend(
+        withTheme(
+          {
+            ...withGenerated(mockData, window.location.search),
+            ...withFirstRun(mockData, window.location.search),
+          },
+          window.location.search,
+        ),
+      )
     : createTauriBackend();
 
 /** Provides the backend to components; tests provide a mock. */

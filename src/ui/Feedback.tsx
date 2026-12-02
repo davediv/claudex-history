@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { IconButton } from "./Button";
 import { CloseIcon } from "./icons";
+import { clamp } from "./range";
 
 type EmptyStateProps = {
   title: string;
@@ -30,9 +31,7 @@ type ProgressIndicatorProps = {
 /** How far a job has got, or that it is running when that is unknown. */
 export function ProgressIndicator({ label, value }: ProgressIndicatorProps) {
   const percent =
-    value === undefined
-      ? undefined
-      : Math.round(Math.min(Math.max(value, 0), 1) * 100);
+    value === undefined ? undefined : Math.round(clamp(value, 0, 1) * 100);
   return (
     <div
       className={
@@ -101,4 +100,22 @@ export function NoticeBanner({
       )}
     </div>
   );
+}
+
+/**
+ * Why something failed, under `title`, announced at once as an error
+ * banner; nothing while there is no `problem`.
+ */
+export function Problem({
+  title,
+  problem,
+}: {
+  title?: string;
+  problem: string | null | undefined;
+}) {
+  return problem ? (
+    <NoticeBanner tone="error" title={title}>
+      {problem}
+    </NoticeBanner>
+  ) : null;
 }

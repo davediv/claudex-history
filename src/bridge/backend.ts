@@ -89,7 +89,10 @@ export interface Backend {
    */
   panelShown(): Promise<void>;
 
-  /** Puts the quick-search panel away, the focus back where it was (Esc). */
+  /**
+   * Puts the quick-search panel away, the focus back where it was, as the
+   * registry's `panelHide` shortcut does.
+   */
   hidePanel(): Promise<void>;
 
   /**

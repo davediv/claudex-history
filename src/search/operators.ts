@@ -42,6 +42,15 @@ export const OPERATORS: Readonly<Record<ChipKind, Operator>> = {
 /** Every operator's kind, in the filter menu's order. */
 export const OPERATOR_KINDS = Object.keys(OPERATORS) as ChipKind[];
 
+/**
+ * Every operator as it is typed, in the filter menu's order: its name, and
+ * for one of a single value that value too ("is:starred").
+ */
+export const OPERATOR_NAMES: readonly string[] = OPERATOR_KINDS.map((kind) => {
+  const only = OPERATORS[kind].single && OPERATORS[kind].values?.[0];
+  return only ? `${kind}:${only}` : `${kind}:`;
+});
+
 /** The chips whose values the index suggests while they are typed. */
 export function isSuggested(kind: ChipKind): kind is SuggestKind {
   return OPERATORS[kind].suggested === true;
@@ -178,7 +187,8 @@ export function makeChip(
  * `branch:`, `model:`, `tag:`, `is:starred`, `before:` or `after:` with a
  * value, a value with spaces in quotes — into a chip. An operator is
  * finished once whitespace follows it, or when `finish` says the input is
- * complete (Enter). An unknown operator stays search text; one whose value
+ * complete, as the search field's `searchOpen` key does. An unknown
+ * operator stays search text; one whose value
  * is not valid stays too, with the reason in `error`.
  */
 export function extractChips(input: string, finish = false): Extracted {
@@ -255,6 +265,11 @@ export function completeOperator(
 /** A chip as it would be typed: `project:"my app"`. */
 export function chipText({ kind, value }: FilterChip): string {
   return /\s/.test(value) ? `${kind}:"${value}"` : `${kind}:${value}`;
+}
+
+/** What narrows a list or a search, as its empty state says it. */
+export function filteredBy(chips: readonly FilterChip[]): string {
+  return `Filtered by ${chips.map(chipText).join(", ")}.`;
 }
 
 /** The first moment of the period a date names, and of the one after it. */

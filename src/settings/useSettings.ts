@@ -14,6 +14,31 @@ type SettingsContextValue = {
 
 export const SettingsContext = createContext<SettingsContextValue | null>(null);
 
+/**
+ * The settings a switch turns on and off: how each shows until the
+ * settings load, and what its error says when a change to it fails.
+ */
+export const SWITCHED = {
+  launchAtLogin: {
+    initial: false,
+    failed: "Launch at login could not be changed",
+  },
+  indexingPaused: {
+    initial: false,
+    failed: "Indexing could not be paused or resumed",
+  },
+  updateCheck: {
+    initial: true,
+    failed: "The update check could not be changed",
+  },
+  archiveEnabled: {
+    initial: true,
+    failed: "The archive could not be changed",
+  },
+} as const satisfies Partial<
+  Record<keyof Settings, { initial: boolean; failed: string }>
+>;
+
 /** The window's settings and the way to change them. */
 export function useSettings(): SettingsContextValue {
   const value = useContext(SettingsContext);

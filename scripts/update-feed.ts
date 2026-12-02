@@ -16,21 +16,14 @@
 //   CLAUDEX_UPDATE_PUBKEY=… bun run dev:fixtures
 //
 // Only a debug build reads them; a release build always uses the feed and the
-// key in tauri.conf.json. The downloads are signed with a throwaway key made
-// on the first run and kept under the system's temporary folder, never in the
-// repository, so the public key stays the same from one run to the next.
+// key in tauri.conf.json. The downloads are signed by `tauri signer`, as a
+// release's are, with a throwaway key it makes on the first run and kept
+// under the system's temporary folder, never in the repository, so the public
+// key stays the same from one run to the next.
 // A development build verifies a download that is signed properly and then
 // stops, since it does not run from an app bundle there is to replace.
 
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-  type KeyObject,
-  randomBytes,
-  sign,
-} from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +39,7 @@ const { values } = parseArgs({
   },
 });
 const version = values.version;
+const badSignature = values["bad-signature"];
 const port = Number(values.port);
 if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
   console.error(`--port ${values.port} is not a port.`);
@@ -53,93 +47,51 @@ if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
 }
 
 const folder = join(tmpdir(), "claudex-update-feed");
-const keyFile = join(folder, "key.json");
+const keyFile = join(folder, "key");
 
-/** A minisign key: its id, its secret half and its public half's bytes. */
-type Key = { id: Buffer; secret: KeyObject; public: Buffer };
-
-/** The throwaway signing key, made on the first run and kept for the next. */
-function signingKey(): Key {
-  if (!existsSync(keyFile)) {
-    const { privateKey } = generateKeyPairSync("ed25519");
-    mkdirSync(folder, { recursive: true });
-    const saved = {
-      id: randomBytes(8).toString("hex"),
-      secret: privateKey.export({ format: "pem", type: "pkcs8" }),
-    };
-    writeFileSync(keyFile, JSON.stringify(saved), { mode: 0o600 });
+/** Runs `tauri signer` with `args`, stopping with what it said if it fails. */
+function signer(...args: string[]) {
+  const run = spawnSync("bunx", ["tauri", "signer", ...args], {
+    encoding: "utf8",
+  });
+  if (run.status !== 0) {
+    console.error(run.stderr || run.stdout);
+    process.exit(1);
   }
-  const saved = JSON.parse(readFileSync(keyFile, "utf8")) as {
-    id: string;
-    secret: string;
-  };
-  const secret = createPrivateKey(saved.secret);
-  const { x } = createPublicKey(secret).export({ format: "jwk" });
-  if (!x) throw new Error(`${keyFile} holds no Ed25519 key.`);
-  return {
-    id: Buffer.from(saved.id, "hex"),
-    secret,
-    public: Buffer.from(x, "base64url"),
-  };
-}
-
-const base64 = (bytes: Buffer | string) =>
-  Buffer.from(bytes).toString("base64");
-
-/**
- * The public key as the updater's configuration writes one: a minisign
- * public key file, in base64.
- */
-function publicKey(key: Key): string {
-  // minisign names a key by its id read as a little-endian number.
-  const name = Buffer.from(key.id).reverse().toString("hex").toUpperCase();
-  const bytes = Buffer.concat([Buffer.from("Ed"), key.id, key.public]);
-  return base64(
-    `untrusted comment: minisign public key: ${name}\n${base64(bytes)}\n`,
-  );
 }
 
 /**
- * The minisign signature of `data`, prehashed as `tauri signer sign` makes
- * one and bound to `signedVersion`, in base64 as the feed carries it.
+ * The signature of `data` served as `file`, bound to `signedVersion`, in
+ * base64 as the feed carries it.
  */
-function signature(
-  key: Key,
-  data: Buffer,
-  file: string,
-  signedVersion: string,
-) {
-  const hash = createHash("blake2b512").update(data).digest();
-  const signed = sign(null, hash, key.secret);
-  const trusted = `timestamp:${Math.floor(Date.now() / 1000)}\tfile:${file}\tversion:${signedVersion}`;
-  const global = sign(
-    null,
-    Buffer.concat([signed, Buffer.from(trusted)]),
-    key.secret,
-  );
-  const bytes = Buffer.concat([Buffer.from("ED"), key.id, signed]);
-  return base64(
-    `untrusted comment: signature from scripts/update-feed.ts\n${base64(bytes)}\ntrusted comment: ${trusted}\n${base64(global)}\n`,
-  );
+function signature(data: Buffer, file: string, signedVersion: string) {
+  const path = join(folder, file);
+  writeFileSync(path, data);
+  signer("sign", "-f", keyFile, "-p", "", "--app-version", signedVersion, path);
+  return readFileSync(`${path}.sig`, "utf8");
 }
 
-const key = signingKey();
+// The throwaway key, without a password.
+if (!existsSync(keyFile)) {
+  mkdirSync(folder, { recursive: true });
+  signer("generate", "--ci", "-p", "", "-w", keyFile);
+}
 const base = `http://127.0.0.1:${port}`;
 const file = `claudex-history-${version}.app.tar.gz`;
 const download = Buffer.from(
   `Claudex History ${version}: a test download from scripts/update-feed.ts.\n`,
 );
 // A bad signature is a good one, of other bytes than those served.
-const signed = values["bad-signature"]
+const signed = badSignature
   ? Buffer.concat([download, Buffer.from("Not the download served.\n")])
   : download;
 const platform = {
   url: `${base}/${file}`,
-  signature: signature(key, signed, file, version),
+  signature: signature(signed, file, version),
 };
 const feed = {
   version,
-  notes: `A test release from scripts/update-feed.ts.\n\n- Lists version ${version}.\n- Its download is ${values["bad-signature"] ? "signed wrong, so Install refuses it" : "signed with the feed's throwaway key"}.`,
+  notes: `A test release from scripts/update-feed.ts.\n\n- Lists version ${version}.\n- Its download is ${badSignature ? "signed wrong, so Install refuses it" : "signed with the feed's throwaway key"}.`,
   pub_date: new Date().toISOString(),
   platforms: { "darwin-aarch64": platform, "darwin-x86_64": platform },
 };
@@ -165,10 +117,12 @@ Bun.serve({
 });
 
 console.log(
-  `Serving a feed listing ${version}${values["bad-signature"] ? ", its download signed wrong" : ""}${values.fail ? ", answering 503" : ""}.`,
+  `Serving a feed listing ${version}${badSignature ? ", its download signed wrong" : ""}${values.fail ? ", answering 503" : ""}.`,
 );
 console.log("Start the dev build with:\n");
 console.log(`  CLAUDEX_UPDATE_FEED=${base}/latest.json \\`);
-console.log(`  CLAUDEX_UPDATE_PUBKEY=${publicKey(key)} \\`);
+console.log(
+  `  CLAUDEX_UPDATE_PUBKEY=${readFileSync(`${keyFile}.pub`, "utf8").trim()} \\`,
+);
 console.log("  bun run dev:fixtures\n");
 console.log("Requests (Ctrl+C stops the feed):");

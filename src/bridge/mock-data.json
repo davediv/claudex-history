@@ -4354,5 +4354,25 @@
         "abandoned": false
       }
     ]
-  }
+  },
+  "appVersion": "0.1.0-mock",
+  "storage": {
+    "archive": {
+      "claudeCode": 2412000,
+      "codex": 386000
+    },
+    "index": 1250000
+  },
+  "defaultSettings": {
+    "theme": "dark",
+    "archiveEnabled": true,
+    "indexingPaused": false,
+    "extraFolders": [],
+    "launchAtLogin": false,
+    "quickSearchHotkey": "Alt+Shift+Space",
+    "terminal": "terminal",
+    "updateCheck": true,
+    "firstRunDone": false
+  },
+  "diagnostics": "Claudex History diagnostics\nApp version: 0.1.0-mock\nmacOS: mock\nArchitecture: aarch64\n\nStores: 2\n- Claude Code: 1 found (relocated)\n- Codex: 1 found (relocated)\n\nSessions: 21\n- Claude Code: 11 (1 headless, 8 mine, 2 subagent)\n- Codex: 10 (3 headless, 5 mine, 2 subagent)\n\nCLI versions seen (sessions written; then the records not recognised and the lines not well formed, by the version that last wrote the session):\n- Claude Code 2.1.284: 3 sessions; 0 unrecognised records; 0 malformed lines\n- Claude Code 2.1.332: 9 sessions; 1 unrecognised record; 1 malformed line\n- Codex 0.104.0: 1 session; 0 unrecognised records; 0 malformed lines\n- Codex 0.172.0: 8 sessions; 1 unrecognised record; 1 malformed line\n- Codex version not recorded: 1 session; 0 unrecognised records; 0 malformed lines\n\nIndex: 1.3 MB\nArchive: Claude Code 2.4 MB, Codex 386 KB\n"
 }

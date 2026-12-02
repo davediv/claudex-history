@@ -348,6 +348,30 @@ impl Library {
             Self::Unavailable(reason) => Some(reason),
         }
     }
+
+    /// Runs `read` on the index: what it returns, or why the index could not
+    /// be opened or the read failed, in a sentence a person can read.
+    pub fn read<T>(&self, read: impl FnOnce(&Index) -> Result<T, DbError>) -> Result<T, String> {
+        self.write(|index| read(index))
+    }
+
+    /// Runs `write` on the index, as [`read`](Self::read) runs a read.
+    pub fn write<T>(
+        &self,
+        write: impl FnOnce(&mut Index) -> Result<T, DbError>,
+    ) -> Result<T, String> {
+        match self {
+            // A caller that panicked mid-write leaves the index usable.
+            Self::Open(index) => write(&mut crate::lock(index)).map_err(|error| error.to_string()),
+            Self::Unavailable(reason) => Err(reason.clone()),
+        }
+    }
+
+    /// The settings as saved; none when the index is unavailable or they
+    /// cannot be read.
+    pub fn settings(&self) -> Option<Settings> {
+        self.read(Index::settings).ok()
+    }
 }
 
 /// The app's index database.
@@ -1011,7 +1035,7 @@ fn file_stamp(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<FileStamp>> {
 }
 
 /// A fieldless enum as the string it crosses the bridge as.
-fn to_text<T: Serialize>(value: &T) -> String {
+pub(crate) fn to_text<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
         _ => unreachable!("a fieldless enum serialises as a string"),

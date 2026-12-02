@@ -1,9 +1,8 @@
-import { useCallback, useRef, useState } from "react";
-
+import { ariaKeys } from "../shortcuts/registry";
 import { Button, IconButton } from "../ui/Button";
 import { ContextMenu } from "../ui/ContextMenu";
 import { ChevronDownIcon } from "../ui/icons";
-import { ariaKeys } from "../shortcuts/registry";
+import { useMenuButton } from "../ui/menu";
 import { type Resumable, resumeMenuItems } from "./resume";
 import type { ResumeActions } from "./useResume";
 import "./resume.css";
@@ -20,21 +19,8 @@ type ResumeButtonProps = {
  * cannot be resumed keeps both reachable, so they say why (D-82).
  */
 export function ResumeButton({ session, actions }: ResumeButtonProps) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const more = useRef<HTMLButtonElement>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const { menu, toggle, close, opener } = useMenuButton();
   const blocked = session.resumeBlocked;
-
-  /** Opens the menu, or closes it when it is open. */
-  function toggleMenu() {
-    if (menu) {
-      more.current?.focus();
-      closeMenu();
-      return;
-    }
-    const box = more.current?.getBoundingClientRect();
-    if (box) setMenu({ x: box.left, y: box.bottom + 4 });
-  }
 
   return (
     <span className="resume" role="group" aria-label="Resume">
@@ -43,28 +29,28 @@ export function ResumeButton({ session, actions }: ResumeButtonProps) {
         aria-disabled={blocked ? true : undefined}
         aria-keyshortcuts={ariaKeys("resume")}
         title={blocked ?? "Resume in your terminal"}
-        disabled={actions.busy}
+        busy={actions.busy}
         onClick={() => void actions.resume(session)}
       >
         Resume
       </Button>
       <IconButton
-        ref={more}
+        ref={opener}
         className="resume__more"
         label="More ways to resume"
         aria-haspopup="menu"
         aria-expanded={menu !== null}
         icon={<ChevronDownIcon />}
-        disabled={actions.busy}
-        onClick={toggleMenu}
+        busy={actions.busy}
+        onClick={toggle}
       />
       {menu && (
         <ContextMenu
           at={menu}
           label="More ways to resume"
           items={resumeMenuItems(session, actions, "button")}
-          onClose={closeMenu}
-          opener={more}
+          onClose={close}
+          opener={opener}
         />
       )}
     </span>

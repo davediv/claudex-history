@@ -14,13 +14,13 @@ use super::translate::context_kind;
 use super::*;
 use crate::model::{
     Author, ContextKind, DiffLine, FileChange, Image, Marker, MarkerKind, Message, MessageKind,
-    Session, Timestamp, TokenCounts, ToolName, ToolStatus, UnrecognisedReason,
+    Timestamp, ToolName, ToolStatus, UnrecognisedReason,
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MemoryUse, copy_tree, expected,
-    expected_sessions, fixtures, measure_memory, serde_name, set_modified, snapshot,
-    write_claude_session,
+    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MemoryUse, assert_matches_figure,
+    claude_record, copy_tree, expected, expected_sessions, fixtures, measure_memory, serde_name,
+    set_modified, snapshot, write_claude_session,
 };
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
@@ -65,34 +65,6 @@ fn text_of(message: &Message) -> &str {
     }
 }
 
-/// A session's usage per model, by the figures' names.
-fn tokens_by_model(session: &Session) -> BTreeMap<String, Value> {
-    session
-        .usage
-        .iter()
-        .map(|usage| {
-            let TokenCounts {
-                input,
-                cache_read,
-                cache_write,
-                output,
-                reasoning,
-            } = usage.tokens;
-            (
-                usage.model.clone().unwrap_or_default(),
-                json!({
-                    "input": input,
-                    "cacheRead": cache_read,
-                    "cacheWrite": cache_write,
-                    "output": output,
-                    "reasoning": reasoning,
-                    "total": input + cache_read + cache_write + output,
-                }),
-            )
-        })
-        .collect()
-}
-
 /// A Claude Code project folder in a temporary store.
 fn project(store: &Path) -> PathBuf {
     let project = store.join("projects").join(GENERATED_PROJECT);
@@ -116,24 +88,17 @@ fn transcript(store: &Path, id: &str, records: &[Value]) -> SessionFile {
         .unwrap()
 }
 
-/// A conversation record with the fields every one carries.
+/// A conversation record with the fields every one carries, in one session
+/// at one time.
 fn record(kind: &str, uuid: &str, parent: Option<&str>, fields: Value) -> Value {
-    let mut record = json!({
-        "parentUuid": parent,
-        "cwd": GENERATED_FOLDER,
-        "sessionId": "c1a0de00-0000-4000-8000-0000000000a1",
-        "version": "2.1.332",
-        "gitBranch": "main",
-        "entrypoint": "cli",
-        "type": kind,
-        "uuid": uuid,
-        "timestamp": "2026-11-20T10:00:00.000Z",
-    });
-    record
-        .as_object_mut()
-        .unwrap()
-        .extend(fields.as_object().unwrap().clone());
-    record
+    claude_record(
+        kind,
+        "c1a0de00-0000-4000-8000-0000000000a1",
+        uuid,
+        parent,
+        "2026-11-20T10:00:00.000Z",
+        fields,
+    )
 }
 
 fn assistant(uuid: &str, parent: &str, reply: &str, block: Value) -> Value {
@@ -163,29 +128,8 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
         let file = fixture(figure["id"].as_str().unwrap());
         let read = read_whole(&file);
         let session = &read.session;
+        assert_matches_figure(&read, figure);
 
-        assert_eq!(serde_name(session.kind), figure["kind"], "{key} kind");
-        assert_eq!(
-            session.title().as_deref(),
-            figure["title"].as_str(),
-            "{key} title"
-        );
-        assert_eq!(
-            session.folder.as_deref(),
-            figure["startFolder"].as_str(),
-            "{key} starting folder"
-        );
-        assert_eq!(json!(session.folders), figure["folders"], "{key} folders");
-        assert_eq!(
-            session.branch.as_deref(),
-            figure["branch"].as_str(),
-            "{key} branch"
-        );
-        assert_eq!(
-            json!(session.cli_versions),
-            figure["cliVersions"],
-            "{key} CLI versions"
-        );
         let link = session.subagent.as_ref();
         assert_eq!(
             link.map(|link| link.parent_id.as_str()),
@@ -208,29 +152,8 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
             "{key} label"
         );
 
-        // The figures count messages without malformed lines, which the
-        // reader keeps as unrecognised messages so they can be counted.
-        let messages: Vec<&Message> = read.messages.iter().filter(|m| !m.is_malformed()).collect();
-        let expected = &figure["messages"];
-        assert_eq!(
-            messages.len() as u64,
-            figure["messageCount"],
-            "{key} message count"
-        );
-        for tag in ["person", "agent", "context"] {
-            let count = messages
-                .iter()
-                .filter(|m| serde_name(m.author) == tag)
-                .count();
-            assert_eq!(json!(count), expected[tag], "{key} {tag} messages");
-        }
-        for tag in ["text", "thinking", "toolCall", "marker", "unrecognised"] {
-            let count = messages.iter().filter(|m| m.kind.tag() == tag).count();
-            assert_eq!(json!(count), expected[tag], "{key} {tag} messages");
-        }
-        let abandoned = messages.iter().filter(|m| m.abandoned).count();
-        assert_eq!(json!(abandoned), expected["abandoned"], "{key} abandoned");
-        let paired = messages
+        let paired = read
+            .messages
             .iter()
             .filter(|m| matches!(&m.kind, MessageKind::ToolCall(call) if call.output.is_some()))
             .count();
@@ -238,20 +161,6 @@ fn every_claude_fixture_session_reads_to_its_expected_figures() {
             json!(paired),
             figure["pairedToolResults"],
             "{key} paired results"
-        );
-        assert_eq!(
-            read.report,
-            ReadReport {
-                unrecognised: expected["unrecognised"].as_u64().unwrap(),
-                malformed: figure["malformedLines"].as_u64().unwrap(),
-            },
-            "{key} report"
-        );
-
-        assert_eq!(
-            json!(tokens_by_model(session)),
-            figure["tokensByModel"],
-            "{key} tokens"
         );
         let models: Vec<String> = figure["tokensByModel"]
             .as_object()

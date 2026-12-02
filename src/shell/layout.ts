@@ -3,6 +3,8 @@
 // them to the window, shrinking the list before the detail pane gets
 // narrower than `--detail-min`.
 
+import { clamp } from "../ui/range";
+
 export type Layout = {
   /** The sidebar's width in pixels. */
   sidebar: number;
@@ -29,7 +31,7 @@ function fit(width: unknown, limits: Limits): number {
   if (typeof width !== "number" || !Number.isFinite(width)) {
     return limits.initial;
   }
-  return Math.round(Math.min(Math.max(width, limits.min), limits.max));
+  return Math.round(clamp(width, limits.min, limits.max));
 }
 
 /**

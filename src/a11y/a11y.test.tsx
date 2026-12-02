@@ -4,39 +4,27 @@
 // Reduce Motion stills what moves. Contrast needs a laid-out page: the
 // tokens' test computes it, and e2e/a11y.spec.ts scans the real screens in
 // both themes.
-import {
-  act,
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import { createMockBackend } from "../bridge/mock";
 import mockData from "../bridge/mock-data.json";
-import { QuickSearch } from "../panel/QuickSearch";
 import { IndexProgress } from "../shell/IndexProgress";
+import { rules, SHEETS, sheet } from "../test/sheets";
 import {
+  openSession,
+  renderOn,
+  renderPanel,
   renderShell,
+  searchFor,
   sidebar,
+  sidebarItem,
   stubTranscriptLayout,
   untilListed,
 } from "../test/shell";
-
-/** Every stylesheet under src, by path. */
-const SHEETS = Object.entries(
-  import.meta.glob<string>("../**/*.css", {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  }),
-);
 
 /** Every source file of the interface, by path. */
 const SOURCES = Object.entries(
@@ -89,29 +77,10 @@ async function scan(): Promise<string[]> {
     );
 }
 
-/** Opens the list's session titled `title` and waits for its transcript. */
-async function openSession(user: User, title: string) {
-  await user.click(await untilListed(title));
-  const transcript = await screen.findByRole("region", { name: "Transcript" });
-  await within(transcript).findByRole("heading", { level: 2, name: title });
-  await waitFor(() => expect(transcript.querySelector("article")).toBeTruthy());
-  return within(transcript);
-}
-
-/** Types `text` into the main window's search field, and waits for hits. */
+/** Searches the main window for `text`, and waits for hits. */
 async function search(user: User, text: string) {
-  await user.click(screen.getByRole("searchbox", { name: "Search" }));
-  await user.keyboard(text);
+  await searchFor(user, text);
   return screen.findByRole("listbox", { name: "Search results" });
-}
-
-/** The quick-search panel, on its own page. */
-function renderPanel() {
-  render(
-    <BackendContext value={createMockBackend()}>
-      <QuickSearch />
-    </BackendContext>,
-  );
 }
 
 describe("an automated scan of each screen", () => {
@@ -130,7 +99,6 @@ describe("an automated scan of each screen", () => {
   it("finds nothing serious in search results", async () => {
     const user = userEvent.setup();
     renderShell();
-    await untilListed(SCRIPTS_TITLE);
     await search(user, PHRASE);
     expect(await scan()).toEqual([]);
   });
@@ -139,15 +107,7 @@ describe("an automated scan of each screen", () => {
     const user = userEvent.setup();
     renderShell();
     await untilListed(SCRIPTS_TITLE);
-    await user.click(
-      sidebar()
-        .getAllByRole("button")
-        .find(
-          (button) =>
-            button.querySelector(".sidebar__label")?.textContent ===
-            "quartz-app",
-        )!,
-    );
+    await user.click(sidebarItem("quartz-app")!);
     await screen.findByRole("region", { name: "Timeline" });
     expect(await scan()).toEqual([]);
   });
@@ -218,15 +178,7 @@ describe("what rows and chips say", () => {
         .querySelector(".visually-hidden")?.textContent,
     ).not.toMatch(/\b\d+[mhdw]\b|\bCC\b/);
 
-    await user.click(
-      sidebar()
-        .getAllByRole("button")
-        .find(
-          (button) =>
-            button.querySelector(".sidebar__label")?.textContent ===
-            "harbor-cli",
-        )!,
-    );
+    await user.click(sidebarItem("harbor-cli")!);
     const timeline = within(
       await screen.findByRole("region", { name: "Timeline" }),
     );
@@ -275,11 +227,9 @@ describe("live regions", () => {
   };
 
   it("say how indexing is going, by quarters, in one region that stays", async () => {
-    const backend = createMockBackend({ indexStatus: running });
-    render(
-      <BackendContext value={backend}>
-        <IndexProgress />
-      </BackendContext>,
+    const backend = renderOn(
+      <IndexProgress />,
+      createMockBackend({ indexStatus: running }),
     );
     const region = await screen.findByRole("status");
     expect(region.textContent).toBe("Indexing sessions…");
@@ -304,7 +254,6 @@ describe("live regions", () => {
   it("say how many hits a search found, and when it found none, in one region that stays", async () => {
     const user = userEvent.setup();
     renderShell();
-    await untilListed(SCRIPTS_TITLE);
     const results = await search(user, PHRASE);
     const pane = results.closest(".search") as HTMLElement;
     const region = await waitFor(() => {
@@ -356,14 +305,12 @@ describe("text in any script", () => {
   });
 
   it("lays out Markdown by its start and end, never by left and right", () => {
-    const transcript = SHEETS.find(([path]) =>
-      path.endsWith("transcript/transcript.css"),
-    )![1];
-    const markdown = [...transcript.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
-      ([, selector]) => selector.includes(".markdown"),
+    const transcript = sheet("transcript/transcript.css");
+    const markdown = rules(transcript).filter(([selector]) =>
+      selector.includes(".markdown"),
     );
     expect(markdown.length).toBeGreaterThan(5);
-    for (const [, selector, body] of markdown) {
+    for (const [selector, body] of markdown) {
       expect(body, selector.trim()).not.toMatch(
         /(padding|margin|border)-(left|right)|text-align:\s*(left|right)/,
       );
@@ -390,7 +337,7 @@ describe("Reduce Motion", () => {
   }
 
   it("zeroes every transition, which runs on the duration tokens", () => {
-    const tokens = SHEETS.find(([path]) => path.endsWith("ui/tokens.css"))![1];
+    const tokens = sheet("ui/tokens.css");
     const zeroed = reduced(tokens);
     const durations = [...tokens.matchAll(/(--duration-[\w-]+):/g)].map(
       ([, name]) => name,
@@ -415,14 +362,14 @@ describe("Reduce Motion", () => {
     let animated = 0;
     for (const [path, css] of SHEETS) {
       const still = reduced(css);
-      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      for (const [selector, body] of rules(css)) {
         const animation = /animation(?:-name)?:\s*([^;]+);/.exec(body)?.[1];
         if (!animation || animation.trim() === "none") continue;
         if (still.includes(body)) continue;
         animated += 1;
         const name = selector.trim();
-        const stopped = [...still.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(
-          ([, other, rule]) =>
+        const stopped = rules(still).some(
+          ([other, rule]) =>
             other.trim() === name && /animation:\s*none/.test(rule),
         );
         expect(stopped, `${path}: ${name}`).toBe(true);

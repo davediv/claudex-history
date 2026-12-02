@@ -1,32 +1,29 @@
 import { useSettings } from "../settings/useSettings";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Keys } from "./Keys";
 import {
   ariaKeys,
   hotkeyKeys,
-  keysLabel,
-  type Place,
+  NO_HOTKEY,
   PLACES,
   SHORTCUTS,
   type Shortcut,
+  type ShortcutPlace,
 } from "./registry";
 import "./shortcuts.css";
 
-/** One key, or combination, as macOS writes it, read out by name. */
-function Keys({ keys }: { keys: string }) {
-  const { shown, spoken } = keysLabel(keys);
-  return (
-    <kbd className="shortcuts__keys" aria-label={spoken}>
-      {shown}
-    </kbd>
-  );
-}
-
-/** A shortcut's keys, each of its alternatives, and what it does. */
+/**
+ * A shortcut's keys, each of its alternatives, and what it does; with no
+ * keys, that none is set.
+ */
 function Line({ action, keys }: { action: string; keys: readonly string[] }) {
   return (
     <div className="shortcuts__line">
       <dt className="shortcuts__combos">
+        {keys.length === 0 && (
+          <span className="shortcuts__or">{NO_HOTKEY}</span>
+        )}
         {keys.map((key, at) => (
           <span key={key}>
             {at > 0 && <span className="shortcuts__or"> or </span>}
@@ -40,18 +37,16 @@ function Line({ action, keys }: { action: string; keys: readonly string[] }) {
 }
 
 /** Every shortcut in the registry, by where it works, in the sheet's order. */
-function byPlace(): [Place, Shortcut[]][] {
-  const all = Object.values(SHORTCUTS);
-  return PLACES.map((place) => [
-    place,
-    all.filter((shortcut) => shortcut.place === place),
-  ]);
-}
+const BY_PLACE: readonly [ShortcutPlace, Shortcut[]][] = PLACES.map((place) => [
+  place,
+  Object.values(SHORTCUTS).filter((shortcut) => shortcut.place === place),
+]);
 
 /**
  * The shortcut sheet (D-88): every shortcut the registry binds, by where it
- * works, and the quick-search hotkey as the settings hold it. Command-/
- * opens it; Esc closes it, and focus goes back to where it was.
+ * works, and the quick-search hotkey as the settings hold it. The
+ * registry's `shortcuts` shortcut opens it and its `close` shortcut closes
+ * it, focus going back to where it was.
  */
 export function ShortcutSheet({ onClose }: { onClose: () => void }) {
   const { settings } = useSettings();
@@ -74,23 +69,15 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
         aria-label="Shortcuts"
         tabIndex={0}
       >
-        {byPlace().map(([place, shortcuts]) => (
+        {BY_PLACE.map(([place, shortcuts]) => (
           <section key={place} className="shortcuts__place">
             <h3 className="shortcuts__heading">{place}</h3>
             <dl className="shortcuts__list">
               {place === "Quick-search panel" && (
-                <div className="shortcuts__line">
-                  <dt className="shortcuts__combos">
-                    {hotkey ? (
-                      <Keys keys={hotkeyKeys(hotkey)} />
-                    ) : (
-                      <span className="shortcuts__or">None set</span>
-                    )}
-                  </dt>
-                  <dd className="shortcuts__action">
-                    Open the panel over any app; change it in Settings
-                  </dd>
-                </div>
+                <Line
+                  action="Open the panel over any app; change it in Settings"
+                  keys={hotkey ? [hotkeyKeys(hotkey)] : []}
+                />
               )}
               {shortcuts.map((shortcut) => (
                 <Line

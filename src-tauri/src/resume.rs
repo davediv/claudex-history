@@ -166,17 +166,17 @@ pub fn blocked(
     kind: SessionKind,
     state: SessionState,
 ) -> Option<String> {
-    let Some(tool) = known(source).map(|known| known.tool) else {
+    let Some(name) = known(source).map(|known| known.name) else {
         return Some(format!("Sessions from {} cannot be resumed.", source.id()));
     };
     if !is_plain_id(id) {
         return Some(format!(
-            "Its id is not a plain session id, so {tool} cannot be asked to resume it safely."
+            "Its id is not a plain session id, so {name} cannot be asked to resume it safely."
         ));
     }
     if state != SessionState::SourcePresent {
         return Some(format!(
-            "Its source file is gone, so {tool} cannot resume it: only the archive copy is left."
+            "Its source file is gone, so {name} cannot resume it: only the archive copy is left."
         ));
     }
     if *source == claude::SOURCE && kind == SessionKind::Subagent {

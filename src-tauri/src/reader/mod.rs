@@ -94,9 +94,9 @@ pub trait Reader: Send + Sync {
 /// [`known`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Known {
-    /// The tool that writes its sessions, as people know it, such as
-    /// "Claude Code".
-    pub tool: &'static str,
+    /// What the source is called, as people know it, such as "Claude
+    /// Code".
+    pub name: &'static str,
     /// Its agent, as a transcript names it and as its desktop app is
     /// called, such as "Claude".
     pub agent: &'static str,
@@ -104,13 +104,13 @@ pub(crate) struct Known {
 
 /// Claude Code's names.
 pub(crate) const CLAUDE_CODE: Known = Known {
-    tool: "Claude Code",
+    name: "Claude Code",
     agent: "Claude",
 };
 
 /// Codex's names.
 pub(crate) const CODEX: Known = Known {
-    tool: "Codex",
+    name: "Codex",
     agent: "Codex",
 };
 
@@ -123,6 +123,12 @@ pub(crate) fn known(source: &Source) -> Option<Known> {
         source if *source == codex::SOURCE => Some(CODEX),
         _ => None,
     }
+}
+
+/// What the person calls `source`: its name, or its id for a source the app
+/// has no reader of its own for.
+pub(crate) fn source_name(source: &Source) -> &str {
+    known(source).map_or(source.id(), |known| known.name)
 }
 
 /// What a reader translated from a session file, before the shared rules.

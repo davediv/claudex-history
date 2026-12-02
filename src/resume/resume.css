@@ -9,10 +9,6 @@
   border-bottom-right-radius: 0;
 }
 
-.resume__main[aria-disabled="true"] {
-  opacity: 0.55;
-}
-
 .resume__more {
   margin-left: -1px;
   border-top-left-radius: 0;

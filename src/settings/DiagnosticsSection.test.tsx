@@ -1,21 +1,12 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import { createMockBackend, type MockBackend, mockData } from "../bridge/mock";
+import { createMockBackend, mockData } from "../bridge/mock";
+import { renderOn } from "../test/shell";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 
 afterEach(cleanup);
-
-function renderSection(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <DiagnosticsSection />
-    </BackendContext>,
-  );
-  return backend;
-}
 
 /** Every title, folder and branch the mock library and its sessions name. */
 function privateNames(): string[] {
@@ -43,7 +34,7 @@ describe("copy diagnostics", () => {
   it("copies versions and counts, and says so", async () => {
     // user-event stands in for the clipboard.
     const user = userEvent.setup();
-    renderSection();
+    renderOn(<DiagnosticsSection />);
     await user.click(screen.getByRole("button", { name: "Copy diagnostics" }));
     expect(
       await screen.findByText(
@@ -51,17 +42,20 @@ describe("copy diagnostics", () => {
       ),
     ).toBeTruthy();
     const copied = await navigator.clipboard.readText();
+    // The core's own report on the fixture corpus, from `bun run mock:data`.
+    expect(copied).toBe(mockData.diagnostics);
     for (const line of [
-      "App version: 0.1.0-mock",
-      "macOS: ",
-      "Architecture: ",
+      `App version: ${mockData.appVersion}`,
+      "macOS: mock",
+      "Architecture: aarch64",
       "Stores: 2",
       "Sessions: 21",
       "- Claude Code: 11 (1 headless, 8 mine, 2 subagent)",
       "- Claude Code 2.1.332: 9 sessions; 1 unrecognised record; 1 malformed line",
       "- Codex 0.172.0: 8 sessions; 1 unrecognised record; 1 malformed line",
-      "Index: ",
-      "Archive: ",
+      "- Codex version not recorded: 1 session; 0 unrecognised records; 0 malformed lines",
+      "Index: 1.3 MB",
+      "Archive: Claude Code 2.4 MB, Codex 386 KB",
     ]) {
       expect(copied).toContain(line);
     }
@@ -69,7 +63,7 @@ describe("copy diagnostics", () => {
 
   it("holds no title, project, folder or branch", async () => {
     const user = userEvent.setup();
-    renderSection();
+    renderOn(<DiagnosticsSection />);
     await user.click(screen.getByRole("button", { name: "Copy diagnostics" }));
     await screen.findByText(/Diagnostics copied/);
     const copied = await navigator.clipboard.readText();
@@ -82,7 +76,7 @@ describe("copy diagnostics", () => {
     const user = userEvent.setup();
     const backend = createMockBackend();
     backend.fail("diagnostics", "The library database failed.");
-    renderSection(backend);
+    renderOn(<DiagnosticsSection />, backend);
     await user.click(screen.getByRole("button", { name: "Copy diagnostics" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "The library database failed.",

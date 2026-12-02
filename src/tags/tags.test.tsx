@@ -2,7 +2,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -10,11 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
 import { createMockBackend } from "../bridge/mock";
-import { QuickSearch } from "../panel/QuickSearch";
 import {
+  listedTitles,
+  openSession,
   option,
+  renderPanel,
   renderShell,
   sidebar,
   stubTranscriptLayout,
@@ -24,16 +24,11 @@ import {
 const MAIN_TITLE = "Fix search ranking";
 const CODEX_TITLE = "Tune search ranking";
 
-function titles(): string[] {
-  return screen
-    .queryAllByRole("option")
-    .map((row) => row.querySelector(".list-row__title")?.textContent ?? "");
-}
-
-async function open(user: ReturnType<typeof userEvent.setup>, title: string) {
-  await user.click(await untilListed(title));
-  await screen.findByRole("heading", { level: 2, name: title });
-  return within(screen.getByRole("region", { name: "Transcript" }));
+/** The list's row titled `title`, if what it says aloud has it starred. */
+function starredRow(title: string): HTMLElement | null {
+  return screen.queryByRole("option", {
+    name: new RegExp(`^${title}, .*, starred(,|$)`),
+  });
 }
 
 async function tag(
@@ -61,7 +56,7 @@ describe("starring a session", () => {
   it("stars and unstars from the transcript header, and Starred lists it", async () => {
     const user = userEvent.setup();
     renderShell();
-    const transcript = await open(user, MAIN_TITLE);
+    const transcript = await openSession(user, MAIN_TITLE);
     const star = transcript.getByRole("button", { name: "Star" });
     expect(star.getAttribute("aria-pressed")).toBe("false");
     await user.click(star);
@@ -70,16 +65,11 @@ describe("starring a session", () => {
     const starred = sidebar().getByRole("button", { name: /^Starred/ });
     await waitFor(() => expect(starred.textContent).toContain("1"));
     await user.click(starred);
-    await waitFor(() => expect(titles()).toEqual([MAIN_TITLE]));
-    expect(
-      within(option(MAIN_TITLE)!).getByRole("img", {
-        name: "Starred",
-        hidden: true,
-      }),
-    ).toBeTruthy();
+    await waitFor(() => expect(listedTitles()).toEqual([MAIN_TITLE]));
+    expect(starredRow(MAIN_TITLE)).toBe(option(MAIN_TITLE));
 
     await user.click(star);
-    await waitFor(() => expect(titles()).toEqual([]));
+    await waitFor(() => expect(listedTitles()).toEqual([]));
     await waitFor(() => expect(starred.textContent).toContain("0"));
   });
 
@@ -98,30 +88,17 @@ describe("starring a session", () => {
       "c0de0000-0000-7000-8000-000000000001",
       true,
     );
-    await waitFor(() =>
-      expect(
-        within(option(CODEX_TITLE)!).queryByRole("img", {
-          name: "Starred",
-          hidden: true,
-        }),
-      ).toBeTruthy(),
-    );
+    await waitFor(() => expect(starredRow(CODEX_TITLE)).toBeTruthy());
     fireEvent.contextMenu(option(CODEX_TITLE)!, { clientX: 40, clientY: 80 });
     await user.click(screen.getByRole("menuitem", { name: "Unstar" }));
-    await waitFor(() =>
-      expect(
-        within(option(CODEX_TITLE)!).queryByRole("img", {
-          name: "Starred",
-          hidden: true,
-        }),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(starredRow(CODEX_TITLE)).toBeNull());
+    expect(option(CODEX_TITLE)).toBeTruthy();
   });
 
   it("shows a star given from a row's menu in the open transcript's header", async () => {
     const user = userEvent.setup();
     renderShell();
-    const transcript = await open(user, MAIN_TITLE);
+    const transcript = await openSession(user, MAIN_TITLE);
     const star = transcript.getByRole("button", { name: "Star" });
     expect(star.getAttribute("aria-pressed")).toBe("false");
     fireEvent.contextMenu(option(MAIN_TITLE)!, { clientX: 40, clientY: 80 });
@@ -140,7 +117,7 @@ describe("tagging sessions", () => {
   it("tags two sessions alike, lists the tag with its count, and drops it once unused", async () => {
     const user = userEvent.setup();
     renderShell();
-    let transcript = await open(user, MAIN_TITLE);
+    let transcript = await openSession(user, MAIN_TITLE);
     await tag(user, transcript, "keep");
     await tag(user, transcript, "ranking");
 
@@ -169,12 +146,12 @@ describe("tagging sessions", () => {
     await waitFor(() => expect(keep.textContent).toContain("2"));
     await user.click(keep);
     await waitFor(() =>
-      expect(titles().sort()).toEqual([MAIN_TITLE, CODEX_TITLE].sort()),
+      expect(listedTitles().sort()).toEqual([MAIN_TITLE, CODEX_TITLE].sort()),
     );
     expect(option(MAIN_TITLE)!.textContent).toContain("#keep");
 
     // A tag no session holds any longer leaves the sidebar.
-    transcript = await open(user, MAIN_TITLE);
+    transcript = await openSession(user, MAIN_TITLE);
     await user.click(
       transcript.getByRole("button", { name: "Remove tag ranking" }),
     );
@@ -188,7 +165,7 @@ describe("tagging sessions", () => {
     const backend = createMockBackend();
     backend.fail("addTag", "The library is busy.");
     renderShell(backend);
-    const transcript = await open(user, MAIN_TITLE);
+    const transcript = await openSession(user, MAIN_TITLE);
     await user.type(
       transcript.getByRole("combobox", { name: "Add a tag" }),
       "keep{Enter}",
@@ -218,9 +195,9 @@ describe("searching by star and tag", () => {
     const search = screen.getByRole("searchbox", { name: "Search" });
     await user.click(search);
     await user.keyboard("is:starred ");
-    await waitFor(() => expect(titles()).toEqual([MAIN_TITLE]));
+    await waitFor(() => expect(listedTitles()).toEqual([MAIN_TITLE]));
     await user.keyboard("{Backspace}tag:keep ");
-    await waitFor(() => expect(titles()).toEqual([CODEX_TITLE]));
+    await waitFor(() => expect(listedTitles()).toEqual([CODEX_TITLE]));
     expect(
       screen.getAllByRole("button", { name: /tag:keep/ }).length,
     ).toBeGreaterThan(0);
@@ -234,11 +211,7 @@ describe("searching by star and tag", () => {
       "c0de0000-0000-7000-8000-000000000001",
       "keep",
     );
-    render(
-      <BackendContext value={backend}>
-        <QuickSearch />
-      </BackendContext>,
-    );
+    renderPanel(backend);
     await user.type(
       screen.getByRole("searchbox", { name: "Search" }),
       "tag:keep ranking",

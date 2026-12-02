@@ -11,15 +11,17 @@ import {
 import { type Backend, useCommand } from "../bridge";
 import type { Activity } from "../bridge/generated/Activity";
 import { runRevision, useRevision } from "../shell/useIndexStatus";
+import { shortcutKey } from "../shortcuts/registry";
+import { type Choice, labelOf } from "../ui/choices";
 import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
+import { clamp } from "../ui/range";
 import { Segmented } from "../ui/Segmented";
-import { isShortcut } from "../shortcuts/registry";
 import { dateOf, formatLongDay, formatMonth } from "../ui/time";
 import { type Cell, cellsOf, type Counted } from "./heatmap";
 import type { Period } from "./period";
 
-const COUNTED: readonly { value: Counted; label: string }[] = [
+const COUNTED: readonly Choice<Counted>[] = [
   { value: "sessions", label: "Sessions" },
   { value: "prompts", label: "Prompts" },
 ];
@@ -248,23 +250,22 @@ const HeatmapGrid = memo(function HeatmapGrid({
   const { cells, labels, places, months, weeks } = layout;
 
   function onKeyDown(event: KeyboardEvent<SVGSVGElement>) {
-    if (!isShortcut("chartMove", event)) return;
+    const key = shortcutKey("chartMove", event);
+    if (!key) return;
     const day = dayOfEvent(event);
     const index = day === null ? undefined : places.get(day);
     if (index === undefined) return;
-    const moves: Record<string, number> = {
-      ArrowUp: -1,
-      ArrowDown: 1,
-      ArrowLeft: -7,
-      ArrowRight: 7,
+    // A day up or down, a week left or right, or the first or last day.
+    const next: Record<typeof key, number> = {
+      ArrowUp: index - 1,
+      ArrowDown: index + 1,
+      ArrowLeft: index - 7,
+      ArrowRight: index + 7,
+      Home: 0,
+      End: cells.length - 1,
     };
-    let next: number | null = null;
-    if (event.key in moves) next = index + moves[event.key];
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = cells.length - 1;
-    if (next === null) return;
     event.preventDefault();
-    const target = cells[Math.min(Math.max(next, 0), cells.length - 1)];
+    const target = cells[clamp(next[key], 0, cells.length - 1)];
     onFocusDay(target.day);
     event.currentTarget
       .querySelector<SVGRectElement>(`[data-day="${target.day}"]`)
@@ -278,7 +279,7 @@ const HeatmapGrid = memo(function HeatmapGrid({
       width={width + 28}
       height={height}
       role="group"
-      aria-label={`${counted === "sessions" ? "Sessions" : "Prompts"} per day, a cell per day; arrow keys move between days`}
+      aria-label={`${labelOf(COUNTED, counted)} per day, a cell per day; arrow keys move between days`}
       // One handler each for every cell: the cell is told by its day.
       onFocus={(event: FocusEvent<SVGSVGElement>) => {
         const day = dayOfEvent(event);

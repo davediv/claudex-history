@@ -1,13 +1,22 @@
 import { type KeyboardEvent, useRef } from "react";
 
-import { isShortcut } from "../shortcuts/registry";
+import { type KeysOf, shortcutKey, UP_DOWN } from "../shortcuts/registry";
+import type { Choice } from "./choices";
+import { wrap } from "./range";
 
 type SegmentedProps<T extends string> = {
   /** What the choice is about, read out for the group. */
   label: string;
-  options: readonly { value: T; label: string }[];
+  options: readonly Choice<T>[];
   value: T;
   onChange: (value: T) => void;
+};
+
+/** Which way each of the registry's choice keys moves: back or on. */
+const STEP: Record<KeysOf<"choose">, 1 | -1> = {
+  ...UP_DOWN,
+  ArrowLeft: -1,
+  ArrowRight: 1,
 };
 
 /**
@@ -23,11 +32,11 @@ export function Segmented<T extends string>({
   const group = useRef<HTMLDivElement>(null);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!isShortcut("choose", event)) return;
-    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+    const key = shortcutKey("choose", event);
+    if (!key) return;
     event.preventDefault();
     const at = options.findIndex((option) => option.value === value);
-    const next = (at + step + options.length) % options.length;
+    const next = wrap(at, STEP[key], options.length);
     onChange(options[next].value);
     const radios = group.current?.querySelectorAll<HTMLElement>("[role=radio]");
     radios?.[next]?.focus();

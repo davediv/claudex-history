@@ -4,14 +4,16 @@
 //! or message.
 
 use super::{DbError, Index, SessionState, from_json, from_text};
-use crate::model::SessionKind;
+use crate::model::Source;
 
 /// One session as diagnostics count it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTally {
-    /// The source's id, such as `claudeCode`.
-    pub source: String,
-    pub kind: SessionKind,
+    /// Its source.
+    pub source: Source,
+    /// Its kind, as the index stores it and the bridge names it, such as
+    /// `mine`.
+    pub kind: String,
     pub state: SessionState,
     /// The versions of the source's CLI that wrote it, in the order first
     /// seen.
@@ -32,8 +34,8 @@ impl Index {
         )?;
         let rows = statement.query_map([], |row| {
             Ok(SessionTally {
-                source: row.get(0)?,
-                kind: from_text(row.get(1)?)?,
+                source: Source::from(row.get::<_, String>(0)?),
+                kind: row.get(1)?,
                 state: from_text(row.get(2)?)?,
                 cli_versions: from_json(row.get(3)?)?,
                 unrecognised: row.get(4)?,

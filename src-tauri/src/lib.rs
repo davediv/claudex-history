@@ -69,29 +69,23 @@ pub fn run() {
             let open = library.problem().is_none();
             panel::create(app.handle())?;
             // The settings as saved, read once for everything set up here.
-            let saved = match &library {
-                db::Library::Open(index) => lock(index).settings().ok(),
-                db::Library::Unavailable(_) => None,
-            };
+            let saved = library.settings();
             // Managed first, so following the settings sets a pause at once.
             app.manage(indexer::Indexing::default());
             app.manage(bridge::Searching::default());
-            app.manage(update::Updates::from_env());
+            app.manage(update::Updates::new(update::FeedOverride::from_env()));
             if let Some(settings) = &saved {
                 bridge::apply_settings(app.handle(), settings);
             }
-            // The quick-search hotkey, as saved; the default before any is.
-            let hotkey = saved.as_ref().map_or_else(
-                || Some(panel::DEFAULT_HOTKEY.to_owned()),
-                |settings| settings.quick_search_hotkey.clone(),
-            );
-            panel::register_hotkey(app.handle(), hotkey.as_deref());
-            let login = saved
-                .as_ref()
-                .is_some_and(|settings| settings.launch_at_login);
+            // The quick-search hotkey and login item as saved; the defaults
+            // before any are.
+            let settings = saved.unwrap_or_default();
+            panel::register_hotkey(app.handle(), settings.quick_search_hotkey.as_deref());
             // A login item asked for points at this copy of the app, wherever
             // it was moved since.
-            if login && let Err(error) = tray::login::set_for_this_app(true) {
+            if settings.launch_at_login
+                && let Err(error) = tray::login::set_for_this_app(true)
+            {
                 eprintln!("Claudex History: launch at login could not be kept: {error}");
             }
             app.manage(library);

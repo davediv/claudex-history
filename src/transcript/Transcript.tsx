@@ -13,19 +13,23 @@ import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
+import { occurrences, outputOf } from "../bridge/messages";
 import { usePager } from "../bridge/pager";
-import { runRevision, useRevision } from "../shell/useIndexStatus";
-import { Button } from "../ui/Button";
-import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
-import { plural } from "../ui/plural";
-import { SourceDeletedMark } from "../ui/SourceDeletedMark";
-import { SourceBadge } from "../ui/SourceBadge";
 import { ExportDialog } from "../export/ExportDialog";
 import { ResumeButton, ResumeMessage } from "../resume/ResumeButton";
 import { useResume } from "../resume/useResume";
+import { runRevision, useRevision } from "../shell/useIndexStatus";
+import { isShortcut } from "../shortcuts/registry";
 import { SessionMarksBar } from "../tags/SessionMarksBar";
+import { Button } from "../ui/Button";
+import { EmptyState, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { plural } from "../ui/plural";
+import { SourceBadge } from "../ui/SourceBadge";
+import { SourceDeletedMark } from "../ui/SourceDeletedMark";
+import { Switch } from "../ui/Switch";
+import { sessionTitle } from "../ui/titles";
+import { useLatest } from "../ui/useLatest";
 import { Entry } from "./Entry";
-import { occurrences, outputOf } from "../bridge/messages";
 import { BEHIND_CHIP, FindContext, type Occurrence } from "./find";
 import { FindBar } from "./FindBar";
 import {
@@ -35,6 +39,7 @@ import {
   useChips,
   useSubagents,
 } from "./hooks";
+import { SessionContext } from "./session";
 import {
   type Landed,
   landingAt,
@@ -43,13 +48,9 @@ import {
   TargetContext,
   useScrollToMatch,
 } from "./target";
-import { useFind } from "./useFind";
-import { SessionContext } from "./session";
 import { recordLabel } from "./tools";
-import { isShortcut } from "../shortcuts/registry";
+import { useFind } from "./useFind";
 import "./transcript.css";
-import { useLatest } from "../ui/useLatest";
-import { sessionTitle } from "../ui/titles";
 
 /** The messages fetched in one call. */
 const PAGE_SIZE = 50;
@@ -139,8 +140,6 @@ export function Transcript({
   }
   const find = useFind(source, id, context, bringIntoView);
   const { show: showFind } = find;
-  // Where the focus was as Find opened, which it goes back to on closing.
-  const findReturn = useRef<HTMLElement | null>(null);
 
   // A search hit opens the transcript on its message, highlighted (US-15):
   // in this session, or in a subagent whose chip it opens (D-80).
@@ -182,15 +181,11 @@ export function Transcript({
   }, [backend, source, id, context, target, subagents, counted, land]);
   const marked = find.open ? find.state : markOf(target, landed);
 
-  // Cmd+F finds in the open transcript.
+  // The registry's `find` shortcut finds in the open transcript.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (isShortcut("find", event)) {
         event.preventDefault();
-        const from = document.activeElement;
-        if (from instanceof HTMLElement && !from.closest(".find-bar")) {
-          findReturn.current = from;
-        }
         showFind();
       }
     }
@@ -228,15 +223,9 @@ export function Transcript({
           total={find.total}
           failed={find.failed}
           onStep={find.step}
-          onClose={() => {
-            find.close();
-            // Back to where it was, or to the transcript when that is gone.
-            const back = findReturn.current;
-            findReturn.current = null;
-            const there = back?.isConnected && back !== document.body;
-            (there ? back : scroller.current)?.focus();
-          }}
+          onClose={find.close}
           focusRequest={find.focusRequest}
+          focusFallback={scroller}
         />
       )}
       {detail?.readProblem && (
@@ -368,15 +357,11 @@ function TranscriptHeader({
       )}
       <div className="transcript__controls">
         {detail && <ResumeButton session={detail} actions={resume} />}
-        <label className="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={context}
-            onChange={(event) => onContextChange(event.target.checked)}
-          />
-          Show context
-        </label>
+        <Switch
+          label="Show context"
+          checked={context}
+          onChange={onContextChange}
+        />
         <Button onClick={() => onSetAll(!allOpen)}>
           {allOpen ? "Collapse all" : "Expand all"}
         </Button>
@@ -390,11 +375,14 @@ function TranscriptHeader({
         {onRemove && (
           <Button
             variant="ghost"
-            aria-label="Remove from Claudex History"
             title="Remove from Claudex History"
             onClick={onRemove}
           >
-            Remove…
+            {/* Heard in full, as the row menu's item says it. */}
+            <span className="visually-hidden">
+              Remove from Claudex History…
+            </span>
+            <span aria-hidden="true">Remove…</span>
           </Button>
         )}
       </div>

@@ -4,19 +4,19 @@ import { type Backend, useBackend, useCommand } from "../bridge";
 import type { TerminalChoice } from "../bridge/generated/TerminalChoice";
 import type { Theme } from "../bridge/generated/Theme";
 import { useIndexRunning } from "../shell/useIndexStatus";
-import { ariaKeys, keysLabel } from "../shortcuts/registry";
+import { Keys } from "../shortcuts/Keys";
+import { ariaKeys, SHORTCUTS } from "../shortcuts/registry";
 import { Button, IconButton } from "../ui/Button";
-import { NoticeBanner } from "../ui/Feedback";
+import { Problem } from "../ui/Feedback";
 import { CloseIcon } from "../ui/icons";
 import { useModal } from "../ui/modal";
 import { Segmented } from "../ui/Segmented";
-import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { ArchiveSection } from "./ArchiveSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { FoldersSection } from "./FoldersSection";
 import { HotkeySetting } from "./HotkeySetting";
-import { SettingRow, SettingsSection } from "./parts";
+import { SettingRow, SettingsSection, SettingSwitch } from "./parts";
 import { PrivacySection } from "./PrivacySection";
 import { UpdatesSection } from "./UpdatesSection";
 import { useSettings } from "./useSettings";
@@ -45,11 +45,7 @@ function AppearanceSection() {
           onChange={(theme) => run(update({ theme }))}
         />
       </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The theme could not be saved">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="The theme could not be saved" problem={problem} />
     </SettingsSection>
   );
 }
@@ -59,38 +55,29 @@ function AppearanceSection() {
  * Resume, and the way to the shortcut sheet (D-88).
  */
 function GeneralSection({ onShowShortcuts }: { onShowShortcuts: () => void }) {
-  const { settings, update } = useSettings();
-  const { problem, run } = useAction();
   return (
     <SettingsSection title="General">
-      <SettingRow
+      <SettingSwitch
         label="Launch at login"
         description="Opens Claudex History in the menu bar when you log in, so it keeps indexing. Closing its window always leaves it there."
-      >
-        <Switch
-          label="Open at login"
-          checked={settings?.launchAtLogin ?? false}
-          disabled={!settings}
-          onChange={(launchAtLogin) => run(update({ launchAtLogin }))}
-        />
-      </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="Launch at login could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
-      <HotkeyRow />
+        switchLabel="Open at login"
+        setting="launchAtLogin"
+      />
+      <HotkeySetting description="Opens the quick-search panel over any app. Clicking the menu bar icon opens it too." />
       <TerminalRow />
       <SettingRow
         label="Keyboard shortcuts"
-        description={`Every shortcut, by where it works. ${keysLabel("Meta+/").shown} shows them anywhere in the window.`}
+        description={
+          <>
+            Every shortcut, by where it works.{" "}
+            <Keys keys={SHORTCUTS.shortcuts.keys[0]} /> shows them anywhere in
+            the window.
+          </>
+        }
       >
-        <Button
-          aria-keyshortcuts={ariaKeys("shortcuts")}
-          onClick={onShowShortcuts}
-        >
-          Show shortcuts
-        </Button>
+        {/* Settings keeps every key to itself, so the shortcut that opens
+            the sheet does not work from here, and the button names none. */}
+        <Button onClick={onShowShortcuts}>Show shortcuts</Button>
       </SettingRow>
     </SettingsSection>
   );
@@ -142,48 +129,22 @@ function TerminalRow() {
           onChange={(terminal) => run(update({ terminal }))}
         />
       </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The terminal could not be saved">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="The terminal could not be saved" problem={problem} />
     </>
-  );
-}
-
-/** The quick-search hotkey (US-18). */
-function HotkeyRow() {
-  return (
-    <HotkeySetting description="Opens the quick-search panel over any app. Clicking the menu bar icon opens it too." />
   );
 }
 
 /** Pausing indexing, and rebuilding the index (D-93, D-94). */
 function IndexingSection() {
-  const { settings, update } = useSettings();
-  const { problem, run } = useAction();
   return (
     <SettingsSection title="Indexing">
-      <SettingRow
+      <SettingSwitch
         label="Pause indexing"
         description="Stops reading new and changed sessions until you resume, even after a relaunch. The library stays as it is."
-      >
-        <Switch
-          label="Paused"
-          checked={settings?.indexingPaused ?? false}
-          disabled={!settings}
-          onChange={(indexingPaused) => run(update({ indexingPaused }))}
-        />
-      </SettingRow>
+        switchLabel="Paused"
+        setting="indexingPaused"
+      />
       <RebuildRow />
-      {problem && (
-        <NoticeBanner
-          tone="error"
-          title="Indexing could not be paused or resumed"
-        >
-          {problem}
-        </NoticeBanner>
-      )}
     </SettingsSection>
   );
 }
@@ -201,7 +162,7 @@ function RebuildRow() {
         description="Reads every session again, from its store or its archive copy. The library stays usable meanwhile, and your settings, stars and tags are kept."
       >
         <Button
-          disabled={asked && running}
+          busy={asked && running}
           onClick={() => {
             setAsked(true);
             void run(backend.rebuildIndex());
@@ -210,20 +171,17 @@ function RebuildRow() {
           {asked && running ? "Rebuilding…" : "Rebuild index"}
         </Button>
       </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The index could not be rebuilt">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="The index could not be rebuilt" problem={problem} />
     </>
   );
 }
 
 /**
- * The settings screen (US-43), over the main window: theme; login, hotkey
- * and terminal; stores and extra folders; pausing and rebuilding the index;
- * the archive; excluded projects and removed sessions; updates; and copying
- * diagnostics; and the way to the shortcut sheet. Esc closes it and focus goes back to where it was.
+ * The settings screen (US-43), over the main window: theme; login, hotkey,
+ * terminal and the way to the shortcut sheet; stores and extra folders;
+ * pausing and rebuilding the index; the archive; excluded projects and
+ * removed sessions; updates; and copying diagnostics. The registry's
+ * `close` shortcut closes it, and focus goes back to where it was.
  */
 export function SettingsDialog({
   onClose,

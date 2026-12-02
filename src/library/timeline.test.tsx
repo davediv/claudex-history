@@ -12,18 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EXPECTED from "../../fixtures/expected.json";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { createMockBackend, mockData } from "../bridge/mock";
-import { renderShell, stubTranscriptLayout } from "../test/shell";
+import {
+  badgeSource,
+  renderShell,
+  stubTranscriptLayout,
+  untilSidebarItem,
+} from "../test/shell";
 import { formatCost } from "../ui/spend";
 import { dayLabel, groupByDay } from "./timeline";
-
-function sidebarItem(name: string): HTMLElement {
-  const sidebar = screen.getByRole("navigation", { name: "Sidebar" });
-  return within(sidebar)
-    .getAllByRole("button")
-    .find(
-      (button) => button.querySelector(".sidebar__label")?.textContent === name,
-    ) as HTMLElement;
-}
 
 function timeline() {
   return within(screen.getByRole("region", { name: "Timeline" }));
@@ -39,8 +35,7 @@ async function openProject(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
 ) {
-  await waitFor(() => expect(sidebarItem(name)).toBeTruthy());
-  await user.click(sidebarItem(name));
+  await user.click(await untilSidebarItem(name));
   return screen.findByRole("heading", { level: 2, name });
 }
 
@@ -105,12 +100,7 @@ describe("a project's timeline", () => {
     await waitFor(() => expect(rows()).toHaveLength(6));
     const headings = timeline().getAllByRole("heading", { level: 3 });
     expect(headings.length).toBeGreaterThan(0);
-    const sources = rows().map(
-      (row) =>
-        within(row)
-          .getByRole("img", { hidden: true })
-          .getAttribute("aria-label") ?? "",
-    );
+    const sources = rows().map(badgeSource);
     expect(new Set(sources)).toEqual(new Set(["Claude Code", "Codex"]));
     const main = rows().find((row) =>
       row.textContent?.includes("Fix search ranking"),

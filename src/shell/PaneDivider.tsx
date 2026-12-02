@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, useRef } from "react";
 
-import { isShortcut } from "../shortcuts/registry";
+import { shortcutKey } from "../shortcuts/registry";
 
 type PaneDividerProps = {
   /** Which pane it resizes, for its accessible name. */
@@ -25,9 +25,10 @@ function shownWidth(divider: HTMLElement, chosen: number): number {
 }
 
 /**
- * The line between two panes. Dragging it resizes the pane before it; so do
- * the arrow keys once it has focus. It stays out of the Tab order, which runs
- * pane to pane.
+ * The line between two panes, a window splitter: dragging it resizes the
+ * pane before it, and so do the registry's `resizePane` keys once it has
+ * focus. It is in the Tab order between its panes, so every pane can be
+ * resized by keyboard (US-08, NFR-12).
  */
 export function PaneDivider({
   label,
@@ -58,18 +59,17 @@ export function PaneDivider({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!isShortcut("resizePane", event)) return;
+    const key = shortcutKey("resizePane", event);
+    if (!key) return;
+    event.preventDefault();
     const from = shownWidth(event.currentTarget, width);
-    const next = {
+    const next: Record<typeof key, number> = {
       ArrowLeft: from - STEP,
       ArrowRight: from + STEP,
       Home: min,
       End: max,
-    }[event.key];
-    if (next !== undefined) {
-      event.preventDefault();
-      onResize(next);
-    }
+    };
+    onResize(next[key]);
   }
 
   return (
@@ -81,7 +81,7 @@ export function PaneDivider({
       aria-valuenow={width}
       aria-valuemin={min}
       aria-valuemax={max}
-      tabIndex={-1}
+      tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}

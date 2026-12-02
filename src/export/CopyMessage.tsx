@@ -3,6 +3,7 @@ import { useContext } from "react";
 import { BridgeError, useBackend } from "../bridge";
 import { SessionContext } from "../transcript/session";
 import { IconButton } from "../ui/Button";
+import { copyText } from "../ui/clipboard";
 import { CopyIcon } from "../ui/icons";
 import { useTransient } from "../ui/useTransient";
 import "./export.css";
@@ -26,7 +27,7 @@ export function CopyMessage({ order }: { order: number }) {
   async function copy() {
     try {
       const markdown = await backend.messageMarkdown(source, id, order);
-      await navigator.clipboard.writeText(markdown);
+      await copyText(markdown);
       show({ copied: true });
     } catch (reason) {
       show({

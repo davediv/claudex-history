@@ -1,7 +1,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -9,38 +8,17 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  type Backend,
-  BackendContext,
-  BridgeError,
-  sessionKey,
-} from "../bridge";
+import { type Backend, BridgeError, sessionKey } from "../bridge";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { generateSession } from "../bridge/mock-generate";
+import { renderOn, stubTranscriptLayout } from "../test/shell";
 import { Transcript } from "./Transcript";
 
-/** Rendered heights jsdom lacks: a viewport this tall, messages this tall. */
+/** The viewport's height jsdom lacks, which a test can raise. */
 const VIEWPORT = 800;
-const MESSAGE = 60;
 let viewport = VIEWPORT;
 
-/** The height jsdom does not lay out: the viewport's, or a message's. */
-function height(this: HTMLElement): number {
-  return this.classList.contains("transcript__scroller") ? viewport : MESSAGE;
-}
-
-beforeEach(() => {
-  // The virtualizer sizes the viewport by its client box and each message
-  // by its offset box.
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-    height,
-  );
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
-});
+beforeEach(() => stubTranscriptLayout({ viewport: () => viewport }));
 
 afterEach(() => {
   cleanup();
@@ -58,16 +36,14 @@ const CODEX_MAIN = "c0de0000-0000-7000-8000-000000000001";
 
 function renderTranscript(
   id: string,
-  backend: Backend = createMockBackend(),
+  backend?: Backend,
   source = "claudeCode",
   openedAt?: number,
 ) {
-  render(
-    <BackendContext value={backend}>
-      <Transcript source={source} id={id} openedAt={openedAt} />
-    </BackendContext>,
+  return renderOn(
+    <Transcript source={source} id={id} openedAt={openedAt} />,
+    backend,
   );
-  return backend;
 }
 
 function messages(): HTMLElement[] {

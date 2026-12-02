@@ -2,7 +2,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -11,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext, sessionKey } from "../bridge";
+import { sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
@@ -21,7 +20,13 @@ import {
   type MockBackend,
   mockData,
 } from "../bridge/mock";
-import { AppShell } from "../shell/AppShell";
+import {
+  badgeSource,
+  listedTitles,
+  renderOn,
+  renderShell,
+  untilCounted,
+} from "../test/shell";
 import { SessionList } from "./SessionList";
 
 afterEach(cleanup);
@@ -40,27 +45,12 @@ function Harness() {
   );
 }
 
-function renderList(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <Harness />
-    </BackendContext>,
-  );
-  return backend;
+function renderList(backend?: MockBackend) {
+  return renderOn(<Harness />, backend);
 }
 
 function options(): HTMLElement[] {
   return screen.queryAllByRole("option");
-}
-
-function titles(): string[] {
-  return options().map(
-    (option) => option.querySelector(".list-row__title")?.textContent ?? "",
-  );
-}
-
-async function untilListed(count: number) {
-  await screen.findByText(`${count.toLocaleString("en-US")} sessions`);
 }
 
 /** `count` generated sessions, newest first, a minute apart. */
@@ -106,7 +96,7 @@ const counts = { mine: 13, headless: 4, everything: 17 };
 describe("the library list", () => {
   it("lists my sessions by default with their title, source, folder, branch and time", async () => {
     renderList();
-    await untilListed(counts.mine);
+    await untilCounted(counts.mine);
     expect(options()).toHaveLength(counts.mine);
     expect(
       screen.getByRole("radio", { name: "Mine" }).getAttribute("aria-checked"),
@@ -114,9 +104,7 @@ describe("the library list", () => {
 
     const first = options()[0];
     expect(within(first).getByText("Rename the ranking flag")).toBeTruthy();
-    expect(
-      within(first).getByRole("img", { name: "Codex", hidden: true }),
-    ).toBeTruthy();
+    expect(badgeSource(first)).toBe("Codex");
     expect(first.textContent).toContain("quartz-app · main");
     expect(first.querySelector("time")?.getAttribute("dateTime")).toBe(
       "2026-11-26T12:01:53.932Z",
@@ -126,9 +114,7 @@ describe("the library list", () => {
       option.textContent?.includes("Fix search ranking"),
     );
     expect(main?.textContent).toContain("quartz-app · main · 2 subagents");
-    expect(
-      within(main!).getByRole("img", { name: "Claude Code", hidden: true }),
-    ).toBeTruthy();
+    expect(badgeSource(main!)).toBe("Claude Code");
     const codexMain = options().find((option) =>
       option.textContent?.includes("Tune search ranking"),
     );
@@ -140,7 +126,7 @@ describe("the library list", () => {
       at === 1 ? { ...row, state: "sourceDeleted" as const } : row,
     );
     renderList(createMockBackend({ library }));
-    await untilListed(counts.mine);
+    await untilCounted(counts.mine);
     const marked = options().filter((option) =>
       option.textContent?.includes("Source deleted"),
     );
@@ -150,7 +136,7 @@ describe("the library list", () => {
 
   it("orders rows by last activity, newest first", async () => {
     renderList();
-    await untilListed(counts.mine);
+    await untilCounted(counts.mine);
     const times = options().map(
       (option) => option.querySelector("time")?.getAttribute("dateTime") ?? "",
     );
@@ -163,14 +149,14 @@ describe("the library list", () => {
   it("switches between Mine, Headless runs and Everything, never listing a subagent", async () => {
     const user = userEvent.setup();
     renderList();
-    await untilListed(counts.mine);
+    await untilCounted(counts.mine);
 
     await user.click(screen.getByRole("radio", { name: "Headless runs" }));
-    await untilListed(counts.headless);
+    await untilCounted(counts.headless);
     expect(options()).toHaveLength(counts.headless);
 
     await user.click(screen.getByRole("radio", { name: "Everything" }));
-    await untilListed(counts.everything);
+    await untilCounted(counts.everything);
     expect(options()).toHaveLength(counts.everything);
 
     const subagents = mockData.sessions
@@ -187,10 +173,10 @@ describe("the library list", () => {
   it("moves the filter with the arrow keys, as one Tab stop", async () => {
     const user = userEvent.setup();
     renderList();
-    await untilListed(counts.mine);
+    await untilCounted(counts.mine);
     screen.getByRole("radio", { name: "Mine" }).focus();
     await user.keyboard("{ArrowRight}");
-    await untilListed(counts.headless);
+    await untilCounted(counts.headless);
     expect(document.activeElement).toBe(
       screen.getByRole("radio", { name: "Headless runs" }),
     );
@@ -201,9 +187,9 @@ describe("the library list", () => {
 
   it("mounts a bounded number of rows for 5,000 sessions, wherever it is scrolled", async () => {
     renderList(createMockBackend({ library: generated(5_000) }));
-    await untilListed(5_000);
+    await untilCounted(5_000);
     expect(options().length).toBeLessThan(40);
-    expect(titles()[0]).toBe("Generated session 0");
+    expect(listedTitles()[0]).toBe("Generated session 0");
 
     const viewport = screen.getByRole("listbox", { name: "Sessions" });
     viewport.scrollTop = 56 * 3_000;
@@ -231,7 +217,7 @@ describe("the library list", () => {
         }),
       }),
     );
-    await untilListed(30);
+    await untilCounted(30);
     await user.click(screen.getByText("Generated session 3"));
     const viewport = screen.getByRole("listbox", { name: "Sessions" });
     viewport.scrollTop = 56 * 2;
@@ -248,7 +234,7 @@ describe("the library list", () => {
         }),
       ),
     );
-    await untilListed(200);
+    await untilCounted(200);
     expect(viewport.scrollTop).toBe(56 * 2);
     const selected = screen.getByRole("option", { selected: true });
     expect(selected.textContent).toContain("Generated session 3");
@@ -307,7 +293,7 @@ describe("the library list", () => {
   it("names the filter that matches nothing", async () => {
     const user = userEvent.setup();
     renderList(createMockBackend({ library: generated(3) }));
-    await untilListed(3);
+    await untilCounted(3);
     await user.click(screen.getByRole("radio", { name: "Headless runs" }));
     expect(
       await screen.findByText("No sessions match “Headless runs”"),
@@ -318,7 +304,7 @@ describe("the library list", () => {
   it("moves the selection with the arrow keys", async () => {
     const user = userEvent.setup();
     renderList(createMockBackend({ library: generated(300) }));
-    await untilListed(300);
+    await untilCounted(300);
     const listbox = screen.getByRole("listbox", { name: "Sessions" });
     listbox.focus();
 
@@ -344,7 +330,7 @@ describe("the library list", () => {
   it("gives focus back to the list once a row's menu and what it opened close", async () => {
     const user = userEvent.setup();
     renderList(createMockBackend({ library: generated(3) }));
-    await untilListed(3);
+    await untilCounted(3);
     const listbox = screen.getByRole("listbox", { name: "Sessions" });
     const selected = () => screen.getByRole("option", { selected: true });
 
@@ -367,12 +353,8 @@ describe("the library list", () => {
 describe("selecting a session", () => {
   it("marks its row and hands it to the detail pane", async () => {
     const user = userEvent.setup();
-    render(
-      <BackendContext value={createMockBackend()}>
-        <AppShell />
-      </BackendContext>,
-    );
-    await untilListed(counts.mine);
+    renderShell();
+    await untilCounted(counts.mine);
     await user.click(screen.getByText("Fix search ranking"));
     const row = screen.getByRole("option", { selected: true });
     expect(row.textContent).toContain("Fix search ranking");

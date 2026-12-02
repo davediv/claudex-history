@@ -5,10 +5,10 @@ import type { FolderReport } from "../bridge/generated/FolderReport";
 import type { StoreReport } from "../bridge/generated/StoreReport";
 import { useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
-import { useAction } from "../ui/useAction";
-import { NoticeBanner } from "../ui/Feedback";
+import { Problem } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { SourceBadge } from "../ui/SourceBadge";
+import { useAction } from "../ui/useAction";
 import { SettingsSection } from "./parts";
 import { useAddFolder } from "./useAddFolder";
 
@@ -102,28 +102,24 @@ export function FoldersSection() {
                 </span>
                 <Button
                   variant="ghost"
-                  aria-label={`Remove ${folder.path}`}
                   onClick={() =>
                     run(backend.removeFolder(folder.path), setFolders)
                   }
                 >
-                  Remove
+                  <span className="visually-hidden">Remove {folder.path}</span>
+                  <span aria-hidden="true">Remove</span>
                 </Button>
               </li>
             ))}
           </ul>
         )}
         <div>
-          <Button disabled={adding.busy} onClick={() => void adding.add()}>
+          <Button busy={adding.busy} onClick={() => void adding.add()}>
             Add folder…
           </Button>
         </div>
       </div>
-      {shownProblem && (
-        <NoticeBanner tone="error" title="The folder could not be changed">
-          {shownProblem}
-        </NoticeBanner>
-      )}
+      <Problem title="The folder could not be changed" problem={shownProblem} />
     </SettingsSection>
   );
 }

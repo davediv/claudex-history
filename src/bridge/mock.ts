@@ -31,7 +31,6 @@ import { sameTag, TAG_MAX_CHARS, tagKey, tagName } from "../tags/names";
 import { knownSource, sourceName } from "../ui/sources";
 import { occurrences, outputOf, searchable } from "./messages";
 import { messageText } from "./mock-copy";
-import { mockDiagnostics } from "./mock-diagnostics";
 import { mockMessageMarkdown, mockSessionMarkdown } from "./mock-export";
 import { mockMask } from "./mock-mask";
 import {
@@ -48,7 +47,9 @@ import data from "./mock-data.json";
  * The fixture corpus as the core indexes it, written by `bun run mock:data`:
  * the core's limits, the stores found, every session, the library's list of
  * them all as the core pages it, the sidebar's projects counted under
- * Everything, and each session's transcript by `<source>:<id>`.
+ * Everything, each session's transcript by `<source>:<id>`, the version the
+ * mock runs as, the space its archive and index take, the core's default
+ * settings, and the diagnostics the core reports on it.
  */
 export type MockData = {
   /** The most rows a page holds, and characters a page's tool output. */
@@ -58,23 +59,27 @@ export type MockData = {
   library: SessionRow[];
   projects: ProjectSummary[];
   transcripts: Record<string, Message[]>;
-};
-
-/** Every setting at its default, as on a fresh install. */
-export const DEFAULT_SETTINGS: Settings = {
-  theme: "dark",
-  archiveEnabled: true,
-  indexingPaused: false,
-  extraFolders: [],
-  launchAtLogin: false,
-  quickSearchHotkey: "Alt+Shift+Space",
-  terminal: "terminal",
-  updateCheck: true,
-  firstRunDone: false,
+  /** The version the mock runs as, the one its diagnostics name. */
+  appVersion: string;
+  /**
+   * The space the archive takes, in bytes by source id, until it is purged,
+   * and the index's, in bytes.
+   */
+  storage: { archive: Record<string, number>; index: number };
+  /** Every setting at its default, as on a fresh install. */
+  defaultSettings: Settings;
+  /**
+   * What Copy diagnostics copies, as the core writes it for the corpus, on a
+   * machine described the same wherever it is generated, at `appVersion`.
+   */
+  diagnostics: string;
 };
 
 /** The data the mock serves unless a test gives its own. */
 export const mockData = data as MockData;
+
+/** Every setting at its default, as on a fresh install. */
+export const DEFAULT_SETTINGS: Settings = mockData.defaultSettings;
 
 /**
  * A backend that serves the bridge contract from memory, so the interface
@@ -162,12 +167,6 @@ function mockFolder(path: string): FolderReport {
         ),
   };
 }
-
-/** The archive the mock serves: a plausible size for the corpus's sources. */
-const MOCK_ARCHIVE: Record<string, number> = {
-  claudeCode: 2_412_000,
-  codex: 386_000,
-};
 
 /** Whether `filter` lists `row`, as the core decides it. */
 function lists(filter: SessionFilter, row: SessionRow): boolean {
@@ -265,9 +264,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const listeners = new Map<EventName, Set<(payload: unknown) => void>>();
   // Sessions only the archive kept leave the library when it is purged.
   let purged = false;
-  let archive = options.archive ?? MOCK_ARCHIVE;
+  let archive = options.archive ?? mockData.storage.archive;
   // Sessions the person removed, most recently first.
   let removed: RemovedSession[] = [];
+  /** Whether the person removed `session`. */
+  const isRemoved = (session: { source: string; id: string }) =>
+    removed.some((entry) => sessionKey(entry) === sessionKey(session));
   // Projects the person excluded, by id, with what settings list.
   let excluded: (ExcludedProject & { id: number })[] = [];
   const allProjects = () => options.projects ?? mockData.projects;
@@ -298,7 +300,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       .filter(
         (row) =>
           (!purged || row.state !== "sourceDeleted") &&
-          !removed.some((entry) => sessionKey(entry) === sessionKey(row)) &&
+          !isRemoved(row) &&
           !excluded.some((project) => project.id === row.projectId),
       )
       .map((row) => ({
@@ -359,7 +361,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         source,
         bytes,
       })),
-      index: 1_250_000,
+      index: mockData.storage.index,
       sourceDeleted: library().filter((row) => row.state === "sourceDeleted")
         .length,
     };
@@ -488,8 +490,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   /** What the stats add up: every session still in the app, and more. */
   function usageCorpus(): UsageCorpus {
     const gone = (session: Session): boolean => {
-      const key = sessionKey(session);
-      if (removed.some((entry) => sessionKey(entry) === key)) return true;
+      if (isRemoved(session)) return true;
       const project = projectOf(session);
       if (excluded.some((entry) => entry.id === project)) return true;
       const above = parentOf(session);
@@ -585,7 +586,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
   return {
     appInfo: () =>
-      respond("appInfo", { version: "0.1.0-mock", dataDir: "/mock/data" }),
+      respond("appInfo", {
+        version: mockData.appVersion,
+        dataDir: "/mock/data",
+      }),
 
     libraryProblem: () =>
       respond("libraryProblem", options.libraryProblem ?? null),
@@ -891,22 +895,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     storage: () => respond("storage", storage()),
 
-    diagnostics: () =>
-      respond(
-        "diagnostics",
-        mockDiagnostics({
-          version: "0.1.0-mock",
-          stores: status.stores,
-          sessions: sessions().filter(
-            (session) =>
-              !removed.some(
-                (entry) => sessionKey(entry) === sessionKey(session),
-              ),
-          ),
-          transcripts: transcripts(),
-          storage: storage(),
-        }),
-      ),
+    diagnostics: () => respond("diagnostics", mockData.diagnostics),
 
     async purgeArchive() {
       await respond("purgeArchive", undefined);
@@ -1005,14 +994,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     removedSessions: () => respond("removedSessions", removed),
 
     async restoreSession(source, id) {
-      const key = sessionKey({ source, id });
-      if (!removed.some((entry) => sessionKey(entry) === key)) {
+      if (!isRemoved({ source, id })) {
         throw new BridgeError(
           COMMANDS.restoreSession,
           "This session is not among those removed.",
         );
       }
       await respond("restoreSession", undefined);
+      const key = sessionKey({ source, id });
       removed = removed.filter((entry) => sessionKey(entry) !== key);
       changed();
     },
@@ -1115,7 +1104,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         return Promise.reject(
           new BridgeError(
             COMMANDS.updateSettings,
-            `“${hotkey}” needs Command, Control or Option, so it does not take a key from typing.`,
+            "That shortcut needs Command, Control or Option, so it does not take a key from typing.",
           ),
         );
       }

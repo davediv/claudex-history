@@ -7,9 +7,11 @@ import {
 } from "react";
 
 import { type Backend, useCommand } from "../bridge";
-import { hotkeyFromEvent, hotkeyLabel } from "../panel/hotkey";
+import { hotkeyFromEvent } from "../panel/hotkey";
+import { Keys } from "../shortcuts/Keys";
+import { hotkeyKeys, isShortcut, NO_HOTKEY } from "../shortcuts/registry";
 import { Button } from "../ui/Button";
-import { NoticeBanner } from "../ui/Feedback";
+import { NoticeBanner, Problem } from "../ui/Feedback";
 import { useAction } from "../ui/useAction";
 import { SettingRow } from "./parts";
 import { useSettings } from "./useSettings";
@@ -56,12 +58,12 @@ export function HotkeySetting({
   }
 
   function onRecordKey(event: ReactKeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "Tab") return;
+    if (isShortcut("nextControl", event)) return;
     event.preventDefault();
     event.stopPropagation();
-    const plain =
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (event.key === "Escape" && plain) {
+    // The registry's `close` shortcut alone stops recording; with a
+    // modifier, its key is the hotkey.
+    if (isShortcut("close", event)) {
       refocus.current = true;
       setRecording(false);
       return;
@@ -79,7 +81,7 @@ export function HotkeySetting({
           {recording ? (
             <button
               type="button"
-              className="hotkey__keys hotkey__keys--recording"
+              className="keys hotkey__recorder"
               autoFocus
               onKeyDown={onRecordKey}
               onBlur={() => setRecording(false)}
@@ -87,9 +89,14 @@ export function HotkeySetting({
               Press a shortcut…
             </button>
           ) : (
-            <kbd className="hotkey__keys" aria-label="Current hotkey">
-              {hotkey ? hotkeyLabel(hotkey) : "None"}
-            </kbd>
+            <span className="hotkey__current">
+              <span className="visually-hidden">Current hotkey: </span>
+              {hotkey ? (
+                <Keys keys={hotkeyKeys(hotkey)} />
+              ) : (
+                <kbd className="keys">{NO_HOTKEY}</kbd>
+              )}
+            </span>
           )}
           <Button
             ref={change}
@@ -108,11 +115,7 @@ export function HotkeySetting({
           )}
         </div>
       </SettingRow>
-      {problem && (
-        <NoticeBanner tone="error" title="The hotkey could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="The hotkey could not be changed" problem={problem} />
       {!problem && hotkey && unregistered && (
         <NoticeBanner tone="warning" title="The hotkey is not working">
           {unregistered}

@@ -182,7 +182,7 @@ describe("exporting a session", () => {
       expect(
         within(dialog)
           .getAllByRole("button")
-          .every((button) => !button.hasAttribute("disabled")),
+          .every((button) => !button.hasAttribute("aria-disabled")),
       ).toBe(true),
     );
     expect(within(dialog).queryByRole("alert")).toBeNull();

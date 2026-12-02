@@ -3,7 +3,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -11,34 +10,29 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { PanelHit } from "../bridge/generated/PanelHit";
 import { createMockBackend, mockData } from "../bridge/mock";
+import { NO_CHIPS } from "../bridge/mock-search";
 import { SettingsDialog } from "../settings/Settings";
 import { SettingsProvider } from "../settings/SettingsProvider";
-import { AppShell } from "../shell/AppShell";
-import { hotkeyFromEvent, hotkeyLabel } from "./hotkey";
-import { QuickSearch } from "./QuickSearch";
+import { hotkeyKeys, keysLabel, NO_HOTKEY } from "../shortcuts/registry";
+import {
+  badgeSource,
+  currentHotkey,
+  renderOn,
+  renderPanel,
+  renderShell,
+  searchField,
+  untilListed,
+} from "../test/shell";
+import { hotkeyFromEvent } from "./hotkey";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-
-function renderPanel(backend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <QuickSearch />
-    </BackendContext>,
-  );
-  return backend;
-}
-
-function field(): HTMLInputElement {
-  return screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
-}
 
 function results() {
   return screen.findByRole("listbox", { name: "Quick search results" });
@@ -49,7 +43,7 @@ describe("the quick-search panel", () => {
     const user = userEvent.setup();
     renderPanel();
     expect(screen.getByText("Search every session")).toBeTruthy();
-    await user.type(field(), "cobalt heron");
+    await user.type(searchField(), "cobalt heron");
     const list = await results();
     const rows = within(list).getAllByRole("option");
     expect(rows.length).toBeGreaterThan(0);
@@ -64,7 +58,7 @@ describe("the quick-search panel", () => {
   it("reads operators as the main window does", async () => {
     const user = userEvent.setup();
     renderPanel();
-    await user.type(field(), "source:codex cobalt");
+    await user.type(searchField(), "source:codex cobalt");
     expect(
       [...document.querySelectorAll(".search-chip .chip__label")].map(
         (chip) => chip.textContent,
@@ -72,11 +66,7 @@ describe("the quick-search panel", () => {
     ).toEqual(["source:codex"]);
     const rows = within(await results()).getAllByRole("option");
     for (const row of rows) {
-      expect(
-        within(row)
-          .getByRole("img", { hidden: true })
-          .getAttribute("aria-label"),
-      ).toBe("Codex");
+      expect(badgeSource(row)).toBe("Codex");
     }
   });
 
@@ -90,7 +80,7 @@ describe("the quick-search panel", () => {
     };
     renderPanel(createMockBackend({ indexStatus: running }));
     expect(await screen.findByText(/index is still being built/)).toBeTruthy();
-    await user.type(field(), "zzzqqqnothing");
+    await user.type(searchField(), "zzzqqqnothing");
     expect(
       await screen.findByText("No matches for “zzzqqqnothing”"),
     ).toBeTruthy();
@@ -101,12 +91,14 @@ describe("the quick-search panel", () => {
     const backend = createMockBackend();
     const openHit = vi.spyOn(backend, "openHit");
     renderPanel(backend);
-    await user.type(field(), "ranking");
+    await user.type(searchField(), "ranking");
     const rows = within(await results()).getAllByRole("option");
     expect(rows.length).toBeGreaterThan(1);
     await user.keyboard("{ArrowDown}");
     expect(rows[1].getAttribute("aria-selected")).toBe("true");
-    expect(field().getAttribute("aria-activedescendant")).toBe(rows[1].id);
+    expect(searchField().getAttribute("aria-activedescendant")).toBe(
+      rows[1].id,
+    );
     await user.keyboard("{Enter}");
     expect(openHit).toHaveBeenCalledTimes(1);
     const chosen = openHit.mock.calls[0][0];
@@ -125,7 +117,7 @@ describe("the quick-search panel", () => {
     const backend = createMockBackend();
     const hidePanel = vi.spyOn(backend, "hidePanel");
     renderPanel(backend);
-    await user.type(field(), "cobalt heron migration");
+    await user.type(searchField(), "cobalt heron migration");
     await results();
     await user.keyboard("{Meta>}c{/Meta}");
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
@@ -147,7 +139,7 @@ describe("the quick-search panel", () => {
     const backend = createMockBackend();
     backend.fail("panelCopy", "This message is not in the library.");
     renderPanel(backend);
-    await user.type(field(), "cobalt heron migration");
+    await user.type(searchField(), "cobalt heron migration");
     await results();
     await user.keyboard("{Meta>}c{/Meta}");
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -166,7 +158,7 @@ describe("the quick-search panel", () => {
     const backend = createMockBackend();
     const panelCopy = vi.spyOn(backend, "panelCopy");
     renderPanel(backend);
-    await user.type(field(), "leaked in a CI log");
+    await user.type(searchField(), "leaked in a CI log");
     await results();
     await user.keyboard("{Meta>}c{/Meta}");
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
@@ -188,34 +180,20 @@ describe("the quick-search panel", () => {
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(document.activeElement).toBe(field());
+    expect(document.activeElement).toBe(searchField());
     await waitFor(() => expect(panelShown).toHaveBeenCalledTimes(1));
   });
 });
 
 describe("a hit chosen in the panel", () => {
   it("opens the main window on its session", async () => {
-    const backend = createMockBackend();
-    render(
-      <BackendContext value={backend}>
-        <AppShell />
-      </BackendContext>,
-    );
-    await screen.findByText("Fix search ranking");
+    const backend = renderShell();
+    await untilListed("Fix search ranking");
     const results = await backend.search({
       text: "cobalt heron",
       filter: "mine",
       order: "relevance",
-      chips: {
-        sources: ["codex"],
-        projects: [],
-        branches: [],
-        models: [],
-        before: null,
-        after: null,
-        starred: false,
-        tags: [],
-      },
+      chips: { ...NO_CHIPS, sources: ["codex"] },
       includeTools: false,
     });
     if (!results) throw new Error("the mock searches");
@@ -251,27 +229,24 @@ describe("the hotkey", () => {
       "Control+Super+KeyK",
     );
     expect(press("ShiftLeft", { shiftKey: true })).toBeNull();
-    expect(hotkeyLabel("Alt+Shift+Space")).toBe("⌥⇧Space");
-    expect(hotkeyLabel("Shift+Alt+Space")).toBe("⌥⇧Space");
-    expect(hotkeyLabel("Control+Super+KeyK")).toBe("⌃⌘K");
-    expect(hotkeyLabel("CommandOrControl+Digit1")).toBe("⌘1");
+    const shown = (hotkey: string) => keysLabel(hotkeyKeys(hotkey)).shown;
+    expect(shown("Alt+Shift+Space")).toBe("⌥⇧Space");
+    expect(shown("Shift+Alt+Space")).toBe("⌥⇧Space");
+    expect(shown("Control+Super+KeyK")).toBe("⌃⌘K");
+    expect(shown("CommandOrControl+Digit1")).toBe("⌘1");
   });
 
   it("can be changed, refused with the previous one kept, and cleared in settings", async () => {
     const user = userEvent.setup();
-    const backend = createMockBackend();
-    render(
-      <BackendContext value={backend}>
-        <SettingsProvider>
-          <SettingsDialog
-            onClose={() => undefined}
-            onShowShortcuts={() => undefined}
-          />
-        </SettingsProvider>
-      </BackendContext>,
+    renderOn(
+      <SettingsProvider>
+        <SettingsDialog
+          onClose={() => undefined}
+          onShowShortcuts={() => undefined}
+        />
+      </SettingsProvider>,
     );
-    const current = () => screen.getByLabelText("Current hotkey").textContent;
-    await waitFor(() => expect(current()).toBe("⌥⇧Space"));
+    await waitFor(() => expect(currentHotkey()).toBe("⌥⇧Space"));
 
     await user.click(screen.getByRole("button", { name: "Change…" }));
     const recorder = screen.getByRole("button", { name: "Press a shortcut…" });
@@ -281,7 +256,7 @@ describe("the hotkey", () => {
       ctrlKey: true,
       altKey: true,
     });
-    await waitFor(() => expect(current()).toBe("⌃⌥K"));
+    await waitFor(() => expect(currentHotkey()).toBe("⌃⌥K"));
 
     await user.click(screen.getByRole("button", { name: "Change…" }));
     fireEvent.keyDown(
@@ -291,9 +266,9 @@ describe("the hotkey", () => {
     expect(
       (await screen.findByText(/needs Command, Control or Option/)).textContent,
     ).toBeTruthy();
-    expect(current()).toBe("⌃⌥K");
+    expect(currentHotkey()).toBe("⌃⌥K");
 
     await user.click(screen.getByRole("button", { name: "Clear" }));
-    await waitFor(() => expect(current()).toBe("None"));
+    await waitFor(() => expect(currentHotkey()).toBe(NO_HOTKEY));
   });
 });

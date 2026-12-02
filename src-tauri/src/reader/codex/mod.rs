@@ -69,7 +69,7 @@ impl Reader for CodexReader {
     }
 
     fn name(&self) -> &str {
-        super::CODEX.tool
+        super::CODEX.name
     }
 
     /// 2: records the versions of the CLI that wrote each session

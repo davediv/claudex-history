@@ -6,30 +6,52 @@ import {
   useState,
 } from "react";
 
-import { sessionKey, useBackend } from "../bridge";
+import { BridgeError, sessionKey, useBackend } from "../bridge";
 import type { PanelHit } from "../bridge/generated/PanelHit";
-import {
-  type FilterChip,
-  searchText,
-  toFilters,
-  chipText,
-} from "../search/operators";
 import { useResume } from "../resume/useResume";
-import { SearchBar } from "../search/SearchBar";
 import { resultsOf, searchAnnouncement } from "../search/hits";
 import { kindLabel } from "../search/kinds";
+import {
+  type FilterChip,
+  filteredBy,
+  OPERATOR_NAMES,
+  searchText,
+  toFilters,
+} from "../search/operators";
+import { SearchBar } from "../search/SearchBar";
+import { Snippet } from "../search/Snippet";
 import { useSearch } from "../search/useSearch";
 import { SettingsProvider } from "../settings/SettingsProvider";
 import { useIndexRunning } from "../shell/useIndexStatus";
+import { Keys } from "../shortcuts/Keys";
+import {
+  isShortcut,
+  type ShortcutId,
+  SHORTCUTS,
+  shortcutKey,
+  UP_DOWN,
+} from "../shortcuts/registry";
+import { copyText } from "../ui/clipboard";
 import { Announcement, EmptyState, NoticeBanner } from "../ui/Feedback";
+import { wrap } from "../ui/range";
 import { SourceBadge } from "../ui/SourceBadge";
-import { isShortcut } from "../shortcuts/registry";
 import { formatAgo } from "../ui/time";
-import { sessionLabel, sessionTitle } from "../ui/titles";
+import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
 import "./panel.css";
 
 /** What the footer last said, and whether it was a failure. */
 type Said = { text: string; failed: boolean };
+
+/** The panel's shortcuts its footer shows, each with what it does. */
+const FOOTER: readonly [ShortcutId, string][] = [
+  ["panelOpen", "open"],
+  ["panelResume", "resume"],
+  ["panelCopy", "copy"],
+  ["panelHide", "hide"],
+];
+
+/** What the panel says before anything is typed: every operator, by name. */
+const HELP = `Type words from a message. ${OPERATOR_NAMES.slice(0, -1).join(", ")} and ${OPERATOR_NAMES.at(-1)} narrow it.`;
 
 /** The id of the row at `index`, for the field's active descendant. */
 function rowId(index: number): string {
@@ -39,9 +61,9 @@ function rowId(index: number): string {
 /**
  * The quick-search panel (US-18, US-19, D-58): a search field with the main
  * window's operators and chips, and the sessions it finds, each by its best
- * hit. Enter opens the main window on that hit's message, Cmd+Enter resumes
- * its session in the terminal, Cmd+C copies the message, Esc puts the panel
- * away.
+ * hit. The registry's panel shortcuts open the main window on that hit's
+ * message, resume its session in the terminal, copy the message, or put the
+ * panel away.
  */
 export function QuickSearch() {
   return (
@@ -110,14 +132,13 @@ function Panel() {
         row.hit.order,
         row.hit.part,
       );
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setCopied({ text: "Copied the message.", failed: false });
     } catch (error) {
       setCopied({
         text:
-          error instanceof Error && error.message
-            ? error.message
-            : "The message could not be copied.",
+          BridgeError.from("panelCopy", error).message ||
+          "The message could not be copied.",
         failed: true,
       });
     }
@@ -137,14 +158,11 @@ function Panel() {
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
-    if (isShortcut("panelMove", event)) {
+    const move = shortcutKey("panelMove", event);
+    if (move) {
       if (rows.length === 0) return;
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setCursor({
-        for: results,
-        at: (active + step + rows.length) % rows.length,
-      });
+      setCursor({ for: results, at: wrap(active, UP_DOWN[move], rows.length) });
     } else if (isShortcut("panelResume", event)) {
       event.preventDefault();
       void resume(rows[active]);
@@ -158,7 +176,8 @@ function Panel() {
       isShortcut("panelCopy", event) &&
       input.selectionStart === input.selectionEnd
     ) {
-      // With text selected in the field, Cmd+C copies that instead.
+      // With text selected in the field, the registry's `panelCopy` keys copy
+      // that instead.
       event.preventDefault();
       void copy(rows[active]);
     }
@@ -194,10 +213,7 @@ function Panel() {
       <div className="panel__body">
         <Announcement text={searching ? searchAnnouncement(search) : ""} />
         {!searching && (
-          <EmptyState
-            title="Search every session"
-            description="Type words from a message. source:codex, project:name, branch:, model:, before: and after: narrow it."
-          />
+          <EmptyState title="Search every session" description={HELP} />
         )}
         {searching && search.status === "failed" && (
           <EmptyState
@@ -214,7 +230,7 @@ function Panel() {
             }
             description={
               chips.length > 0
-                ? `Filtered by ${chips.map(chipText).join(", ")}.`
+                ? filteredBy(chips)
                 : "Nothing any session said matches it."
             }
           />
@@ -228,6 +244,10 @@ function Panel() {
           >
             {rows.map((row, index) => {
               const session = row.group.session;
+              const kind = kindLabel(row.hit.kind, session.source);
+              const snippet = row.hit.snippet
+                .map((piece) => piece.text)
+                .join("");
               return (
                 <li
                   key={sessionKey(session)}
@@ -243,7 +263,7 @@ function Panel() {
                 >
                   {/* Heard in words; its short forms are only seen. */}
                   <span className="visually-hidden">
-                    {`${sessionLabel(session)}; ${kindLabel(row.hit.kind, session.source)}: ${row.hit.snippet.map((piece) => piece.text).join("")}`}
+                    {`${sessionLabel(session)}; ${kind}: ${snippet}`}
                   </span>
                   <span className="panel-hit__head" aria-hidden="true">
                     <SourceBadge source={session.source} />
@@ -251,24 +271,20 @@ function Panel() {
                       {sessionTitle(session)}
                     </span>
                     <span className="panel-hit__meta">
-                      {session.project}
-                      {session.lastActive &&
-                        ` · ${formatAgo(session.lastActive)}`}
+                      {[
+                        sessionPlace(session),
+                        session.lastActive && formatAgo(session.lastActive),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </span>
                   <span className="panel-hit__snippet" aria-hidden="true">
-                    <span className="panel-hit__kind">
-                      {kindLabel(row.hit.kind, session.source)}
-                    </span>
-                    {row.hit.snippet.map((piece, at) =>
-                      piece.matched ? (
-                        <mark key={at} className="panel-hit__match">
-                          {piece.text}
-                        </mark>
-                      ) : (
-                        <span key={at}>{piece.text}</span>
-                      ),
-                    )}
+                    <span className="panel-hit__kind">{kind}</span>
+                    <Snippet
+                      pieces={row.hit.snippet}
+                      className="panel-hit__match"
+                    />
                   </span>
                 </li>
               );
@@ -277,18 +293,11 @@ function Panel() {
         )}
       </div>
       <footer className="panel__footer">
-        <span>
-          <kbd>↵</kbd> open
-        </span>
-        <span>
-          <kbd>⌘↵</kbd> resume
-        </span>
-        <span>
-          <kbd>⌘C</kbd> copy
-        </span>
-        <span>
-          <kbd>esc</kbd> close
-        </span>
+        {FOOTER.map(([id, does]) => (
+          <span key={id}>
+            <Keys keys={SHORTCUTS[id].keys[0]} /> {does}
+          </span>
+        ))}
         {said && (
           <span
             className="panel__copied"

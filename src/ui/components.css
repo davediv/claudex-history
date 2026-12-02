@@ -19,7 +19,11 @@
   background: var(--color-surface-selected);
 }
 
-.button:disabled {
+/* A button that cannot act now; a busy one stays focusable (Button.tsx). */
+.button:disabled,
+.button[aria-disabled="true"],
+.icon-button:disabled,
+.icon-button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.55;
 }
@@ -87,11 +91,6 @@
 
 button.chip {
   cursor: pointer;
-}
-
-.chip[aria-pressed="true"] {
-  border-color: var(--color-accent);
-  color: var(--color-text);
 }
 
 .chip__label {

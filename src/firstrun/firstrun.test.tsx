@@ -6,9 +6,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { StoreReport } from "../bridge/generated/StoreReport";
 import {
   createMockBackend,
@@ -17,41 +16,38 @@ import {
   type MockOptions,
 } from "../bridge/mock";
 import { withFirstRun } from "../bridge/mock-firstrun";
-import { renderShell, untilListed } from "../test/shell";
+import { withTheme } from "../bridge/mock-url";
+import { NO_HOTKEY } from "../shortcuts/registry";
+import {
+  currentHotkey,
+  named,
+  renderShell,
+  tabTo,
+  untilListed,
+} from "../test/shell";
 
 afterEach(cleanup);
 
-const [CLAUDE, CODEX] = mockData.indexStatus.stores as [
-  StoreReport,
-  StoreReport,
-];
-const missing = (store: StoreReport): StoreReport => ({
-  ...store,
-  state: "missing",
-  sessions: 0,
-});
+const [CLAUDE] = mockData.indexStatus.stores as [StoreReport];
 
 /** The library's newest session, which the list shows first. */
 const NEWEST = mockData.library[0]?.title ?? "";
 
-/** A fresh install's index status: its first run under way, these stores found. */
-function indexing(stores: StoreReport[]): IndexStatus {
-  return {
-    ...mockData.indexStatus,
-    stores,
-    running: true,
-    progress: { job: "index", done: 7, total: 21 },
-    lastRun: null,
-  };
-}
-
-/** The main window on a fresh install, with `options` besides. */
-function freshInstall(options: MockOptions = {}) {
+/**
+ * The main window on a fresh install, its first run under way, that finds
+ * both stores, only Claude Code's, or neither, as the mock build's does;
+ * with `options` besides.
+ */
+function freshInstall(
+  found: "both" | "one" | "none" = "both",
+  options: MockOptions = {},
+) {
+  const fresh = withFirstRun(mockData, `?firstrun=${found}`);
   return renderShell(
     createMockBackend({
-      indexStatus: indexing([CLAUDE, CODEX]),
+      ...fresh,
       ...options,
-      settings: { firstRunDone: false, ...options.settings },
+      settings: { ...fresh.settings, ...options.settings },
     }),
   );
 }
@@ -70,21 +66,6 @@ async function toLastStep() {
   return step("How you open it");
 }
 
-/** Tabs forward until the focus is on `name`, as a keyboard would. */
-async function tabTo(name: string) {
-  for (let stops = 0; stops < 20; stops += 1) {
-    const focused = document.activeElement;
-    const named =
-      focused instanceof HTMLElement &&
-      (focused.getAttribute("aria-label") ??
-        focused.closest("label")?.textContent ??
-        focused.textContent);
-    if (named === name) return;
-    await userEvent.tab();
-  }
-  throw new Error(`Tab never reached ${name}`);
-}
-
 describe("the first run", () => {
   it("appears on a fresh install and never again once finished", async () => {
     const backend = freshInstall();
@@ -100,7 +81,7 @@ describe("the first run", () => {
   });
 
   it("reports each source found with its sessions, and one missing as normal", async () => {
-    freshInstall({ indexStatus: indexing([CLAUDE, missing(CODEX)]) });
+    freshInstall("one");
     const found = within(
       await screen.findByRole("list", { name: "What it found" }),
     );
@@ -115,16 +96,24 @@ describe("the first run", () => {
   });
 
   it("offers a folder picker that adds an extra folder when neither is found", async () => {
-    const backend = freshInstall({
-      indexStatus: indexing([missing(CLAUDE), missing(CODEX)]),
-      library: [],
-      projects: [],
-    });
+    const backend = freshInstall("none");
     await step("Welcome to Claudex History");
     expect(
       screen.getByText(/Neither was found in its usual folder/),
     ).toBeTruthy();
+    // The picker stays open until a folder is chosen in it.
+    let choose: (folder: string) => void = () => undefined;
+    vi.spyOn(backend, "pickFolder").mockReturnValueOnce(
+      new Promise((resolve) => (choose = resolve)),
+    );
     await press("Add a folder…");
+    // While busy the button says it is unavailable but stays enabled, so
+    // the focus stays on it.
+    const add = screen.getByRole("button", { name: "Add a folder…" });
+    expect(document.activeElement).toBe(add);
+    expect(add).toHaveProperty("disabled", false);
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    choose(MOCK_PICKED_FOLDER);
     await waitFor(() =>
       expect(
         screen.getByRole("list", { name: "What it found" }).textContent,
@@ -138,12 +127,12 @@ describe("the first run", () => {
     expect(document.activeElement).toBe(another);
   });
 
-  it("states that the archive is on and that the update check is its only network request, each with a switch", async () => {
+  it("states that it keeps an archive and that the update check is its only network request, each with a switch", async () => {
     const backend = freshInstall();
     await step("Welcome to Claudex History");
     await press("Continue");
     const keeps = within(await step("What it keeps"));
-    expect(keeps.getByText("The archive is on")).toBeTruthy();
+    expect(keeps.getByText("The archive")).toBeTruthy();
     expect(
       keeps.getByText(/keeps a compressed copy of every session/),
     ).toBeTruthy();
@@ -166,8 +155,7 @@ describe("the first run", () => {
     const opens = within(await toLastStep());
     const login = opens.getByRole("switch", { name: "Open at login" });
     expect(login).toHaveProperty("checked", false);
-    const current = () => opens.getByLabelText("Current hotkey").textContent;
-    expect(current()).toBe("⌥⇧Space");
+    expect(currentHotkey()).toBe("⌥⇧Space");
 
     await press("Change…");
     fireEvent.keyDown(
@@ -179,9 +167,9 @@ describe("the first run", () => {
         altKey: true,
       },
     );
-    await waitFor(() => expect(current()).toBe("⌃⌥K"));
+    await waitFor(() => expect(currentHotkey()).toBe("⌃⌥K"));
     await press("Skip");
-    await waitFor(() => expect(current()).toBe("None"));
+    await waitFor(() => expect(currentHotkey()).toBe(NO_HOTKEY));
 
     await userEvent.click(login);
     await waitFor(() => expect(login).toHaveProperty("checked", true));
@@ -191,13 +179,15 @@ describe("the first run", () => {
   });
 
   it("reports a hotkey that cannot be registered, as proposed or as chosen", async () => {
-    const backend = freshInstall({
+    const backend = freshInstall("both", {
       hotkeyProblem:
-        "Alt+Shift+Space could not be registered: another app may be using it.",
+        "The quick-search hotkey could not be registered: another app may be using it. Choose another shortcut.",
     });
     const opens = within(await toLastStep());
     expect(
-      await opens.findByText(/^Alt\+Shift\+Space could not be registered/),
+      await opens.findByText(
+        /^The quick-search hotkey could not be registered/,
+      ),
     ).toBeTruthy();
     expect(opens.getByText("The hotkey is not working")).toBeTruthy();
 
@@ -218,7 +208,7 @@ describe("the first run", () => {
     expect((await opens.findByRole("alert")).textContent).toContain(
       "The previous one is kept.",
     );
-    expect(opens.getByLabelText("Current hotkey").textContent).toBe("⌥⇧Space");
+    expect(currentHotkey()).toBe("⌥⇧Space");
   });
 
   it("opens over indexing already under way, and finishing shows the library listing sessions", async () => {
@@ -244,24 +234,24 @@ describe("the first run", () => {
     );
     expect(first.contains(document.activeElement)).toBe(true);
 
-    await tabTo("Continue");
+    await tabTo(user, named("Continue"), 20);
     await user.keyboard("{Enter}");
     await step("What it keeps");
-    await tabTo("Check for updates");
+    await tabTo(user, named("Check for updates"), 20);
     await user.keyboard(" ");
     await waitFor(async () =>
       expect((await backend.settings()).updateCheck).toBe(false),
     );
     await user.keyboard("{Escape}");
     await step("Welcome to Claudex History");
-    await tabTo("Continue");
+    await tabTo(user, named("Continue"), 20);
     await user.keyboard("{Enter}");
     await step("What it keeps");
-    await tabTo("Continue");
+    await tabTo(user, named("Continue"), 20);
     await user.keyboard("{Enter}");
 
     await step("How you open it");
-    await tabTo("Change…");
+    await tabTo(user, named("Change…"), 20);
     await user.keyboard("{Enter}");
     await user.keyboard("{Control>}{Alt>}k{/Alt}{/Control}");
     await waitFor(async () =>
@@ -269,14 +259,14 @@ describe("the first run", () => {
         "Control+Alt+KeyK",
       ),
     );
-    await tabTo("Open the library");
+    await tabTo(user, named("Open the library"), 20);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(flow()).toBeNull());
     expect((await backend.settings()).firstRunDone).toBe(true);
   });
 
   it("holds back the update prompt until it is finished", async () => {
-    freshInstall({
+    freshInstall("both", {
       update: { version: "9.9.9", currentVersion: "0.1.0", notes: null },
     });
     await toLastStep();
@@ -307,5 +297,17 @@ describe("the mock build's first run", () => {
     expect(one.settings).toEqual({ firstRunDone: false });
     expect(one.library?.every((row) => row.source === "claudeCode")).toBe(true);
     expect(withFirstRun(mockData, "?generated=10")).toEqual({});
+  });
+
+  it("starts in the theme the address asks for, keeping the first run's settings", () => {
+    const search = "?firstrun=one&theme=system";
+    expect(withTheme(withFirstRun(mockData, search), search).settings).toEqual({
+      firstRunDone: false,
+      theme: "system",
+    });
+    expect(withTheme({}, "?theme=light")).toEqual({
+      settings: { theme: "light" },
+    });
+    expect(withTheme({}, "?theme=blue")).toEqual({});
   });
 });

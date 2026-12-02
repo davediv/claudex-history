@@ -1,18 +1,13 @@
-import {
-  type KeyboardEvent,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useState } from "react";
 
 import { useBackend } from "../bridge";
-import { ariaKeys, isShortcut } from "../shortcuts/registry";
-import { ContextMenu } from "../ui/ContextMenu";
+import { isShortcut, shortcutKey, UP_DOWN } from "../shortcuts/registry";
 import { IconButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
+import { ContextMenu } from "../ui/ContextMenu";
 import { FilterIcon, SearchIcon } from "../ui/icons";
+import { useMenuButton } from "../ui/menu";
+import { wrap } from "../ui/range";
 import {
   chipText,
   completeOperator,
@@ -31,11 +26,19 @@ type SearchBarProps = {
   onTextChange: (text: string) => void;
   chips: readonly FilterChip[];
   onChipsChange: (chips: FilterChip[]) => void;
-  /** The field's other keys: moving through and opening hits, Esc. */
+  /**
+   * The field's other keys, such as those that move through and open the
+   * hits and clear the search.
+   */
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   /** The results the field controls, and the hit the arrows reached. */
   controls?: string;
   activeDescendant?: string;
+  /**
+   * The shortcuts that reach the field, for its aria-keyshortcuts, where a
+   * window binds any.
+   */
+  keyShortcuts?: string;
 };
 
 /**
@@ -52,12 +55,17 @@ export function SearchBar({
   onKeyDown,
   controls,
   activeDescendant,
+  keyShortcuts,
 }: SearchBarProps) {
   const backend = useBackend();
   const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
-  const addFilter = useRef<HTMLButtonElement>(null);
+  // The menu of filters to add, which its button opens.
+  const {
+    menu,
+    toggle: toggleMenu,
+    close: closeMenu,
+    opener: addFilter,
+  } = useMenuButton();
   const [suggested, setSuggested] = useState<{
     for: string;
     values: string[];
@@ -113,11 +121,11 @@ export function SearchBar({
   function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     if (suggestions.length > 0) {
-      if (isShortcut("searchMove", event)) {
+      const move = shortcutKey("searchMove", event);
+      if (move) {
         event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        setActiveSuggestion(
-          (at) => (at + step + suggestions.length) % suggestions.length,
+        setActiveSuggestion((at) =>
+          wrap(at, UP_DOWN[move], suggestions.length),
         );
         return;
       }
@@ -127,12 +135,13 @@ export function SearchBar({
         return;
       }
     }
-    // Enter finishes an operator still being typed.
+    // The registry's `searchOpen` key finishes an operator still being typed.
     if (isShortcut("searchOpen", event) && pending && take(text, true)) {
       event.preventDefault();
       return;
     }
-    // Backspace at the start of the field takes the last chip off.
+    // The registry's `searchChipOff` key, at the start of the field, takes
+    // the last chip off.
     if (
       isShortcut("searchChipOff", event) &&
       input.selectionStart === 0 &&
@@ -173,7 +182,7 @@ export function SearchBar({
               ? "Search these sessions…"
               : "Search across everything…"
           }
-          aria-keyshortcuts={ariaKeys("focusSearch")}
+          aria-keyshortcuts={keyShortcuts}
           aria-controls={controls}
           aria-activedescendant={activeDescendant}
           aria-invalid={error !== null}
@@ -189,16 +198,8 @@ export function SearchBar({
         icon={<FilterIcon />}
         aria-haspopup="menu"
         aria-expanded={menu !== null}
-        onClick={(event) => {
-          // A second press closes the menu it opened.
-          if (menu) {
-            event.currentTarget.focus();
-            closeMenu();
-            return;
-          }
-          const box = event.currentTarget.getBoundingClientRect();
-          setMenu({ x: box.left, y: box.bottom + 4 });
-        }}
+        // A second press closes the menu it opened.
+        onClick={toggleMenu}
       />
       {error && (
         <p id="search-error" className="search-bar__error" role="alert">

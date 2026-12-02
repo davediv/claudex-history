@@ -3,17 +3,16 @@
 // every screen in both themes, contrast included, which jsdom cannot
 // measure; Arabic and Japanese laid out in their directions and unclipped;
 // and Reduce Motion stilling what moves. `bunx playwright test a11y`.
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import EXPECTED from "../fixtures/expected.json" with { type: "json" };
-
-/** The title of the fixture session `key`. */
-function titleOf(key: string): string {
-  const title = EXPECTED.sessions.find((entry) => entry.key === key)?.title;
-  if (!title) throw new Error(`The fixture session ${key} has no title`);
-  return title;
-}
+import {
+  library,
+  openSession,
+  openSidebarItem,
+  scan,
+  titleOf,
+} from "./helpers";
 
 /** The session whose reply is in Japanese and in Arabic. */
 const SCRIPTS_TITLE = titleOf("cc-multifolder");
@@ -21,37 +20,21 @@ const SCRIPTS_TITLE = titleOf("cc-multifolder");
 const TOOLS_TITLE = titleOf("cc-main");
 /** The phrase both sources said, which finds hits in several sessions. */
 const PHRASE = EXPECTED.markers.bothSources;
+/**
+ * The themes each screen is scanned in. Every page opens with `?theme=system`,
+ * so the app matches the appearance each theme's tests emulate.
+ */
 const THEMES = ["dark", "light"] as const;
+/** The main window, opened so. */
+const MAIN_WINDOW = "/?theme=system";
 
 /**
- * The serious and critical problems the scan finds against WCAG 2.2 A and
- * AA, each as its rule, where, and why.
+ * Waits for the page to show `theme`, which the app takes from the emulated
+ * appearance, and for its colours to ease in: a scan mid-transition reads
+ * colours no theme has.
  */
-async function scan(page: Page): Promise<string[]> {
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  return result.violations
-    .filter(
-      (violation) =>
-        violation.impact === "serious" || violation.impact === "critical",
-    )
-    .flatMap((violation) =>
-      violation.nodes.map(
-        (node) =>
-          `${violation.id}: ${node.target.join(" ")} (${node.failureSummary})`,
-      ),
-    );
-}
-
-/**
- * Shows the page in `theme`, as the Appearance setting does, once its
- * colours have eased in: a scan mid-transition reads colours no theme has.
- */
-async function showTheme(page: Page, theme: (typeof THEMES)[number]) {
-  await page.evaluate((chosen) => {
-    document.documentElement.dataset.theme = chosen;
-  }, theme);
+async function inTheme(page: Page, theme: (typeof THEMES)[number]) {
+  await expect(page.locator(":root")).toHaveCSS("color-scheme", theme);
   await page.waitForFunction(() =>
     document
       .getAnimations()
@@ -59,48 +42,18 @@ async function showTheme(page: Page, theme: (typeof THEMES)[number]) {
   );
 }
 
-/** The main window's list of sessions, once it has rows. */
-async function library(page: Page): Promise<Locator> {
-  await page.goto("/");
-  const list = page.getByRole("listbox", { name: "Sessions" });
-  await expect(list.getByRole("option").first()).toBeVisible();
-  return list;
-}
-
-/** Opens the session titled `title` from the list. */
-async function openSession(page: Page, title: string): Promise<Locator> {
-  const list = await library(page);
-  await list.getByRole("option", { name: title }).first().click();
-  const transcript = page.getByRole("region", { name: "Transcript" });
-  await expect(
-    transcript.getByRole("heading", { level: 2, name: title }),
-  ).toBeVisible();
-  await expect(transcript.locator("article").first()).toBeVisible();
-  return transcript;
-}
-
-/** Goes to the sidebar's item named `name`. */
-async function sidebarItem(page: Page, name: string) {
-  await page
-    .getByRole("navigation", { name: "Sidebar" })
-    .getByRole("button")
-    .filter({ has: page.locator(".sidebar__label", { hasText: name }) })
-    .first()
-    .click();
-}
-
 /** Each screen, brought to the state the scan reads. */
 const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "the library and a transcript in two scripts",
     show: async (page) => {
-      await openSession(page, SCRIPTS_TITLE);
+      await openSession(page, SCRIPTS_TITLE, MAIN_WINDOW);
     },
   },
   {
     name: "a transcript with its tool calls expanded",
     show: async (page) => {
-      const transcript = await openSession(page, TOOLS_TITLE);
+      const transcript = await openSession(page, TOOLS_TITLE, MAIN_WINDOW);
       const chips = transcript.locator(
         "button.chip[aria-expanded=false]:has(.chip__tool)",
       );
@@ -112,7 +65,7 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "search results",
     show: async (page) => {
-      await library(page);
+      await library(page, MAIN_WINDOW);
       await page.getByRole("searchbox", { name: "Search" }).fill(PHRASE);
       await expect(
         page
@@ -125,8 +78,8 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "a project's timeline",
     show: async (page) => {
-      await library(page);
-      await sidebarItem(page, "quartz-app");
+      await library(page, MAIN_WINDOW);
+      await openSidebarItem(page, "quartz-app");
       await expect(
         page
           .getByRole("region", { name: "Timeline" })
@@ -138,7 +91,7 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "stats",
     show: async (page) => {
-      await library(page);
+      await library(page, MAIN_WINDOW);
       await page
         .getByRole("navigation", { name: "Sidebar" })
         .getByRole("button", { name: "Stats" })
@@ -151,7 +104,7 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "settings",
     show: async (page) => {
-      await library(page);
+      await library(page, MAIN_WINDOW);
       await page.keyboard.press("Meta+Comma");
       const settings = page.getByRole("dialog", { name: "Settings" });
       await expect(settings).toBeVisible();
@@ -161,7 +114,7 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
   {
     name: "the shortcut sheet",
     show: async (page) => {
-      await library(page);
+      await library(page, MAIN_WINDOW);
       await page.keyboard.press("Meta+Slash");
       await expect(
         page.getByRole("dialog", { name: "Keyboard shortcuts" }),
@@ -169,19 +122,9 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
     },
   },
   {
-    name: "the first run",
-    show: async (page) => {
-      await page.goto("/?firstrun=both");
-      await expect(
-        page.getByRole("dialog", { name: "Welcome to Claudex History" }),
-      ).toBeVisible();
-      await expect(page.getByText("Looking for Claude Code")).toHaveCount(0);
-    },
-  },
-  {
     name: "the quick-search panel with hits",
     show: async (page) => {
-      await page.goto("/#panel");
+      await page.goto("/?theme=system#panel");
       await page.getByRole("searchbox", { name: "Search" }).fill("harbor");
       await expect(
         page
@@ -195,43 +138,43 @@ const SCREENS: { name: string; show: (page: Page) => Promise<void> }[] = [
 
 for (const theme of THEMES) {
   test.describe(`the ${theme} theme`, () => {
+    test.use({ colorScheme: theme });
+
     for (const screen of SCREENS) {
       test(`${screen.name} has no serious or critical problem`, async ({
         page,
       }) => {
         await screen.show(page);
-        await showTheme(page, theme);
+        await inTheme(page, theme);
         expect(await scan(page)).toEqual([]);
       });
     }
+
+    test("each step of the first run has no serious or critical problem", async ({
+      page,
+    }) => {
+      await page.goto("/?firstrun=both&theme=system");
+      for (const step of [
+        "Welcome to Claudex History",
+        "What it keeps",
+        "How you open it",
+      ]) {
+        await expect(page.getByRole("dialog", { name: step })).toBeVisible();
+        await expect(page.getByText("Looking for Claude Code")).toHaveCount(0);
+        await inTheme(page, theme);
+        expect(await scan(page), step).toEqual([]);
+        if (step !== "How you open it") {
+          await page.getByRole("button", { name: "Continue" }).click();
+        }
+      }
+    });
   });
 }
-
-test("each step of the first run has no serious or critical problem, in both themes", async ({
-  page,
-}) => {
-  await page.goto("/?firstrun=both");
-  for (const step of [
-    "Welcome to Claudex History",
-    "What it keeps",
-    "How you open it",
-  ]) {
-    await expect(page.getByRole("dialog", { name: step })).toBeVisible();
-    await expect(page.getByText("Looking for Claude Code")).toHaveCount(0);
-    for (const theme of THEMES) {
-      await showTheme(page, theme);
-      expect(await scan(page), `${step}, ${theme}`).toEqual([]);
-    }
-    if (step !== "How you open it") {
-      await page.getByRole("button", { name: "Continue" }).click();
-    }
-  }
-});
 
 test("Arabic reads right to left and Japanese left to right, neither clipped", async ({
   page,
 }) => {
-  const transcript = await openSession(page, SCRIPTS_TITLE);
+  const transcript = await openSession(page, SCRIPTS_TITLE, MAIN_WINDOW);
   const arabic = transcript.locator("p", { hasText: /^ملخص:/ });
   const japanese = transcript.locator("p", { hasText: /^要約:/ });
   await expect(arabic).toBeVisible();
@@ -269,7 +212,7 @@ test("Arabic reads right to left and Japanese left to right, neither clipped", a
  * library as it stands.
  */
 async function motion(page: Page) {
-  await library(page);
+  await library(page, MAIN_WINDOW);
   return page.evaluate(() => {
     const progress = document.createElement("div");
     progress.className = "progress progress--indeterminate";

@@ -4,11 +4,11 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
-use tauri::{Listener, Manager};
+use tauri::Manager;
 
 use super::stores::StoreLocation;
 use super::*;
@@ -18,8 +18,8 @@ use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
 use crate::test_support::{
-    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, mock_app, run, set_modified,
-    snapshot, stores_at, temp_index, write_claude_session,
+    Corpus, GENERATED_PROJECT, expected, expected_sessions, fixtures, heard, mock_app, mock_system,
+    run, set_modified, snapshot, stores_at, temp_index, write_claude_session,
 };
 
 const MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
@@ -536,11 +536,7 @@ fn indexing_runs_off_the_main_thread_reports_progress_and_leaves_the_app_respons
     let data = tempfile::tempdir().unwrap();
     let app = mock_app();
     app.manage(Indexing::default());
-    let (sender, events) = mpsc::channel();
-    app.listen("indexStatus", move |event| {
-        let status: Value = serde_json::from_str(event.payload()).unwrap();
-        sender.send(status).unwrap();
-    });
+    let events = heard(&app, "indexStatus");
 
     let started = Instant::now();
     let (claude, codex) = (corpus.claude(), corpus.codex());
@@ -630,6 +626,16 @@ struct MockData {
     projects: Vec<crate::db::ProjectSummary>,
     /// Each session's messages, by `<source>:<id>`.
     transcripts: std::collections::BTreeMap<String, Vec<Message>>,
+    /// The version the mock runs as, the one its diagnostics name.
+    app_version: String,
+    /// The space the mock's archive and index take.
+    storage: MockStorage,
+    /// Every setting at its default, as on a fresh install.
+    default_settings: crate::db::Settings,
+    /// What Copy diagnostics copies, as the core writes it for the corpus on
+    /// the [`mock_system`], with the archive and index sizes the mock
+    /// serves.
+    diagnostics: String,
 }
 
 #[derive(Serialize)]
@@ -637,6 +643,14 @@ struct MockData {
 struct MockLimits {
     max_page: u32,
     output_cap: usize,
+}
+
+/// The space the mock's archive takes, in bytes by source id, until it is
+/// purged, and its index's, in bytes: a plausible size for the corpus.
+#[derive(Serialize)]
+struct MockStorage {
+    archive: std::collections::BTreeMap<&'static str, u64>,
+    index: u64,
 }
 
 /// Writes the mock backend's data from the fixture corpus, to
@@ -689,6 +703,25 @@ fn export_mock_data() {
         .project_list(crate::db::SessionFilter::Everything)
         .unwrap()
         .projects;
+    let storage = MockStorage {
+        archive: [("claudeCode", 2_412_000), ("codex", 386_000)].into(),
+        index: 1_250_000,
+    };
+    let archive: Vec<_> = storage
+        .archive
+        .iter()
+        .map(|(source, bytes)| crate::bridge::SourceBytes {
+            source: Source::from((*source).to_owned()),
+            bytes: *bytes,
+        })
+        .collect();
+    let diagnostics = crate::diagnostics::report(
+        &mock_system(),
+        &status.stores,
+        Ok(&index.session_tallies().unwrap()),
+        &archive,
+        storage.index,
+    );
     let data = MockData {
         note: "Generated from the fixture corpus by `bun run mock:data`. Synthetic data only (D-98).",
         limits: MockLimits {
@@ -700,6 +733,10 @@ fn export_mock_data() {
         projects,
         sessions: stored.into_iter().map(|stored| stored.session).collect(),
         transcripts,
+        app_version: mock_system().app,
+        storage,
+        default_settings: crate::db::Settings::default(),
+        diagnostics,
     };
     let path = std::env::var_os("MOCK_DATA_PATH").expect("MOCK_DATA_PATH names the output file");
     let mut json = serde_json::to_string_pretty(&data).unwrap();

@@ -1,8 +1,9 @@
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 
 import { isShortcut } from "../shortcuts/registry";
 import { IconButton } from "../ui/Button";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/icons";
+import { useReturnFocus } from "../ui/modal";
 
 type FindBarProps = {
   query: string;
@@ -18,12 +19,15 @@ type FindBarProps = {
   onClose: () => void;
   /** Changes each time the bar is asked for, so it takes focus again. */
   focusRequest: number;
+  /** Where the focus goes as it closes when where it came from is gone. */
+  focusFallback: RefObject<HTMLElement | null>;
 };
 
 /**
- * The bar Cmd+F opens over a transcript (US-13): what to find, which match
- * of how many, and the steps between them. Enter steps forward, Shift+Enter
- * back, and Esc closes it.
+ * The bar the registry's `find` shortcut opens over a transcript (US-13):
+ * what to find, which match of how many, and the steps between them. Its
+ * `findNext` and `findPrevious` keys step forward and back, and `findClose`
+ * closes it, giving the focus back to where it was.
  */
 export function FindBar({
   query,
@@ -34,8 +38,11 @@ export function FindBar({
   onStep,
   onClose,
   focusRequest,
+  focusFallback,
 }: FindBarProps) {
+  const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  useReturnFocus(bar, focusFallback, focusRequest);
 
   useEffect(() => {
     input.current?.focus();
@@ -43,9 +50,12 @@ export function FindBar({
   }, [focusRequest]);
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (isShortcut("findNext", event) || isShortcut("findPrevious", event)) {
+    if (isShortcut("findNext", event)) {
       event.preventDefault();
-      onStep(event.shiftKey ? -1 : 1);
+      onStep(1);
+    } else if (isShortcut("findPrevious", event)) {
+      event.preventDefault();
+      onStep(-1);
     } else if (isShortcut("findClose", event)) {
       event.preventDefault();
       onClose();
@@ -62,7 +72,12 @@ export function FindBar({
           ? "No matches"
           : `${current + 1} of ${total}`;
   return (
-    <div className="find-bar" role="search" aria-label="Find in transcript">
+    <div
+      ref={bar}
+      className="find-bar"
+      role="search"
+      aria-label="Find in transcript"
+    >
       <input
         ref={input}
         type="search"

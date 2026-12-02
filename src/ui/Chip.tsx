@@ -8,8 +8,6 @@ type ChipProps = {
   icon?: ReactNode;
   /** Makes the chip a button. */
   onClick?: () => void;
-  /** For a filter chip: whether it is on. */
-  pressed?: boolean;
   /** For a chip that opens content in place: whether it is open. */
   expanded?: boolean;
   /**
@@ -35,14 +33,13 @@ type ChipProps = {
 
 /**
  * A compact monospace tag: a tool call, a filter or a label. With `onClick`
- * it is a button that can announce `pressed` or `expanded`; with `onRemove`
- * it has a button that takes it away.
+ * it is a button that can announce `expanded`; with `onRemove` it has a
+ * button that takes it away.
  */
 export function Chip({
   children,
   icon,
   onClick,
-  pressed,
   expanded,
   label,
   title,
@@ -89,7 +86,6 @@ export function Chip({
       type="button"
       className={cx("chip", className)}
       onClick={onClick}
-      aria-pressed={pressed}
       aria-expanded={expanded}
       title={title}
     >

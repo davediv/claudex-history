@@ -156,19 +156,16 @@
   gap: var(--space-2);
 }
 
-.hotkey__keys {
+/* A key cap (shortcuts/Keys.tsx), sized to take any hotkey. */
+.hotkey .keys {
   min-width: 96px;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
   text-align: center;
 }
 
-.hotkey__keys--recording {
+/* The key cap that records the next shortcut pressed. */
+.hotkey__recorder {
   outline: var(--focus-width) solid var(--color-focus);
   color: var(--color-text-secondary);
   cursor: default;

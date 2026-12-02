@@ -1,6 +1,8 @@
 // Regenerates the data the interface's mock backend serves
 // (src/bridge/mock-data.json) from the fixture corpus, by indexing it with
-// the real core: the stores found, the sessions and their transcripts.
+// the real core: the stores found, the sessions and their transcripts, the
+// diagnostics the core reports on them, and the version, sizes and default
+// settings the mock serves beside them.
 //
 //   bun scripts/mock-data.ts      (bun run mock:data)
 

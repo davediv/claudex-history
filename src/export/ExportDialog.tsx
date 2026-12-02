@@ -4,8 +4,9 @@ import { useBackend } from "../bridge";
 import type { ExportOptions } from "../bridge/generated/ExportOptions";
 import type { Source } from "../bridge/generated/Source";
 import { Button } from "../ui/Button";
+import { copyText } from "../ui/clipboard";
 import { Dialog } from "../ui/Dialog";
-import { NoticeBanner } from "../ui/Feedback";
+import { NoticeBanner, Problem } from "../ui/Feedback";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import "./export.css";
@@ -67,9 +68,7 @@ export function ExportDialog({
   function copy() {
     run(
       "copy",
-      backend
-        .sessionMarkdown(source, id, options)
-        .then((markdown) => navigator.clipboard.writeText(markdown)),
+      backend.sessionMarkdown(source, id, options).then(copyText),
       () => setDone({ action: "copy" }),
     );
   }
@@ -95,29 +94,25 @@ export function ExportDialog({
                 : `Saved to ${done.path}`}
             </NoticeBanner>
           )}
-          {action.problem && (
-            <NoticeBanner
-              tone="error"
-              title={
-                last === "save"
-                  ? "The session could not be saved"
-                  : "The session could not be copied"
-              }
-            >
-              {action.problem}
-            </NoticeBanner>
-          )}
+          <Problem
+            title={
+              last === "save"
+                ? "The session could not be saved"
+                : "The session could not be copied"
+            }
+            problem={action.problem}
+          />
         </>
       }
       actions={
         <>
-          <Button disabled={action.busy} onClick={onClose}>
+          <Button busy={action.busy} onClick={onClose}>
             Close
           </Button>
-          <Button disabled={action.busy} onClick={copy}>
+          <Button busy={action.busy} onClick={copy}>
             Copy
           </Button>
-          <Button variant="primary" disabled={action.busy} onClick={save}>
+          <Button variant="primary" busy={action.busy} onClick={save}>
             Save to file…
           </Button>
         </>

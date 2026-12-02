@@ -29,8 +29,9 @@ type DialogProps = {
 
 /**
  * A modal dialog over the window: a title, a body, and actions along its
- * foot. Esc or a click outside it closes it; focus moves in as it opens and
- * back as it closes, and Tab stays within it.
+ * foot. The registry's `close` shortcut or a click outside it closes it;
+ * focus moves in as it opens and back as it closes, and moving from
+ * control to control stays within it.
  */
 export function Dialog({
   title,

@@ -1,33 +1,21 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
-import {
-  createMockBackend,
-  MOCK_PICKED_FOLDER,
-  type MockBackend,
-} from "../bridge/mock";
+import { createMockBackend, MOCK_PICKED_FOLDER } from "../bridge/mock";
+import { renderOn } from "../test/shell";
 import { FoldersSection } from "./FoldersSection";
 import { SettingsProvider } from "./SettingsProvider";
 
 afterEach(cleanup);
 
-function renderSection(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <SettingsProvider>
-        <FoldersSection />
-      </SettingsProvider>
-    </BackendContext>,
+function renderSection(backend = createMockBackend()) {
+  return renderOn(
+    <SettingsProvider>
+      <FoldersSection />
+    </SettingsProvider>,
+    backend,
   );
-  return backend;
 }
 
 describe("the folder settings", () => {

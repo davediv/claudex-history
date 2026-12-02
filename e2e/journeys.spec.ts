@@ -1,24 +1,18 @@
 // The four interface journeys (TEST-P5-001, PRD §9, D-68), run in Chromium
 // against the mock backend. Every session, phrase and secret they use is the
 // fixture corpus's (D-98), read from what fixtures/build.ts wrote.
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 
 import EXPECTED from "../fixtures/expected.json" with { type: "json" };
 import RULES from "../src-tauri/src/export/secrets.json" with { type: "json" };
-
-/** The fixture session `key`, as fixtures/expected.json describes it. */
-function fixture(key: string) {
-  const session = EXPECTED.sessions.find((entry) => entry.key === key);
-  if (!session) throw new Error(`No fixture session ${key}`);
-  return session;
-}
-
-/** The title of the fixture session `key`. */
-function titleOf(key: string): string {
-  const title = fixture(key).title;
-  if (!title) throw new Error(`The fixture session ${key} has no title`);
-  return title;
-}
+import {
+  fixture,
+  library,
+  openSession,
+  openSidebarItem,
+  titleOf,
+  transcriptOf,
+} from "./helpers";
 
 /** The phrase both sources said, in cc-main and cx-cli-main. */
 const PHRASE = EXPECTED.markers.bothSources;
@@ -29,11 +23,6 @@ const MAIN_TITLE = titleOf("cc-main");
 /** The subagent cc-main started first. */
 const AGENT = fixture("cc-main/agent-1");
 const SECRETS_TITLE = titleOf(EXPECTED.secrets.session);
-
-/** The main window's transcript pane. */
-function transcriptOf(page: Page): Locator {
-  return page.getByRole("region", { name: "Transcript" });
-}
 
 /**
  * The match a search hit opened the transcript on: the one it scrolls to
@@ -73,11 +62,8 @@ test("1. search, open a hit, and see the message highlighted", async ({
 test("2. open a project timeline, open a session, expand a tool call and a subagent", async ({
   page,
 }) => {
-  await page.goto("/");
-  const projects = page
-    .getByRole("navigation", { name: "Sidebar" })
-    .getByRole("list", { name: "Projects" });
-  await projects.getByRole("button", { name: MAIN.project }).click();
+  await library(page);
+  await openSidebarItem(page, MAIN.project);
   await expect(
     page.getByRole("heading", { level: 2, name: MAIN.project }),
   ).toBeVisible();
@@ -152,15 +138,7 @@ test("4. export a session with masking on and see the placeholder in the Markdow
   page,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  await page
-    .getByRole("listbox", { name: "Sessions" })
-    .getByRole("option", { name: SECRETS_TITLE })
-    .click();
-  const transcript = transcriptOf(page);
-  await expect(
-    transcript.getByRole("heading", { level: 2, name: SECRETS_TITLE }),
-  ).toBeVisible();
+  const transcript = await openSession(page, SECRETS_TITLE);
 
   await transcript.getByRole("button", { name: "Export…" }).click();
   const dialog = page.getByRole("dialog", { name: "Export as Markdown" });

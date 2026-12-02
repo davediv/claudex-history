@@ -10,7 +10,7 @@ import {
   mockData,
 } from "../bridge/mock";
 import { cachedTheme } from "./theme";
-import { renderShell } from "../test/shell";
+import { currentHotkey, renderShell, tabTo } from "../test/shell";
 
 /** A stand-in for macOS's appearance, which a test can switch. */
 function stubAppearance(light: boolean) {
@@ -152,10 +152,12 @@ describe("the settings screen", () => {
       indexingPaused: true,
     });
     await user.keyboard("{Escape}");
-    expect(await screen.findByText("Indexing paused")).toBeTruthy();
+    // The line under the list says so; its live region says it too.
+    const line = { selector: ".index-progress__line" };
+    expect(await screen.findByText("Indexing paused", line)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() =>
-      expect(screen.queryByText("Indexing paused")).toBeNull(),
+      expect(screen.queryByText("Indexing paused", line)).toBeNull(),
     );
   });
 
@@ -261,7 +263,9 @@ describe("the settings screen's controls", () => {
     // Hotkey, launch at login, and the terminal for Resume.
     const general = section("General");
     general.getByRole("switch", { name: "Open at login" });
-    general.getByLabelText("Current hotkey");
+    expect(currentHotkey(dialog.getByRole("region", { name: "General" }))).toBe(
+      "⌥⇧Space",
+    );
     general.getByRole("button", { name: "Change…" });
     general.getByRole("radiogroup", { name: "Terminal" });
     // Stores and extra folders.
@@ -315,13 +319,8 @@ describe("the settings screen's controls", () => {
     ).toEqual([]);
 
     // The theme by arrow key, a switch by Space, a button by Enter.
-    const focusOn = async (target: HTMLElement) => {
-      for (let step = 0; step < stops.length * 2; step++) {
-        if (document.activeElement === target) return;
-        await user.tab();
-      }
-      throw new Error("Tab never reached it");
-    };
+    const focusOn = (target: HTMLElement) =>
+      tabTo(user, (focused) => focused === target, stops.length * 2);
     await focusOn(dialog.getByRole("radio", { name: "Dark" }));
     await user.keyboard("{ArrowRight}");
     await waitFor(() => expect(theme()).toBe("light"));

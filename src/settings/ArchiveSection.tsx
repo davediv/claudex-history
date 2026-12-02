@@ -10,14 +10,15 @@ import {
 import { type Backend, useBackend, useCommand } from "../bridge";
 import type { Storage } from "../bridge/generated/Storage";
 import { Button } from "../ui/Button";
-import { NoticeBanner } from "../ui/Feedback";
 import { formatBytes } from "../ui/bytes";
+import { copyText } from "../ui/clipboard";
+import { Problem } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { sourceName } from "../ui/sources";
 import { Switch } from "../ui/Switch";
 import { useAction } from "../ui/useAction";
 import { SettingRow, SettingsSection } from "./parts";
-import { useSettings } from "./useSettings";
+import { SWITCHED, useSettings } from "./useSettings";
 
 const vendorRetention = (backend: Backend) => backend.vendorRetention();
 
@@ -68,7 +69,7 @@ export function ArchiveSection() {
   }, [backend, setProblem]);
   useEffect(measure, [measure]);
 
-  const enabled = settings?.archiveEnabled ?? true;
+  const enabled = settings?.archiveEnabled ?? SWITCHED.archiveEnabled.initial;
 
   /** Runs `act`, then measures again; a failure is shown. */
   function perform(act: () => Promise<unknown>) {
@@ -116,12 +117,12 @@ export function ArchiveSection() {
           onCancel={() => setQuestion(null)}
         >
           <Button
-            disabled={busy}
+            busy={busy}
             onClick={() => perform(() => update({ archiveEnabled: false }))}
           >
             Keep copies
           </Button>
-          <Button variant="danger" disabled={busy} onClick={purge}>
+          <Button variant="danger" busy={busy} onClick={purge}>
             Purge copies
           </Button>
         </Question>
@@ -137,7 +138,8 @@ export function ArchiveSection() {
       >
         <Button
           variant="danger"
-          disabled={busy || !storage || storage.archive.length === 0}
+          busy={busy}
+          disabled={!storage || storage.archive.length === 0}
           onClick={() => setQuestion("purge")}
         >
           Purge archive…
@@ -150,7 +152,7 @@ export function ArchiveSection() {
           text={`Purge the archive? Every copy is deleted and the archive is turned off. ${consequence}`}
           onCancel={() => setQuestion(null)}
         >
-          <Button variant="danger" disabled={busy} onClick={purge}>
+          <Button variant="danger" busy={busy} onClick={purge}>
             Purge
           </Button>
         </Question>
@@ -172,21 +174,17 @@ export function ArchiveSection() {
         >
           <Button
             onClick={() => {
-              navigator.clipboard
-                .writeText(retention.data.setting)
-                .then(() => setCopied(true))
-                .catch(() => setCopied(false));
+              copyText(retention.data.setting).then(
+                () => setCopied(true),
+                () => setCopied(false),
+              );
             }}
           >
             {copied ? "Copied" : "Copy setting name"}
           </Button>
         </SettingRow>
       )}
-      {problem && (
-        <NoticeBanner tone="error" title="The archive could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="The archive could not be changed" problem={problem} />
     </SettingsSection>
   );
 }

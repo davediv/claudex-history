@@ -3,8 +3,10 @@ import { useEffect, useState } from "react";
 import { useBackend } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import { Button } from "../ui/Button";
-import { Announcement, NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { Announcement, Problem, ProgressIndicator } from "../ui/Feedback";
 import { plural } from "../ui/plural";
+import { fractionDone } from "../ui/progress";
+import { useAction } from "../ui/useAction";
 import { useIndexStatus } from "./useIndexStatus";
 
 /**
@@ -49,25 +51,50 @@ function useVisibleRun(status: IndexStatus | null): boolean {
   return running && (!quiet || shown);
 }
 
+/** What indexing is doing, as its line shows it and as it is read out. */
+type RunState = {
+  /** Stopped by a problem, paused, running, or done with what it found. */
+  kind: "stopped" | "paused" | "running" | "done";
+  /** What a live region reads out (D-90). */
+  spoken: string;
+  /** What the line shows. */
+  seen: string;
+};
+
 /**
- * What a run says through a live region (D-90): that it is finding or
- * indexing sessions, how far it has got by quarters, so a long run is not
- * read out at every session, then what it found, or that it is paused.
+ * What indexing is doing: stopped by a problem, paused, finding or indexing
+ * sessions, or what the last run found; null when there is nothing to say.
+ * A run is read out by quarters, so a long one is not read out at every
+ * session, and seen session by session.
  */
-function announcement(status: IndexStatus, showRun: boolean): string {
-  if (status.problem) return "";
-  if (status.paused) return "Indexing paused";
+function runState(status: IndexStatus, showRun: boolean): RunState | null {
+  if (status.problem) {
+    return { kind: "stopped", spoken: "", seen: status.problem };
+  }
+  if (status.paused) {
+    const paused = "Indexing paused";
+    return { kind: "paused", spoken: paused, seen: paused };
+  }
   if (showRun) {
     const progress = status.progress;
-    if (!progress) return "Finding sessions…";
-    const quarters = progress.total
-      ? Math.floor((progress.done / progress.total) * 4)
-      : 0;
-    return quarters > 0
-      ? `Indexing sessions… ${quarters * 25}% done`
-      : "Indexing sessions…";
+    if (!progress) {
+      const finding = "Finding sessions…";
+      return { kind: "running", spoken: finding, seen: finding };
+    }
+    const quarters = Math.floor((fractionDone(progress) ?? 0) * 4);
+    return {
+      kind: "running",
+      spoken:
+        quarters > 0
+          ? `Indexing sessions… ${quarters * 25}% done`
+          : "Indexing sessions…",
+      seen: progress.total
+        ? `Indexing sessions… ${progress.done} of ${progress.total}`
+        : "Indexing sessions…",
+    };
   }
-  return summarise(status) ?? "";
+  const summary = summarise(status);
+  return summary ? { kind: "done", spoken: summary, seen: summary } : null;
 }
 
 /**
@@ -79,69 +106,65 @@ export function IndexProgress() {
   const status = useIndexStatus();
   const showRun = useVisibleRun(status);
   if (!status) return null;
+  const state = runState(status, showRun);
   return (
     <>
-      <Announcement text={announcement(status, showRun)} />
-      <IndexLine status={status} showRun={showRun} />
+      <Announcement text={state?.spoken ?? ""} />
+      {state && <IndexLine state={state} status={status} />}
     </>
   );
 }
 
 /** The run's line, as it is seen. */
 function IndexLine({
+  state,
   status,
-  showRun,
 }: {
+  state: RunState;
   status: IndexStatus;
-  showRun: boolean;
 }) {
+  switch (state.kind) {
+    case "stopped":
+      return (
+        <div className="index-progress">
+          <Problem title="Indexing stopped" problem={state.seen} />
+        </div>
+      );
+    case "paused":
+      return <PausedLine text={state.seen} />;
+    case "running":
+      return (
+        <div className="index-progress">
+          <ProgressIndicator
+            label={state.seen}
+            value={fractionDone(status.progress)}
+          />
+        </div>
+      );
+    case "done":
+      return (
+        <p className="index-progress index-progress--done">{state.seen}</p>
+      );
+  }
+}
+
+/** That indexing is paused, and the button that resumes it (D-94). */
+function PausedLine({ text }: { text: string }) {
   const backend = useBackend();
-  const [resuming, setResuming] = useState(false);
-  if (status.problem) {
-    return (
-      <div className="index-progress">
-        <NoticeBanner tone="error" title="Indexing stopped">
-          {status.problem}
-        </NoticeBanner>
-      </div>
-    );
-  }
-  if (status.paused) {
-    return (
-      <div className="index-progress index-progress--paused">
-        <p className="index-progress__line">Indexing paused</p>
-        <Button
-          variant="ghost"
-          disabled={resuming}
-          onClick={() => {
-            setResuming(true);
-            backend
-              .updateSettings({ indexingPaused: false })
-              .catch(() => undefined)
-              .finally(() => setResuming(false));
-          }}
-        >
-          Resume
-        </Button>
-      </div>
-    );
-  }
-  if (showRun) {
-    const progress = status.progress;
-    return (
-      <div className="index-progress">
-        <ProgressIndicator
-          label={
-            progress
-              ? `Indexing sessions… ${progress.done} of ${progress.total}`
-              : "Finding sessions…"
-          }
-          value={progress?.total ? progress.done / progress.total : undefined}
-        />
-      </div>
-    );
-  }
-  const summary = summarise(status);
-  if (!summary) return null;
-  return <p className="index-progress index-progress--done">{summary}</p>;
+  // A failure leaves it paused, which the line goes on saying.
+  const resume = useAction();
+  return (
+    <div className="index-progress index-progress--paused">
+      <p className="index-progress__line">{text}</p>
+      <Button
+        variant="ghost"
+        busy={resume.busy}
+        onClick={() =>
+          void resume.run(backend.updateSettings({ indexingPaused: false }))
+        }
+      >
+        Resume
+      </Button>
+    </div>
+  );
 }

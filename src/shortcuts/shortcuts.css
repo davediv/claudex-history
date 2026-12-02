@@ -1,8 +1,12 @@
 /* The shortcut sheet, over the main window. Colours come from tokens.css. */
 
 .confirm.shortcuts {
+  /* What the sheet takes around its list of places: the backdrop's padding
+     and its own, its title, its Close button and the gaps between them. The
+     list gets what is left of the window's height. */
+  --shortcuts-chrome: 220px;
   width: min(620px, 100%);
-  max-height: min(720px, calc(100vh - 2 * var(--space-6)));
+  max-height: min(720px, calc(100vh - 2 * var(--space-5)));
 }
 
 .shortcuts .confirm__body {
@@ -14,7 +18,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-height: min(560px, calc(100vh - 220px));
+  max-height: min(560px, calc(100vh - var(--shortcuts-chrome)));
   overflow: auto;
   padding-right: var(--space-2);
   border-radius: var(--radius-md);
@@ -54,7 +58,8 @@
   align-items: baseline;
 }
 
-.shortcuts__keys {
+/* A key cap: a key, or combination, as macOS writes it (Keys.tsx). */
+.keys {
   padding: 0 var(--space-1);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);

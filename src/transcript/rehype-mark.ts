@@ -3,14 +3,8 @@
 // found across all the text of a block, so one that runs through
 // formatting or highlighted code is marked piece by piece.
 
-/** The little of a hast tree this plugin reads and writes. */
-type Node = {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: Node[];
-};
+import { matchStarts } from "../bridge/messages";
+import { type Node, TEXT_BLOCKS } from "./hast";
 
 type Options = {
   /** What is being found, lower case. */
@@ -20,22 +14,7 @@ type Options = {
 };
 
 /** The elements whose text is read as one run: a match never leaves one. */
-const BLOCKS = new Set([
-  "p",
-  "li",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "pre",
-  "td",
-  "th",
-  "dt",
-  "dd",
-  "blockquote",
-]);
+const BLOCKS = new Set([...TEXT_BLOCKS, "pre"]);
 
 /** A run of text nodes read as one, each with the node holding it. */
 type Run = { parent: Node; node: Node }[];
@@ -75,15 +54,10 @@ export function rehypeMark({ needle, active }: Options) {
  */
 function markRun(run: Run, needle: string, active: number, nth: number) {
   const text = run.map(({ node }) => node.value ?? "").join("");
-  const lower = text.toLowerCase();
-  const matches: [number, number][] = [];
-  for (
-    let at = lower.indexOf(needle);
-    at >= 0;
-    at = lower.indexOf(needle, at + needle.length)
-  ) {
-    matches.push([at, at + needle.length]);
-  }
+  const matches = matchStarts(text, needle).map((at): [number, number] => [
+    at,
+    at + needle.length,
+  ]);
   let start = 0;
   for (const { parent, node } of run) {
     const end = start + (node.value?.length ?? 0);

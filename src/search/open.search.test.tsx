@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMockBackend, mockData } from "../bridge/mock";
 import { withGenerated } from "../bridge/mock-generate";
-import { renderShell, stubTranscriptLayout } from "../test/shell";
+import {
+  renderShell,
+  searchField,
+  searchFor,
+  stubTranscriptLayout,
+} from "../test/shell";
 
 beforeEach(() => {
   localStorage.clear();
@@ -26,9 +31,9 @@ function activeMark(): HTMLElement | null {
   return transcript().querySelector("[data-find-active]");
 }
 
+/** Searches for `text`, and waits for hits. */
 async function search(user: ReturnType<typeof userEvent.setup>, text: string) {
-  await user.keyboard("{Meta>}k{/Meta}");
-  await user.keyboard(text);
+  await searchFor(user, text);
   await screen.findByRole("listbox", { name: "Search results" });
 }
 
@@ -103,7 +108,7 @@ describe("opening a search hit", () => {
     );
     expect(details.mock.calls.length).toBe(reads);
 
-    await user.click(screen.getByRole("searchbox", { name: "Search" }));
+    await user.click(searchField());
     await user.keyboard("{Escape}");
     await waitFor(() => expect(activeMark()).toBeNull());
   });

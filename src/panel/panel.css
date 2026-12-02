@@ -103,11 +103,9 @@
   font-size: var(--text-xs);
 }
 
-.panel__footer kbd {
-  padding: 0 var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
+/* Its key caps (shortcuts/Keys.tsx) at the footer's own small size. */
+.panel__footer .keys {
+  font-size: inherit;
 }
 
 .panel__copied {

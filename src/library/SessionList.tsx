@@ -13,27 +13,35 @@ import { sessionKey } from "../bridge";
 import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
+import { type FilterChip, filteredBy, toFilters } from "../search/operators";
 import { useAddFolder } from "../settings/useAddFolder";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
+import {
+  ariaKeys,
+  isShortcut,
+  type KeysOf,
+  shortcutKey,
+  UP_DOWN,
+} from "../shortcuts/registry";
+import { Ago } from "../ui/Ago";
 import { Button } from "../ui/Button";
+import { labelOf } from "../ui/choices";
 import { EmptyState } from "../ui/Feedback";
 import { StarIcon } from "../ui/icons";
 import { plural } from "../ui/plural";
+import { clamp } from "../ui/range";
 import { Segmented } from "../ui/Segmented";
-import { SourceDeletedMark } from "../ui/SourceDeletedMark";
 import { SourceBadge } from "../ui/SourceBadge";
-import { chipText, type FilterChip, toFilters } from "../search/operators";
+import { SourceDeletedMark } from "../ui/SourceDeletedMark";
+import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
 import { FILTERS } from "./filters";
 import { useSessionPager } from "./pager";
 import { RowActionsView } from "./RowActions";
-import { isResumeKey, useRowActions } from "./useRowActions";
-import { ariaKeys, isShortcut } from "../shortcuts/registry";
-import { formatAgo, formatFull } from "../ui/time";
-import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
+import { useRowActions } from "./useRowActions";
 import "./library.css";
 
 /** No chip, kept the same between renders. */
-const NO_CHIPS: readonly FilterChip[] = [];
+const UNFILTERED: readonly FilterChip[] = [];
 
 /** Each row's height in pixels; rows are positioned by it. */
 const ROW_HEIGHT = 56;
@@ -52,7 +60,7 @@ type SessionListProps = {
   onSelect: (row: SessionRow) => void;
   /**
    * Asks to take a session out of the app, from its row's context menu or
-   * Delete on the selected row (US-38).
+   * the registry's remove shortcut on the selected row (US-38).
    */
   onRemove?: (row: SessionRow) => void;
 };
@@ -66,7 +74,7 @@ type SessionListProps = {
 export function SessionList({
   filter,
   onFilterChange,
-  chips = NO_CHIPS,
+  chips = UNFILTERED,
   selected,
   onSelect,
   onRemove,
@@ -135,19 +143,18 @@ export function SessionList({
     const at = selected
       ? pager.findIndex((row) => sessionKey(row) === selected)
       : -1;
-    // Cmd+Enter resumes the selected session in the terminal (US-27).
-    if (isResumeKey(event)) {
+    // The registry's resume key resumes the selected session (US-27).
+    if (isShortcut("resume", event)) {
       if (at < 0) return;
       event.preventDefault();
       void pager.row(at).then((row) => row && actions.resume.resume(row));
       return;
     }
-    // The menu key opens the selected session's menu, under its row.
+    // The registry's menu key opens the selected session's menu, under its
+    // row.
     if (isShortcut("menu", event)) {
       const row = at < 0 ? undefined : pager.rowAt(at);
-      if (!row) return;
-      const entry = document.getElementById(optionId(sessionKey(row)));
-      actions.openMenu(row, event, entry);
+      if (row) actions.openMenu(row, event);
       return;
     }
     if (isShortcut("remove", event) && onRemove) {
@@ -156,40 +163,24 @@ export function SessionList({
       void pager.row(at).then((row) => row && onRemove(row));
       return;
     }
-    const moves =
-      isShortcut("listMove", event) ||
-      isShortcut("listPage", event) ||
-      isShortcut("listEnds", event);
-    if (!moves) return;
-    const step = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
     // With nothing selected, the first move lands on the top row in view.
     const from = at < 0 ? Math.floor(scrollTop / ROW_HEIGHT) : at;
     const moved = at < 0 ? 0 : 1;
+    const page = Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
+    const move = shortcutKey("listMove", event);
+    const paged = shortcutKey("listPage", event);
+    const end = shortcutKey("listEnds", event);
+    const ends: Record<KeysOf<"listEnds">, number> = {
+      Home: 0,
+      End: total - 1,
+    };
     let index: number;
-    switch (event.key) {
-      case "ArrowDown":
-        index = from + moved;
-        break;
-      case "ArrowUp":
-        index = from - moved;
-        break;
-      case "PageDown":
-        index = from + moved * step;
-        break;
-      case "PageUp":
-        index = from - moved * step;
-        break;
-      case "Home":
-        index = 0;
-        break;
-      case "End":
-        index = total - 1;
-        break;
-      default:
-        return;
-    }
+    if (move) index = from + moved * DIRECTION[move];
+    else if (paged) index = from + moved * page * DIRECTION[paged];
+    else if (end) index = ends[end];
+    else return;
     event.preventDefault();
-    index = Math.min(Math.max(index, 0), total - 1);
+    index = clamp(index, 0, total - 1);
     reveal(index);
     void pager.row(index).then((row) => row && onSelect(row));
   }
@@ -243,11 +234,11 @@ export function SessionList({
         className="session-list__viewport"
         role="listbox"
         aria-label="Sessions"
-        aria-keyshortcuts={[
-          ariaKeys("menu"),
-          ariaKeys("resume"),
-          ...(onRemove ? [ariaKeys("remove")] : []),
-        ].join(" ")}
+        aria-keyshortcuts={ariaKeys(
+          "menu",
+          "resume",
+          ...(onRemove ? (["remove"] as const) : []),
+        )}
         tabIndex={0}
         hidden={
           pager.total === 0 || (pager.error !== null && pager.total === null)
@@ -271,7 +262,7 @@ export function SessionList({
         (chips.length > 0 ? (
           <EmptyState
             title="No sessions match these filters"
-            description={`Filtered by ${chips.map(chipText).join(", ")}. Remove a filter to see more.`}
+            description={`${filteredBy(chips)} Remove a filter to see more.`}
           />
         ) : (
           <Empty filter={filter} status={status} />
@@ -340,20 +331,12 @@ const SessionOption = memo(function SessionOption({
       </span>
       <span className="session-list__trailing" aria-hidden="true">
         {row.starred && (
-          <span className="session-list__star" role="img" aria-label="Starred">
+          <span className="session-list__star">
             <StarIcon filled />
           </span>
         )}
         <SourceBadge source={row.source} />
-        {row.lastActive && (
-          <time
-            className="meta"
-            dateTime={row.lastActive}
-            title={formatFull(row.lastActive)}
-          >
-            {formatAgo(row.lastActive)}
-          </time>
-        )}
+        {row.lastActive && <Ago time={row.lastActive} />}
       </span>
       <span
         className="list-row__detail"
@@ -394,10 +377,9 @@ function Empty({
       />
     );
   }
-  const label = FILTERS.find((option) => option.value === filter)?.label;
   return (
     <EmptyState
-      title={`No sessions match “${label}”`}
+      title={`No sessions match “${labelOf(FILTERS, filter)}”`}
       description={
         filter === "mine"
           ? "Sessions you start in Claude Code or Codex appear here. Choose Everything to see the rest."
@@ -422,16 +404,11 @@ function NoStores({ status }: { status: IndexStatus }) {
           {looked
             ? `Claudex History found no Claude Code or Codex sessions. It looked in ${looked}.`
             : "Claudex History found no Claude Code or Codex sessions on this Mac."}
-          {adding.problem && (
-            <span className="session-list__problem" role="alert">
-              {" "}
-              {adding.problem}
-            </span>
-          )}
+          {adding.problem && <span role="alert"> {adding.problem}</span>}
         </>
       }
       action={
-        <Button disabled={adding.busy} onClick={() => void adding.add()}>
+        <Button busy={adding.busy} onClick={() => void adding.add()}>
           Add a folder
         </Button>
       }
@@ -443,6 +420,13 @@ function NoStores({ status }: { status: IndexStatus }) {
 function noStoreFound(status: IndexStatus): boolean {
   return status.stores.every((store) => store.state === "missing");
 }
+
+/** Which way each of the list's move and page keys goes. */
+const DIRECTION: Record<KeysOf<"listMove" | "listPage">, 1 | -1> = {
+  ...UP_DOWN,
+  PageDown: 1,
+  PageUp: -1,
+};
 
 function optionId(key: string): string {
   return `session-${key}`;

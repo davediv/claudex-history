@@ -149,23 +149,19 @@ impl Session {
         if self.folder.is_none() {
             self.folder = Some(folder.to_owned());
         }
-        if !self.folders.iter().any(|seen| seen == folder) {
-            self.folders.push(folder.to_owned());
-        }
+        list_once(&mut self.folders, folder);
     }
 
     /// Records a model the session used, listing each once.
     pub fn see_model(&mut self, model: &str) {
-        if !self.models.iter().any(|seen| seen == model) {
-            self.models.push(model.to_owned());
-        }
+        list_once(&mut self.models, model);
     }
 
     /// Records a version of the source's CLI that wrote the session, listing
     /// each once.
     pub fn see_cli_version(&mut self, version: &str) {
-        if !version.is_empty() && !self.cli_versions.iter().any(|seen| seen == version) {
-            self.cli_versions.push(version.to_owned());
+        if !version.is_empty() {
+            list_once(&mut self.cli_versions, version);
         }
     }
 
@@ -241,6 +237,13 @@ impl Session {
         for usage in &later.usage {
             self.add_usage(usage);
         }
+    }
+}
+
+/// Adds `value` to the end of `list`, unless `list` holds it already.
+fn list_once(list: &mut Vec<String>, value: &str) {
+    if !list.iter().any(|seen| seen == value) {
+        list.push(value.to_owned());
     }
 }
 

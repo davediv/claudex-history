@@ -1,13 +1,16 @@
 import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 
-import { isShortcut } from "../shortcuts/registry";
+import { isShortcut, shortcutKey, UP_DOWN } from "../shortcuts/registry";
+import { wrap } from "./range";
 
 /** One choice of a menu. */
 export type MenuItem = {
   label: string;
   onSelect: () => void;
-  /** Why the item cannot be chosen now, shown as its tooltip; it stays
-   * reachable, so the reason can be read. */
+  /**
+   * Why the item cannot be chosen now, shown as its tooltip; it stays
+   * reachable, so the reason can be read.
+   */
   disabled?: string | null;
 };
 
@@ -28,7 +31,7 @@ type ContextMenuProps = {
    */
   opener?: RefObject<HTMLElement | null>;
   /**
-   * Where focus goes once Esc, Tab or a choice closes the menu: the opener
+   * Where focus goes once the keys or a choice close the menu: the opener
    * when not given. A click elsewhere leaves focus where it lands.
    */
   returnFocus?: HTMLElement | null;
@@ -36,8 +39,9 @@ type ContextMenuProps = {
 
 /**
  * A menu at the pointer, such as a list row's context menu: its first item
- * takes focus as it opens, arrows move between items, Enter chooses, and
- * Esc, a click elsewhere or a choice closes it.
+ * takes focus as it opens, the registry's `menuMove` keys move between
+ * items, pressing one chooses it, and its `close` shortcut, moving on to
+ * the next control, a click elsewhere or a choice closes it.
  */
 export function ContextMenu({
   at,
@@ -77,13 +81,13 @@ export function ContextMenu({
       ...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
     ];
     const at = entries.indexOf(document.activeElement as HTMLElement);
-    if (isShortcut("close", event) || event.key === "Tab") {
+    const move = shortcutKey("menuMove", event);
+    if (isShortcut("close", event) || isShortcut("nextControl", event)) {
       event.preventDefault();
       close();
-    } else if (isShortcut("menuMove", event)) {
+    } else if (move) {
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      entries[(at + step + entries.length) % entries.length]?.focus();
+      entries[wrap(at, UP_DOWN[move], entries.length)]?.focus();
     }
   }
 

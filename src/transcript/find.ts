@@ -4,6 +4,7 @@
 import { createContext } from "react";
 
 import type { FindPart } from "../bridge/generated/FindPart";
+import { matchStarts } from "../bridge/messages";
 
 /** One match: where it is, and which of the matches in that part. */
 export type Occurrence = {
@@ -58,23 +59,12 @@ export function splitAtMatches(
   needle: string,
 ): { text: string; match: boolean; nth: number }[] {
   const pieces = [];
-  let matches = 0;
-  const haystack = text.toLowerCase();
   let from = 0;
-  for (
-    let at = needle ? haystack.indexOf(needle) : -1;
-    at >= 0;
-    at = haystack.indexOf(needle, at + needle.length)
-  ) {
+  for (const [nth, at] of matchStarts(text, needle).entries()) {
     if (at > from) {
       pieces.push({ text: text.slice(from, at), match: false, nth: -1 });
     }
-    pieces.push({
-      text: text.slice(at, at + needle.length),
-      match: true,
-      nth: matches,
-    });
-    matches += 1;
+    pieces.push({ text: text.slice(at, at + needle.length), match: true, nth });
     from = at + needle.length;
   }
   if (from < text.length) {

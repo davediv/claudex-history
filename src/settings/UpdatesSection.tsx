@@ -3,11 +3,9 @@ import { useState } from "react";
 import { type Backend, useBackend, useCommand } from "../bridge";
 import type { UpdateOffer } from "../bridge/generated/UpdateOffer";
 import { Button } from "../ui/Button";
-import { NoticeBanner } from "../ui/Feedback";
-import { Switch } from "../ui/Switch";
+import { NoticeBanner, Problem } from "../ui/Feedback";
 import { useAction } from "../ui/useAction";
-import { SettingRow, SettingsSection } from "./parts";
-import { useSettings } from "./useSettings";
+import { SettingRow, SettingsSection, SettingSwitch } from "./parts";
 
 const appInfo = (backend: Backend) => backend.appInfo();
 
@@ -20,9 +18,7 @@ const appInfo = (backend: Backend) => backend.appInfo();
  */
 export function UpdatesSection() {
   const backend = useBackend();
-  const { settings, update } = useSettings();
   const info = useCommand(appInfo);
-  const toggle = useAction();
   const check = useAction();
   // What the last Check now found: a newer version, or none.
   const [checked, setChecked] = useState<{ found: UpdateOffer | null } | null>(
@@ -32,31 +28,18 @@ export function UpdatesSection() {
 
   return (
     <SettingsSection title="Updates">
-      <SettingRow
+      <SettingSwitch
         label="Check for updates"
         description="Looks for a newer version on GitHub when Claudex History opens and once a day. It is the only network request the app makes, and it sends nothing about you or your sessions."
-      >
-        <Switch
-          label="Automatically"
-          checked={settings?.updateCheck ?? true}
-          disabled={!settings}
-          onChange={(updateCheck) => toggle.run(update({ updateCheck }))}
-        />
-      </SettingRow>
-      {toggle.problem && (
-        <NoticeBanner
-          tone="error"
-          title="The update check could not be changed"
-        >
-          {toggle.problem}
-        </NoticeBanner>
-      )}
+        switchLabel="Automatically"
+        setting="updateCheck"
+      />
       <SettingRow
         label={version ? `Claudex History ${version}` : "Claudex History"}
         description="Check now looks for a newer version at once, even while the check is off."
       >
         <Button
-          disabled={check.busy}
+          busy={check.busy}
           onClick={() => {
             setChecked(null);
             void check.run(backend.checkForUpdate(), (found) =>
@@ -74,11 +57,7 @@ export function UpdatesSection() {
             : "This is the newest version."}
         </NoticeBanner>
       )}
-      {check.problem && (
-        <NoticeBanner tone="error" title="Could not check for updates">
-          {check.problem}
-        </NoticeBanner>
-      )}
+      <Problem title="Could not check for updates" problem={check.problem} />
     </SettingsSection>
   );
 }

@@ -48,19 +48,28 @@ export function outputOf(message: Message): ToolOutput | null {
   return null;
 }
 
-/** How often `needle`, lower case, occurs in `text`, ignoring case. */
-export function occurrences(text: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
+/**
+ * Where each occurrence of `needle`, lower case, starts in `text`, ignoring
+ * case: one after another, none overlapping the one before, and none for an
+ * empty needle.
+ */
+export function matchStarts(text: string, needle: string): number[] {
+  const starts: number[] = [];
+  if (!needle) return starts;
   const haystack = text.toLowerCase();
   for (
     let at = haystack.indexOf(needle);
     at >= 0;
     at = haystack.indexOf(needle, at + needle.length)
   ) {
-    count += 1;
+    starts.push(at);
   }
-  return count;
+  return starts;
+}
+
+/** How often `needle`, lower case, occurs in `text`, ignoring case. */
+export function occurrences(text: string, needle: string): number {
+  return matchStarts(text, needle).length;
 }
 
 /**

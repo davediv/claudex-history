@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { type Backend, BackendContext, useCommand } from "./index";
-import { createMockBackend } from "./mock";
+import { createMockBackend, mockData } from "./mock";
 
 const appInfo = (backend: Backend) => backend.appInfo();
 
@@ -27,7 +27,9 @@ describe("a component calling the core", () => {
         <Version />
       </BackendContext>,
     );
-    expect(await screen.findByText("Version 0.1.0-mock")).toBeTruthy();
+    expect(
+      await screen.findByText(`Version ${mockData.appVersion}`),
+    ).toBeTruthy();
   });
 
   it("shows the error state with the core's message when the command fails", async () => {

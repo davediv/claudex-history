@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BackendContext } from "../bridge";
 import { createMockBackend } from "../bridge/mock";
-import { AppShell } from "./AppShell";
+import { renderShell } from "../test/shell";
 import {
   DEFAULT_LAYOUT,
   LIST,
@@ -16,15 +15,6 @@ import {
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
-
-/** The shell against an in-memory backend whose library is open. */
-function renderShell() {
-  return render(
-    <BackendContext value={createMockBackend()}>
-      <AppShell />
-    </BackendContext>,
-  );
-}
 
 function divider(name: string): HTMLElement {
   return screen.getByRole("separator", { name });
@@ -91,7 +81,7 @@ describe("the app shell", () => {
     expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
   });
 
-  it("moves focus with Tab from the sidebar to the list to the detail pane", async () => {
+  it("moves focus with Tab from the sidebar to the list to the detail pane, by each divider", async () => {
     const user = userEvent.setup();
     renderShell();
     await screen.findByText("Fix search ranking");
@@ -101,6 +91,8 @@ describe("the app shell", () => {
     sidebarItems[sidebarItems.length - 1].focus();
 
     await user.tab();
+    expect(document.activeElement).toBe(divider("Resize sidebar"));
+    await user.tab();
     expect(document.activeElement).toBe(
       screen.getByRole("radio", { name: "Mine" }),
     );
@@ -109,17 +101,33 @@ describe("the app shell", () => {
       screen.getByRole("listbox", { name: "Sessions" }),
     );
     await user.tab();
+    expect(document.activeElement).toBe(divider("Resize session list"));
+    await user.tab();
     expect(document.activeElement).toBe(
       screen.getByRole("region", { name: "Transcript" }),
     );
   });
 
+  it("reaches a divider by Tab and resizes its pane with the arrow keys", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText("Fix search ranking");
+    screen.getByRole("listbox", { name: "Sessions" }).focus();
+
+    await user.tab();
+    const list = divider("Resize session list");
+    expect(document.activeElement).toBe(list);
+    expect(list.getAttribute("role")).toBe("separator");
+    await user.keyboard("{ArrowRight}");
+    expect(list.getAttribute("aria-valuenow")).toBe(String(LIST.initial + 16));
+  });
+
   it("restores the pane widths and sidebar state after a relaunch", async () => {
-    const first = renderShell();
+    renderShell();
     drag(divider("Resize sidebar"), 30);
     drag(divider("Resize session list"), 60);
     await userEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
-    first.unmount();
+    cleanup();
 
     renderShell();
     expect(screen.queryByRole("navigation", { name: "Sidebar" })).toBeNull();
@@ -135,24 +143,14 @@ describe("the app shell", () => {
 
 describe("the app shell's library", () => {
   it("shows why the library could not be opened", async () => {
-    render(
-      <BackendContext
-        value={createMockBackend({ libraryProblem: "The library is newer." })}
-      >
-        <AppShell />
-      </BackendContext>,
-    );
+    renderShell(createMockBackend({ libraryProblem: "The library is newer." }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("can't open its library");
     expect(alert.textContent).toContain("The library is newer.");
   });
 
   it("shows no notice when the library is open", async () => {
-    render(
-      <BackendContext value={createMockBackend()}>
-        <AppShell />
-      </BackendContext>,
-    );
+    renderShell();
     await screen.findByText("Fix search ranking");
     expect(screen.queryByRole("alert")).toBeNull();
   });

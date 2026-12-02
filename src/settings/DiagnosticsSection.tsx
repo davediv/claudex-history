@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import { useBackend } from "../bridge";
 import { Button } from "../ui/Button";
-import { NoticeBanner } from "../ui/Feedback";
+import { copyText } from "../ui/clipboard";
+import { NoticeBanner, Problem } from "../ui/Feedback";
 import { useAction } from "../ui/useAction";
 import { SettingRow, SettingsSection } from "./parts";
 
@@ -18,12 +19,7 @@ export function DiagnosticsSection() {
 
   async function copy() {
     setCopied(false);
-    const report = await backend.diagnostics();
-    try {
-      await navigator.clipboard.writeText(report);
-    } catch {
-      throw new Error("The clipboard could not be written to. Try again.");
-    }
+    await copyText(await backend.diagnostics());
   }
 
   return (
@@ -32,11 +28,9 @@ export function DiagnosticsSection() {
         label="Copy diagnostics"
         description="For a bug report: the versions of the app, macOS and Claude Code or Codex, and counts of stores, sessions and records it could not read. None of your conversations, titles, projects or folders."
       >
-        {/* Never disabled while copying, so the focus stays on it. */}
         <Button
-          onClick={() => {
-            if (!busy) void run(copy(), () => setCopied(true));
-          }}
+          busy={busy}
+          onClick={() => void run(copy(), () => setCopied(true))}
         >
           {busy ? "Copying…" : "Copy diagnostics"}
         </Button>
@@ -46,11 +40,7 @@ export function DiagnosticsSection() {
           Diagnostics copied. Paste them into your bug report.
         </NoticeBanner>
       )}
-      {problem && (
-        <NoticeBanner tone="error" title="Diagnostics could not be copied">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="Diagnostics could not be copied" problem={problem} />
     </SettingsSection>
   );
 }

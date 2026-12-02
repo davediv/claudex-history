@@ -2,16 +2,12 @@
 // readable (WCAG AA) in both themes.
 import { describe, expect, it } from "vitest";
 
-import TOKENS from "../ui/tokens.css?raw";
+import { SHEETS as EVERY_SHEET, sheet } from "../test/sheets";
+
+const TOKENS = sheet("ui/tokens.css");
 
 /** Every other stylesheet under src, by path. */
-const SHEETS = Object.entries(
-  import.meta.glob<string>(["../**/*.css", "!../ui/tokens.css"], {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  }),
-);
+const SHEETS = EVERY_SHEET.filter(([path]) => path !== "../ui/tokens.css");
 
 /** The colour tokens a theme block defines, by name. */
 function themeColours(selector: string): Map<string, string> {

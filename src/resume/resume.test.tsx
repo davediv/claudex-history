@@ -2,7 +2,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -10,12 +9,11 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BackendContext } from "../bridge";
 import type { SessionRow } from "../bridge/generated/SessionRow";
 import { createMockBackend, mockData } from "../bridge/mock";
-import { QuickSearch } from "../panel/QuickSearch";
 import {
   option,
+  renderPanel,
   renderShell,
   stubTranscriptLayout,
   untilListed,
@@ -268,11 +266,7 @@ describe("resuming from the quick-search panel", () => {
     const backend = createMockBackend();
     const resumeSession = vi.spyOn(backend, "resumeSession");
     const hidePanel = vi.spyOn(backend, "hidePanel");
-    render(
-      <BackendContext value={backend}>
-        <QuickSearch />
-      </BackendContext>,
-    );
+    renderPanel(backend);
     await user.type(
       screen.getByRole("searchbox", { name: "Search" }),
       "cobalt heron migration",

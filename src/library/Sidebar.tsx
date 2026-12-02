@@ -1,17 +1,12 @@
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  useCallback,
-  useState,
-} from "react";
+import { type KeyboardEvent, type MouseEvent, useCallback } from "react";
 
 import { type Backend, useCommand } from "../bridge";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
-import { ALL, type Place, samePlace } from "./collection";
 import { indexRevision, useRevision } from "../shell/useIndexStatus";
 import { ContextMenu } from "../ui/ContextMenu";
-import { isMenuKey, menuPoint } from "../ui/menu";
+import { menuHandlers, useContextMenu } from "../ui/menu";
+import { ALL, type Place, samePlace } from "./collection";
 
 type SidebarProps = {
   /** The library filter, which the counts follow (D-57). */
@@ -30,17 +25,6 @@ const STARRED: Place = { kind: "starred" };
 const STATS: Place = { kind: "stats" };
 
 /**
- * A project's context menu, open where it was asked for, and its entry,
- * which focus goes back to once it closes.
- */
-type ProjectMenu = {
-  project: ProjectSummary;
-  x: number;
-  y: number;
-  entry: HTMLElement;
-};
-
-/**
  * The sidebar's entries: All, Starred and Stats, then every project, most
  * recently active first, then every tag in use, each with how many sessions
  * the filter lists in it (US-08, US-25, US-34). Selecting one changes the
@@ -55,8 +39,8 @@ export function Sidebar({ filter, place, onSelect, onExclude }: SidebarProps) {
   );
   const marks = useCommand(fetchMarks, revision);
   const counts = marks.status === "ready" ? marks.data : null;
-  const [menu, setMenu] = useState<ProjectMenu | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  // A project's context menu, focus going back to its entry as it closes.
+  const { menu, open, close } = useContextMenu<ProjectSummary>();
   const fetchProjects = useCallback(
     (backend: Backend) => backend.projects(filter),
     [filter],
@@ -105,15 +89,7 @@ export function Sidebar({ filter, place, onSelect, onExclude }: SidebarProps) {
                 title={[entry.root, entry.remote].filter(Boolean).join("\n")}
                 current={samePlace(place, { kind: "project", id: entry.id })}
                 onSelect={() => onSelect({ kind: "project", id: entry.id })}
-                onMenu={
-                  onExclude &&
-                  ((event) =>
-                    setMenu({
-                      project: entry,
-                      ...menuPoint(event),
-                      entry: event.currentTarget as HTMLElement,
-                    }))
-                }
+                onMenu={onExclude && ((event) => open(entry, event))}
               />
             </li>
           ))}
@@ -145,15 +121,15 @@ export function Sidebar({ filter, place, onSelect, onExclude }: SidebarProps) {
       {menu && onExclude && (
         <ContextMenu
           at={menu}
-          label={menu.project.name}
+          label={menu.item.name}
           items={[
             {
               label: "Exclude project…",
-              onSelect: () => onExclude(menu.project),
+              onSelect: () => onExclude(menu.item),
             },
           ]}
-          onClose={closeMenu}
-          returnFocus={menu.entry}
+          onClose={close}
+          returnFocus={menu.returnFocus}
         />
       )}
     </>
@@ -187,22 +163,7 @@ function SidebarItem({
       title={title}
       aria-haspopup={onMenu ? "menu" : undefined}
       onClick={onSelect}
-      onContextMenu={
-        onMenu &&
-        ((event) => {
-          event.preventDefault();
-          onMenu(event);
-        })
-      }
-      onKeyDown={
-        onMenu &&
-        ((event) => {
-          if (isMenuKey(event)) {
-            event.preventDefault();
-            onMenu(event);
-          }
-        })
-      }
+      {...(onMenu && menuHandlers(onMenu))}
     >
       <span className="sidebar__label">{label}</span>
       {count !== undefined && <span className="meta">{count}</span>}

@@ -4,6 +4,8 @@ import { sessionKey } from "../bridge";
 import type { SearchOrder } from "../bridge/generated/SearchOrder";
 import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import { FILTERS } from "../library/filters";
+import { Ago } from "../ui/Ago";
+import { labelOf } from "../ui/choices";
 import {
   Announcement,
   EmptyState,
@@ -12,14 +14,14 @@ import {
 } from "../ui/Feedback";
 import { plural } from "../ui/plural";
 import { Segmented } from "../ui/Segmented";
-import { Switch } from "../ui/Switch";
 import { SourceBadge } from "../ui/SourceBadge";
-import { formatAgo, formatFull } from "../ui/time";
+import { Switch } from "../ui/Switch";
+import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
 import { hitId, type ListedHit, resultsOf, searchAnnouncement } from "./hits";
 import { kindLabel } from "./kinds";
-import { chipText, type FilterChip } from "./operators";
+import { type FilterChip, filteredBy } from "./operators";
+import { Snippet } from "./Snippet";
 import type { SearchState } from "./useSearch";
-import { sessionLabel, sessionTitle } from "../ui/titles";
 import "./search.css";
 
 const ORDERS: readonly { value: SearchOrder; label: string }[] = [
@@ -76,8 +78,7 @@ export function SearchPane({
   const results = resultsOf(state);
   // The hits are listed group by group, so each one's place is the next.
   let place = 0;
-  const filterLabel =
-    FILTERS.find((option) => option.value === filter)?.label ?? filter;
+  const filterLabel = labelOf(FILTERS, filter);
 
   return (
     <div className="search">
@@ -125,8 +126,7 @@ export function SearchPane({
         <EmptyState
           title={`No matches for “${query.trim()}”`}
           description={[
-            chips.length > 0 &&
-              `Filtered by ${chips.map(chipText).join(", ")}.`,
+            chips.length > 0 && filteredBy(chips),
             filter === "everything"
               ? "Nothing any session said matches it."
               : `Nothing in ${filterLabel} matches it. Choose Everything to search every session.`,
@@ -164,18 +164,12 @@ export function SearchPane({
                   </span>
                   <span className="search-group__meta">
                     <SourceBadge source={row.source} />
-                    {row.lastActive && (
-                      <time
-                        className="meta"
-                        dateTime={row.lastActive}
-                        title={formatFull(row.lastActive)}
-                      >
-                        {formatAgo(row.lastActive)}
-                      </time>
-                    )}
+                    {row.lastActive && <Ago time={row.lastActive} />}
                   </span>
                   <span className="search-group__detail">
-                    {[row.project, row.branch].filter(Boolean).join(" · ")}
+                    {[sessionPlace(row), row.branch]
+                      .filter(Boolean)
+                      .join(" · ")}
                     {group.hitCount > group.hits.length &&
                       ` · ${plural(group.hitCount, "hit")}`}
                   </span>
@@ -196,15 +190,10 @@ export function SearchPane({
                         {hit.inSubagent && " · subagent"}
                       </span>
                       <span className="search-hit__snippet" dir="auto">
-                        {hit.snippet.map((piece, at) =>
-                          piece.matched ? (
-                            <mark key={at} className="search-hit__match">
-                              {piece.text}
-                            </mark>
-                          ) : (
-                            <span key={at}>{piece.text}</span>
-                          ),
-                        )}
+                        <Snippet
+                          pieces={hit.snippet}
+                          className="search-hit__match"
+                        />
                       </span>
                     </div>
                   );

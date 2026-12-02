@@ -74,6 +74,11 @@ const MODEL = {
   unpriced: "fixture-unpriced-model",
 };
 
+/** Claude Code's CLI version, unless a session says otherwise. */
+const CLAUDE_CLI = "2.1.332";
+/** Codex's CLI version, unless a rollout says otherwise. */
+const CODEX_CLI = "0.172.0";
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
@@ -633,7 +638,7 @@ function ccMain() {
     sessionId: ccId(1),
     cwd: DIR.quartz,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: "2026-11-24T12:00:00.000Z",
     kind: "mine",
@@ -883,7 +888,7 @@ function ccMainAgent1(
     agentId: agentIdFor(1),
     cwd: DIR.quartz,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: main.clock.now(),
     kind: "subagent",
@@ -939,7 +944,7 @@ function ccMainAgent2(
     agentId: agentIdFor(2),
     cwd: DIR.quartz,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: main.clock.now(),
     kind: "subagent",
@@ -981,7 +986,7 @@ function ccContext() {
     sessionId: ccId(2),
     cwd: DIR.quartzApi,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: "2026-11-20T12:00:00.000Z",
     kind: "mine",
@@ -1210,7 +1215,7 @@ function ccMultifolder() {
     sessionId: ccId(4),
     cwd: DIR.harbor,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: "2026-11-12T11:30:00.000Z",
     kind: "mine",
@@ -1301,7 +1306,7 @@ function ccDesktop() {
     sessionId: ccId(5),
     cwd: DIR.harbor,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "claude-desktop",
     start: "2026-10-02T12:00:00.000Z",
     kind: "mine",
@@ -1390,8 +1395,7 @@ function ccRobust() {
     entrypoint: "cli",
     start: "2026-11-18T11:00:00.000Z",
     kind: "mine",
-    exercises:
-      "Every plumbing record type seen on the author's machine (skipped by design), one unknown record type, one malformed line, a failed tool call, an unfinished last line, records stamped 2.1.284 and then 2.1.332 after the CLI was upgraded, two AI titles (the last wins), and a folder that no longer exists (D-32).",
+    exercises: `Every plumbing record type seen on the author's machine (skipped by design), one unknown record type, one malformed line, a failed tool call, an unfinished last line, records stamped 2.1.284 and then ${CLAUDE_CLI} after the CLI was upgraded, two AI titles (the last wins), and a folder that no longer exists (D-32).`,
   });
   const sid7 = robust.o.sessionId;
   robust.unlinked({
@@ -1531,7 +1535,7 @@ function ccRobust() {
   );
   // The person upgraded the CLI and resumed the session later.
   robust.clock.jump("2026-11-18T12:00:00.000Z");
-  robust.version = "2.1.332";
+  robust.version = CLAUDE_CLI;
   robust.unlinked({
     type: "cost-state",
     totalCostUSD: 0.01,
@@ -1585,7 +1589,7 @@ function ccRobust() {
     leafUuid: robust.last,
     sessionId: sid7,
   });
-  robust.unfinished = `{"parentUuid":"${robust.last}","isSidechain":false,"userType":"external","cwd":"${DIR.gone}","sessionId":"${sid7}","version":"2.1.332","type":"user","message":{"role":"user","content":"this line is still being writ`;
+  robust.unfinished = `{"parentUuid":"${robust.last}","isSidechain":false,"userType":"external","cwd":"${DIR.gone}","sessionId":"${sid7}","version":"${CLAUDE_CLI}","type":"user","message":{"role":"user","content":"this line is still being writ`;
   return robust;
 }
 
@@ -1597,7 +1601,7 @@ function ccLarge() {
     sessionId: ccId(8),
     cwd: DIR.scratch,
     branch: "HEAD",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: "2026-11-18T12:30:00.000Z",
     kind: "mine",
@@ -1646,7 +1650,7 @@ function ccSecrets() {
     sessionId: ccId(9),
     cwd: DIR.harbor,
     branch: "main",
-    version: "2.1.332",
+    version: CLAUDE_CLI,
     entrypoint: "cli",
     start: "2026-11-12T12:30:00.000Z",
     kind: "mine",
@@ -2219,7 +2223,7 @@ function cxCliMain() {
     no: 1,
     cwd: DIR.quartz,
     start: "2026-11-24T12:10:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: "cli",
     originator: "codex-tui",
     threadSource: "user",
@@ -2334,7 +2338,7 @@ function cxSubagent(main: CodexSession) {
     no: 2,
     cwd: DIR.quartz,
     start: "2026-11-24T12:13:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: {
       subagent: {
         thread_spawn: {
@@ -2402,7 +2406,7 @@ function cxGrandchild(main: CodexSession, sub: CodexSession) {
     no: 3,
     cwd: DIR.quartz,
     start: "2026-11-24T12:15:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: {
       subagent: {
         thread_spawn: {
@@ -2461,7 +2465,7 @@ function cxVscode() {
     no: 4,
     cwd: DIR.quartzWorktree,
     start: "2026-11-16T12:30:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: "vscode",
     originator: "Codex Desktop",
     threadSource: "user",
@@ -2522,7 +2526,7 @@ function cxGuardian(vscode: CodexSession) {
     no: 5,
     cwd: DIR.quartzWorktree,
     start: "2026-11-16T12:34:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: { subagent: { other: "guardian" } },
     originator: "Codex Desktop",
     threadSource: "guardian_review",
@@ -2611,7 +2615,7 @@ function cxMcp() {
     no: 7,
     cwd: DIR.scratch,
     start: "2026-11-10T12:30:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: "mcp",
     originator: "codex_cli_rs",
     threadSource: null,
@@ -2650,7 +2654,7 @@ function cxArchived() {
     no: 8,
     cwd: DIR.harbor,
     start: "2026-11-02T12:00:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: "cli",
     originator: "codex-tui",
     threadSource: "user",
@@ -2689,7 +2693,7 @@ function cxCompact() {
     no: 9,
     cwd: DIR.oldClone,
     start: "2026-11-26T12:00:00.000Z",
-    cliVersion: "0.172.0",
+    cliVersion: CODEX_CLI,
     source: "cli",
     originator: "codex-tui",
     threadSource: "user",
@@ -3260,7 +3264,7 @@ function writeCodexIndexes(cx: CodexCorpus, written: string[]): CodexNames {
       tokens_used: 1234,
       git_branch: "main",
       git_origin_url: REMOTE.harbor,
-      cli_version: "0.172.0",
+      cli_version: CODEX_CLI,
       first_user_message: "This thread's rollout was deleted",
       model: MODEL.codex51,
       created_at_ms: epoch("2026-11-08T11:50:00.000Z") * 1000,

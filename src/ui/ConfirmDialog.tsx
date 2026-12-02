@@ -2,7 +2,7 @@ import { type ReactNode, useRef } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
-import { NoticeBanner } from "./Feedback";
+import { Problem } from "./Feedback";
 import { useAction } from "./useAction";
 
 type ConfirmDialogProps = {
@@ -11,8 +11,8 @@ type ConfirmDialogProps = {
   /** The confirming button's label, such as "Remove". */
   confirmLabel: string;
   /**
-   * The action. While it runs both buttons wait; if it fails, its reason is
-   * shown and the person can try again or cancel.
+   * The action. While it runs both buttons wait, keeping the focus; if it
+   * fails, its reason is shown and the person can try again or cancel.
    */
   onConfirm: () => Promise<unknown>;
   onCancel: () => void;
@@ -24,8 +24,8 @@ type ConfirmDialogProps = {
 
 /**
  * Asks the person to confirm an action that deletes something: a modal
- * alert dialog whose safe choice, Cancel, has focus; Esc cancels, and a
- * click outside it does nothing.
+ * alert dialog whose safe choice, Cancel, has focus; the registry's `close`
+ * shortcut cancels, and a click outside it does nothing.
  */
 export function ConfirmDialog({
   title,
@@ -47,17 +47,16 @@ export function ConfirmDialog({
       initialFocus={cancel}
       dismissOnBackdrop={false}
       onClose={onCancel}
-      notices={
-        shownProblem && <NoticeBanner tone="error">{shownProblem}</NoticeBanner>
-      }
+      notices={<Problem problem={shownProblem} />}
       actions={
         <>
-          <Button ref={cancel} disabled={busy} onClick={onCancel}>
+          <Button ref={cancel} busy={busy} onClick={onCancel}>
             Cancel
           </Button>
           <Button
             variant="danger"
-            disabled={busy || confirmDisabled}
+            busy={busy}
+            disabled={confirmDisabled}
             onClick={() => void action.run(onConfirm())}
           >
             {confirmLabel}

@@ -173,7 +173,8 @@ impl Rollout {
     }
 
     /// Reads the session's description from the rollout's first line, when
-    /// it is one; its folder, branch and time only when `reading` it.
+    /// it is one; its folder, branch, time and CLI version only when
+    /// `reading` it.
     fn meta(&mut self, record: &Value, reading: bool) -> bool {
         let time = record.get("timestamp").and_then(timestamp);
         match str_at(record, "type") {

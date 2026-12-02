@@ -1,12 +1,27 @@
 // Keyboard reach (UI-P5-001, NFR-12, D-88): the shortcut registry, the sheet
-// built from it, the inventory of §3's actions, and a run through the app
-// by keyboard alone.
+// built from it, the inventory of §3's actions, and runs through the app
+// and the session list by keyboard alone.
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { DEFAULT_SETTINGS } from "../bridge/mock";
-import { renderShell, stubTranscriptLayout, untilListed } from "../test/shell";
+import {
+  named,
+  renderShell,
+  searchFor,
+  stubTranscriptLayout,
+  tabTo,
+  untilListed,
+} from "../test/shell";
 import { KEYBOARD_ACTIONS, NO_ACTION } from "./inventory";
 import { MACOS_SHORTCUTS } from "./macos";
 import {
@@ -18,6 +33,7 @@ import {
   PLACES,
   SHORTCUTS,
   type ShortcutId,
+  shortcutKey,
 } from "./registry";
 
 beforeEach(() => {
@@ -30,6 +46,21 @@ afterEach(() => {
 });
 
 type User = ReturnType<typeof userEvent.setup>;
+
+/**
+ * Counts the presses of a pointer, heard before anything else hears them,
+ * until the test ends, pass or fail; returns how many there have been.
+ */
+function watchPointer(): () => number {
+  let pressed = 0;
+  const press = () => (pressed += 1);
+  const kinds = ["pointerdown", "mousedown", "contextmenu"];
+  for (const kind of kinds) document.addEventListener(kind, press, true);
+  onTestFinished(() => {
+    for (const kind of kinds) document.removeEventListener(kind, press, true);
+  });
+  return () => pressed;
+}
 
 const ids = Object.keys(SHORTCUTS) as ShortcutId[];
 
@@ -60,19 +91,17 @@ const MACOS = new Map(
   ]),
 );
 
-/** Tabs forward until `found` holds for the focus. */
-async function tabTo(user: User, found: (focused: Element) => boolean) {
-  for (let stops = 0; stops < 400; stops += 1) {
-    const focused = document.activeElement;
-    if (focused && found(focused)) return focused as HTMLElement;
-    await user.tab();
+/** Opens the selected session's menu, and goes to its item `name`. */
+async function menuItem(user: User, name: string) {
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  const menu = await screen.findByRole("menu");
+  expect(menu.contains(document.activeElement)).toBe(true);
+  for (let step = 0; step < 10; step += 1) {
+    if (document.activeElement?.textContent === name) return;
+    await user.keyboard("{ArrowDown}");
   }
-  throw new Error("Tab never reached it");
+  throw new Error(`The menu has no ${name}`);
 }
-
-/** Whether `element` is named `name`, by its label or its text. */
-const named = (name: string) => (element: Element) =>
-  (element.getAttribute("aria-label") ?? element.textContent) === name;
 
 describe("the shortcut registry", () => {
   it("gives every shortcut an action, a place and its keys", () => {
@@ -152,6 +181,25 @@ describe("the shortcut registry", () => {
     );
   });
 
+  it("matches nothing while an input method is composing", () => {
+    const enter = {
+      key: "Enter",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    };
+    expect(shortcutKey("findNext", enter)).toBe("Enter");
+    expect(isShortcut("findNext", { ...enter, isComposing: true })).toBe(false);
+    expect(
+      shortcutKey("findNext", { ...enter, nativeEvent: { isComposing: true } }),
+    ).toBeNull();
+  });
+
+  it("names several shortcuts' keys for aria-keyshortcuts at once", () => {
+    expect(ariaKeys("menu", "resume")).toBe("Shift+F10 ContextMenu Meta+Enter");
+  });
+
   it("names keys as macOS writes them and as they are read out", () => {
     expect(keysLabel("Control+Meta+S")).toEqual({
       shown: "⌃⌘S",
@@ -189,13 +237,13 @@ describe("the shortcut sheet", () => {
       const { action, keys } = SHORTCUTS[id];
       const line = sheet.getByText(action).closest(".shortcuts__line");
       expect(line, id).toBeTruthy();
-      const shown = [...line!.querySelectorAll("kbd")].map((element) =>
-        element.getAttribute("aria-label"),
+      const spoken = [...line!.querySelectorAll("kbd")].map(
+        (element) => element.querySelector(".visually-hidden")?.textContent,
       );
-      expect(shown, id).toEqual(keys.map((key) => keysLabel(key).spoken));
+      expect(spoken, id).toEqual(keys.map((key) => keysLabel(key).spoken));
     }
     // The quick-search hotkey, as the settings hold it.
-    expect(sheet.getByLabelText("Option Shift Space")).toBeTruthy();
+    expect(sheet.getByText("Option Shift Space")).toBeTruthy();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -229,9 +277,9 @@ describe("the shortcut sheet", () => {
     await screen.findByRole("dialog", { name: "Settings" });
 
     const bound = new Set(ids.flatMap((id) => SHORTCUTS[id].keys));
-    const named = [...document.querySelectorAll("[aria-keyshortcuts]")];
-    expect(named.length).toBeGreaterThan(5);
-    for (const element of named) {
+    const naming = [...document.querySelectorAll("[aria-keyshortcuts]")];
+    expect(naming.length).toBeGreaterThan(5);
+    for (const element of naming) {
       for (const keys of element
         .getAttribute("aria-keyshortcuts")!
         .split(" ")) {
@@ -265,19 +313,14 @@ describe("the keyboard inventory", () => {
 describe("by keyboard alone", () => {
   it("searches, opens a hit, expands a tool call, finds, exports, tags, and opens settings and the sheet", async () => {
     // No pointer is used: a pointer's press would be heard here first.
-    let pointed = 0;
-    const point = () => (pointed += 1);
-    for (const kind of ["pointerdown", "mousedown", "contextmenu"]) {
-      document.addEventListener(kind, point, true);
-    }
+    const pointed = watchPointer();
     const user = userEvent.setup();
     renderShell();
     const transcript = () =>
       within(screen.getByRole("region", { name: "Transcript" }));
 
     // Search, and open the first hit on its message.
-    await user.keyboard("{Meta>}k{/Meta}");
-    await user.keyboard("cobalt heron migration");
+    await searchFor(user, "cobalt heron migration");
     await screen.findByRole("listbox", { name: "Search results" });
     await user.keyboard("{Enter}");
     await waitFor(() =>
@@ -338,9 +381,62 @@ describe("by keyboard alone", () => {
       await screen.findByRole("listbox", { name: "Sessions" }),
     ).toBeTruthy();
 
-    for (const kind of ["pointerdown", "mousedown", "contextmenu"]) {
-      document.removeEventListener(kind, point, true);
-    }
-    expect(pointed).toBe(0);
+    expect(pointed()).toBe(0);
+  });
+});
+
+describe("the session list by keyboard alone", () => {
+  it("stars, tags and asks to remove the selected session, focus going back to the list", async () => {
+    const pointed = watchPointer();
+    const user = userEvent.setup();
+    renderShell();
+    await untilListed("Fix search ranking");
+    const list = await tabTo(
+      user,
+      (focused) => focused.getAttribute("role") === "listbox",
+    );
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(list.getAttribute("aria-activedescendant")).toBeTruthy(),
+    );
+    const selected = () =>
+      list.querySelector<HTMLElement>("[aria-selected=true]")!;
+    const title = selected().querySelector(".list-row__title")!.textContent!;
+
+    // Star it from its menu; its row says so.
+    await menuItem(user, "Star");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(list);
+    expect(
+      await within(list).findByRole("option", {
+        selected: true,
+        name: /, starred(,|$)/,
+      }),
+    ).toBe(selected());
+
+    // Tag it from its menu.
+    await menuItem(user, "Tags…");
+    await user.keyboard("{Enter}");
+    const dialog = within(
+      await screen.findByRole("dialog", { name: `Tags for “${title}”` }),
+    );
+    await tabTo(user, (focused) => dialog.queryByRole("combobox") === focused);
+    await user.keyboard("kept{Enter}");
+    await dialog.findByRole("button", { name: "Remove tag kept" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(list);
+
+    // Delete asks to remove it; Esc keeps it.
+    await user.keyboard("{Backspace}");
+    await screen.findByRole("alertdialog", {
+      name: `Remove “${title}” from Claudex History?`,
+    });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(list);
+
+    expect(pointed()).toBe(0);
   });
 });

@@ -21,7 +21,7 @@ use crate::model::{
     Message, MessageKind, Session, Source, Timestamp, ToolCall, ToolName, ToolOutput, ToolResult,
     ToolStatus, Unrecognised, UnrecognisedReason,
 };
-use crate::reader::known;
+use crate::reader::{known, source_name};
 
 pub mod mask;
 #[cfg(test)]
@@ -252,7 +252,7 @@ fn header(detail: &SessionDetail, session: &Session, zone: Zone) -> String {
         1 => Some(("Model", detail.models[0].clone())),
         _ => Some(("Models", detail.models.join(", "))),
     };
-    let source = known(&detail.source).map_or(detail.source.id(), |known| known.tool);
+    let source = source_name(&detail.source);
     let facts = [
         Some(("Source", source.to_owned())),
         detail.project.clone().map(|project| ("Project", project)),

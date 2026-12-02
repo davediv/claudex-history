@@ -107,8 +107,7 @@ export const Markdown = memo(function Markdown({
   const { needle, active } = useContext(HitsContext);
   const plugins: Options["rehypePlugins"] = needle
     ? [
-        rehypeHighlight,
-        rehypeDirection,
+        ...rehypePlugins,
         [
           rehypeMark,
           { needle, active: active?.part === part ? active.nth : -1 },

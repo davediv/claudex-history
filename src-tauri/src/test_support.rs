@@ -183,8 +183,130 @@ pub fn app_with(index: crate::db::Index) -> tauri::App<tauri::test::MockRuntime>
     app
 }
 
+/// Every payload `app` sends in `event`, as it sends them.
+pub fn heard(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    event: &str,
+) -> std::sync::mpsc::Receiver<serde_json::Value> {
+    use tauri::Listener;
+
+    let (sender, received) = std::sync::mpsc::channel();
+    app.listen(event, move |event| {
+        let _ = sender.send(serde_json::from_str(event.payload()).unwrap());
+    });
+    received
+}
+
+/// The machine the mock backend's diagnostics name, and the tests', the
+/// same wherever they run: its version is the one the mock's `appInfo`
+/// gives.
+pub fn mock_system() -> crate::diagnostics::System {
+    crate::diagnostics::System {
+        app: "0.1.0-mock".into(),
+        os: "mock".into(),
+        arch: "aarch64".into(),
+    }
+}
+
+/// Asserts that `read`, a whole session, matches its `figure` in
+/// fixtures/expected.json in what the figures of every source hold alike:
+/// its kind, title, folders, branch and CLI versions, its messages counted
+/// by author and kind, the records it could not read, and its usage by
+/// model.
+pub fn assert_matches_figure(read: &crate::reader::SessionRead, figure: &serde_json::Value) {
+    use serde_json::{Value, json};
+
+    let key = figure["key"].as_str().unwrap_or_default();
+    let session = &read.session;
+    assert_eq!(serde_name(session.kind), figure["kind"], "{key} kind");
+    assert_eq!(
+        session.title().as_deref(),
+        figure["title"].as_str(),
+        "{key} title"
+    );
+    assert_eq!(
+        session.folder.as_deref(),
+        figure["startFolder"].as_str(),
+        "{key} starting folder"
+    );
+    assert_eq!(json!(session.folders), figure["folders"], "{key} folders");
+    assert_eq!(
+        session.branch.as_deref(),
+        figure["branch"].as_str(),
+        "{key} branch"
+    );
+    assert_eq!(
+        json!(session.cli_versions),
+        figure["cliVersions"],
+        "{key} CLI versions"
+    );
+
+    // The figures count messages without malformed lines, which the reader
+    // keeps as unrecognised messages so they can be counted.
+    let messages: Vec<&Message> = read.messages.iter().filter(|m| !m.is_malformed()).collect();
+    let counts = &figure["messages"];
+    assert_eq!(
+        json!(messages.len()),
+        figure["messageCount"],
+        "{key} message count"
+    );
+    for tag in ["person", "agent", "context"] {
+        let count = messages
+            .iter()
+            .filter(|m| serde_name(m.author) == tag)
+            .count();
+        assert_eq!(json!(count), counts[tag], "{key} {tag} messages");
+    }
+    for tag in ["text", "thinking", "toolCall", "marker", "unrecognised"] {
+        let count = messages.iter().filter(|m| m.kind.tag() == tag).count();
+        assert_eq!(json!(count), counts[tag], "{key} {tag} messages");
+    }
+    let abandoned = messages.iter().filter(|m| m.abandoned).count();
+    assert_eq!(json!(abandoned), counts["abandoned"], "{key} abandoned");
+    assert_eq!(
+        read.report,
+        crate::reader::ReadReport {
+            unrecognised: counts["unrecognised"].as_u64().unwrap(),
+            malformed: figure["malformedLines"].as_u64().unwrap(),
+        },
+        "{key} report"
+    );
+
+    let by_model: serde_json::Map<String, Value> = session
+        .usage
+        .iter()
+        .map(|usage| {
+            let crate::model::TokenCounts {
+                input,
+                cache_read,
+                cache_write,
+                output,
+                reasoning,
+            } = usage.tokens;
+            (
+                usage.model.clone().unwrap_or_default(),
+                json!({
+                    "input": input,
+                    "cacheRead": cache_read,
+                    "cacheWrite": cache_write,
+                    "output": output,
+                    "reasoning": reasoning,
+                    "total": input + cache_read + cache_write + output,
+                }),
+            )
+        })
+        .collect();
+    assert_eq!(
+        Value::Object(by_model),
+        figure["tokensByModel"],
+        "{key} usage by model"
+    );
+}
+
 pub use folders::{copy_tree, expected, expected_sessions, fixtures, set_modified, snapshot};
-pub use generated::{GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, write_claude_session};
+pub use generated::{
+    GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, claude_record, write_claude_session,
+};
 pub use memory::{MemoryUse, measure_memory};
 
 /// The fixture corpus, and folder trees to copy and compare.
@@ -414,6 +536,37 @@ mod generated {
     /// [`GENERATED_FOLDER`] in, under its store's `projects/`.
     pub const GENERATED_PROJECT: &str = "-tmp-claudex-fixtures-scratch-notes";
 
+    /// A Claude Code conversation record of `kind` in session `session_id`,
+    /// `uuid` after `parent`, written at `time`, with the fields every one
+    /// carries — in [`GENERATED_FOLDER`] on branch `main`, from entrypoint
+    /// `cli` — and `fields`.
+    pub fn claude_record(
+        kind: &str,
+        session_id: &str,
+        uuid: &str,
+        parent: Option<&str>,
+        time: &str,
+        fields: Value,
+    ) -> Value {
+        let mut record = json!({
+            "parentUuid": parent,
+            "isSidechain": false,
+            "userType": "external",
+            "cwd": GENERATED_FOLDER,
+            "sessionId": session_id,
+            "version": "2.1.332",
+            "gitBranch": "main",
+            "entrypoint": "cli",
+            "type": kind,
+            "uuid": uuid,
+            "timestamp": time,
+        });
+        if let (Some(record), Value::Object(fields)) = (record.as_object_mut(), fields) {
+            record.extend(fields);
+        }
+        record
+    }
+
     /// Writes a synthetic Claude Code transcript of at least `size` bytes to
     /// `path`, whose file name should be `<session id>.jsonl`.
     ///
@@ -461,26 +614,10 @@ mod generated {
                 let previous = parent.replace(uuid.clone());
                 (uuid, previous, time)
             };
-            let common = |kind: &str, (uuid, parent, time): (String, Option<String>, String)| {
-                json!({
-                    "parentUuid": parent,
-                    "isSidechain": false,
-                    "userType": "external",
-                    "cwd": GENERATED_FOLDER,
-                    "sessionId": session_id,
-                    "version": "2.1.332",
-                    "gitBranch": "main",
-                    "entrypoint": "cli",
-                    "type": kind,
-                    "uuid": uuid,
-                    "timestamp": time,
-                })
-            };
-            let with = |mut base: Value, fields: Value| {
-                if let (Some(base), Value::Object(fields)) = (base.as_object_mut(), fields) {
-                    base.extend(fields);
-                }
-                base
+            let entry = |kind: &str,
+                         (uuid, parent, time): (String, Option<String>, String),
+                         fields: Value| {
+                claude_record(kind, &session_id, &uuid, parent.as_deref(), &time, fields)
             };
             let usage = json!({
                 "input_tokens": 4,
@@ -494,8 +631,9 @@ mod generated {
 
             let prompt = format!("Turn {turn}: {}", filler(turn + 1, 400, " "));
             write(
-                with(
-                    common("user", next()),
+                entry(
+                    "user",
+                    next(),
                     json!({ "message": { "role": "user", "content": prompt } }),
                 ),
                 &mut written,
@@ -509,8 +647,9 @@ mod generated {
             .enumerate()
             {
                 write(
-                    with(
-                        common("assistant", next()),
+                    entry(
+                        "assistant",
+                        next(),
                         json!({
                             "message": { "id": reply, "type": "message", "role": "assistant", "model": "claude-opus-4-5-20251101", "content": [block], "stop_reason": "tool_use", "usage": usage },
                             "requestId": format!("req_01GEN{turn:015}A"),
@@ -521,8 +660,9 @@ mod generated {
                 );
             }
             write(
-                with(
-                    common("user", next()),
+                entry(
+                    "user",
+                    next(),
                     json!({
                         "message": { "role": "user", "content": [{ "tool_use_id": call_id, "type": "tool_result", "content": output, "is_error": false }] },
                         "toolUseResult": { "stdout": output, "stderr": "", "interrupted": false, "isImage": false },
@@ -531,15 +671,17 @@ mod generated {
                 &mut written,
             );
             write(
-                with(
-                    common("attachment", next()),
+                entry(
+                    "attachment",
+                    next(),
                     json!({ "attachment": { "type": "edited_text_file", "filename": format!("{GENERATED_FOLDER}/build-{turn}.log"), "snippet": filler(turn + 3, 1_500, "\n") } }),
                 ),
                 &mut written,
             );
             write(
-                with(
-                    common("assistant", next()),
+                entry(
+                    "assistant",
+                    next(),
                     json!({
                         "message": { "id": format!("msg_01GEN{turn:015}B"), "type": "message", "role": "assistant", "model": "claude-opus-4-5-20251101", "content": [{ "type": "text", "text": filler(turn + 4, 800, " ") }], "stop_reason": "end_turn", "usage": usage },
                         "requestId": format!("req_01GEN{turn:015}B"),

@@ -3,9 +3,11 @@ import { useRef, useState } from "react";
 import { type Backend, useBackend, useCoreEvent, useFollowed } from "../bridge";
 import type { Progress } from "../bridge/generated/Progress";
 import type { UpdateOffer } from "../bridge/generated/UpdateOffer";
+import { ariaKeys } from "../shortcuts/registry";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { NoticeBanner, ProgressIndicator } from "../ui/Feedback";
+import { NoticeBanner, Problem, ProgressIndicator } from "../ui/Feedback";
+import { fractionDone } from "../ui/progress";
 import { useAction } from "../ui/useAction";
 import "./update.css";
 
@@ -35,9 +37,10 @@ export function UpdatePrompt() {
 /**
  * The offer: the newer version and its notes. Install downloads it,
  * verifies its signature against the app's updater key, installs it and
- * relaunches; Later, or Esc, puts it off until the next check. A download
- * that is refused, or an install that fails, is said here, and the person
- * can try again or put it off.
+ * relaunches; Later, or the registry's `close` shortcut, puts it off until
+ * the next check. A download that is refused, or an install that fails, is
+ * said here, and the person can try again or put it off. While the update
+ * is under way, both buttons wait, keeping the focus.
  */
 function OfferDialog({
   offer,
@@ -80,9 +83,7 @@ function OfferDialog({
           {install.busy && (
             <ProgressIndicator
               label="Downloading the update"
-              value={
-                progress?.total ? progress.done / progress.total : undefined
-              }
+              value={fractionDone(progress)}
             />
           )}
           {installed && (
@@ -90,22 +91,25 @@ function OfferDialog({
               Installed. Claudex History is relaunching.
             </NoticeBanner>
           )}
-          {install.problem && (
-            <NoticeBanner tone="error" title="The update was not installed">
-              {install.problem}
-            </NoticeBanner>
-          )}
+          <Problem
+            title="The update was not installed"
+            problem={install.problem}
+          />
         </>
       }
       actions={
         <>
-          <Button disabled={waiting} onClick={later}>
+          <Button
+            aria-keyshortcuts={ariaKeys("close")}
+            busy={waiting}
+            onClick={later}
+          >
             Later
           </Button>
           <Button
             ref={installButton}
             variant="primary"
-            disabled={waiting}
+            busy={waiting}
             onClick={start}
           >
             {install.busy ? "Installing…" : "Install"}

@@ -154,7 +154,7 @@ export const KEYBOARD_ACTIONS: readonly KeyboardAction[] = [
   // 3.7 Projects.
   {
     story: "US-26",
-    action: "See a repository's sessions from both tools in order",
+    action: "See a repository's sessions from both sources in order",
     how: "Tab to the project in the sidebar and press it; Tab through its timeline and press a session to open it",
     shortcuts: ["nextControl", "press"],
   },
@@ -289,5 +289,5 @@ export const NO_ACTION: Readonly<Record<string, string>> = {
   "US-21": "The archive keeps sessions the vendor deletes",
   "US-25": "Sessions are grouped by repository",
   "US-32": "Likely secrets are masked in what leaves the app",
-  "US-42": "The app works with only one of the two tools",
+  "US-42": "The app works with only Claude Code or only Codex",
 };

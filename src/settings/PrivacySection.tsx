@@ -5,12 +5,12 @@ import type { ExcludedProject } from "../bridge/generated/ExcludedProject";
 import type { RemovedSession } from "../bridge/generated/RemovedSession";
 import { indexRevision, useIndexStatus } from "../shell/useIndexStatus";
 import { Button } from "../ui/Button";
-import { useAction } from "../ui/useAction";
-import { NoticeBanner } from "../ui/Feedback";
+import { Problem } from "../ui/Feedback";
 import { SourceBadge } from "../ui/SourceBadge";
 import { formatFull } from "../ui/time";
-import { SettingsSection } from "./parts";
 import { sessionTitle } from "../ui/titles";
+import { useAction } from "../ui/useAction";
+import { SettingsSection } from "./parts";
 
 /** One removed session: what it was, when, and whether it can come back. */
 function RemovedLine({
@@ -33,12 +33,9 @@ function RemovedLine({
         </time>
       )}
       {session.restorable ? (
-        <Button
-          variant="ghost"
-          aria-label={`Restore ${title}`}
-          onClick={onRestore}
-        >
-          Restore
+        <Button variant="ghost" onClick={onRestore}>
+          <span className="visually-hidden">Restore {title}</span>
+          <span aria-hidden="true">Restore</span>
         </Button>
       ) : (
         <span className="settings__item-note">
@@ -112,12 +109,14 @@ export function PrivacySection() {
                 </span>
                 <Button
                   variant="ghost"
-                  aria-label={`Include ${project.name}`}
                   onClick={() =>
                     run(backend.includeProject(project.root), load)
                   }
                 >
-                  Include
+                  <span className="visually-hidden">
+                    Include {project.name}
+                  </span>
+                  <span aria-hidden="true">Include</span>
                 </Button>
               </li>
             ))}
@@ -128,11 +127,7 @@ export function PrivacySection() {
           </p>
         )}
       </div>
-      {problem && (
-        <NoticeBanner tone="error" title="This could not be changed">
-          {problem}
-        </NoticeBanner>
-      )}
+      <Problem title="This could not be changed" problem={problem} />
     </SettingsSection>
   );
 }

@@ -103,7 +103,10 @@ impl FeedOverride {
                 .filter(|value| !value.is_empty())
         };
         let feed = text(feed)
-            .map(|url| Url::parse(&url).map_err(|error| format!("{FEED_ENV} {url}: {error}")))
+            .map(|url| {
+                Url::parse(&url)
+                    .map_err(|error| format!("{FEED_ENV} is not a feed address ({url}): {error}."))
+            })
             .transpose()?;
         Ok(Self {
             feed,
@@ -138,11 +141,6 @@ impl Updates {
             feed,
             found: Mutex::new(None),
         }
-    }
-
-    /// The state for this build, with the override its environment asks for.
-    pub fn from_env() -> Self {
-        Self::new(FeedOverride::from_env())
     }
 
     /// The update on offer: the newer version the last check found, unless it
@@ -251,10 +249,15 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     // administrator's password: off the async runtime's threads.
     tauri::async_runtime::spawn_blocking(move || update.install(bytes))
         .await
-        .map_err(|error| format!("The update could not be installed: {error}"))?
-        .map_err(|error| format!("The update could not be installed: {error}"))?;
+        .map_err(not_installed)?
+        .map_err(not_installed)?;
     app.request_restart();
     Ok(())
+}
+
+/// What an install that failed with `error` says.
+fn not_installed(error: impl std::fmt::Display) -> String {
+    format!("The update could not be installed: {error}")
 }
 
 /// What a failed download says: one whose signature does not verify against
@@ -391,12 +394,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
 /// Whether the update check is on. Settings that cannot be read count as off:
 /// the person may have turned it off (NFR-07).
 fn check_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
-    match &*app.state::<Library>() {
-        Library::Open(index) => lock(index)
-            .settings()
-            .is_ok_and(|settings| settings.update_check),
-        Library::Unavailable(_) => false,
-    }
+    app.state::<Library>()
+        .settings()
+        .is_some_and(|settings| settings.update_check)
 }
 
 /// A scheduled check. Its failure is only logged: nobody asked for it, so
@@ -412,13 +412,13 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::sync::{Arc, mpsc};
+    use std::sync::Arc;
 
-    use tauri::Listener;
+    use tauri::async_runtime::block_on;
     use tauri::test::MockRuntime;
 
     use super::*;
-    use crate::test_support::{app_with, mock_app, temp_index};
+    use crate::test_support::{app_with, heard, mock_app, temp_index};
 
     /// A throwaway minisign key pair's public half, written as the updater's
     /// configuration writes one; its secret half was discarded once it had
@@ -537,19 +537,6 @@ mod tests {
         app
     }
 
-    /// Every payload `app` sends in `event`, as it sends them.
-    fn heard(app: &tauri::App<MockRuntime>, event: &str) -> mpsc::Receiver<serde_json::Value> {
-        let (sender, received) = mpsc::channel();
-        app.listen(event, move |event| {
-            let _ = sender.send(serde_json::from_str(event.payload()).unwrap());
-        });
-        received
-    }
-
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        tauri::async_runtime::block_on(future)
-    }
-
     /// The hours since launch the schedule checks at, run over `days` with
     /// the switch as `on` says it is that many hours since launch.
     fn checks_over(days: u64, on: impl Fn(u64) -> bool) -> Vec<u64> {
@@ -619,10 +606,9 @@ mod tests {
         let (_dir, index) = temp_index();
         let app = app_with(index);
         assert!(check_enabled(app.handle()), "on by default (D-66)");
-        match &*app.state::<Library>() {
-            Library::Open(index) => lock(index).set_setting("updateCheck", false).unwrap(),
-            Library::Unavailable(_) => unreachable!("the index is open"),
-        };
+        app.state::<Library>()
+            .write(|index| index.set_setting("updateCheck", false))
+            .unwrap();
         assert!(!check_enabled(app.handle()));
 
         let unreadable = mock_app();

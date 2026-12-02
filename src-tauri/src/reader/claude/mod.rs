@@ -85,7 +85,7 @@ impl Reader for ClaudeReader {
     }
 
     fn name(&self) -> &str {
-        super::CLAUDE_CODE.tool
+        super::CLAUDE_CODE.name
     }
 
     /// 2: records the versions of the CLI that wrote each session

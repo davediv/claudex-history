@@ -94,10 +94,12 @@ describe("the update prompt", () => {
         "Installed. Claudex History is relaunching.",
       ),
     ).toBeTruthy();
+    // Busy, it stays enabled so the focus stays in the dialog.
     expect(
-      within(dialog).getByRole<HTMLButtonElement>("button", { name: "Later" })
-        .disabled,
-    ).toBe(true);
+      within(dialog)
+        .getByRole("button", { name: "Later" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
   });
 
   it("reports a download that was refused, and can still be put off", async () => {

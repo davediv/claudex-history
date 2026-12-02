@@ -1,4 +1,5 @@
 import { useBackend } from "../bridge";
+import { copyText } from "../ui/clipboard";
 import { useAction } from "../ui/useAction";
 import { useTransient } from "../ui/useTransient";
 import type { Resumable } from "./resume";
@@ -57,7 +58,7 @@ export function useResume() {
     copyCommand: (session: Resumable) =>
       act(session, async () => {
         const command = await backend.resumeCommand(session.source, session.id);
-        await navigator.clipboard.writeText(command);
+        await copyText(command);
         return "Copied the resume command.";
       }),
     /** Takes away what the last action said. */

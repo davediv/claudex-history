@@ -19,12 +19,12 @@ export const PLACES = [
   "Quick-search panel",
 ] as const;
 
-export type Place = (typeof PLACES)[number];
+export type ShortcutPlace = (typeof PLACES)[number];
 
 export type Shortcut = {
   /** What it does, as the sheet says it. */
   action: string;
-  place: Place;
+  place: ShortcutPlace;
   /** The keys that do it: each one alone, as alternatives. */
   keys: readonly string[];
   /**
@@ -212,9 +212,18 @@ const shortcuts = {
     place: "Quick-search panel",
     keys: ["Escape"],
   },
-} satisfies Record<string, Shortcut>;
+} as const satisfies Record<string, Shortcut>;
 
 export type ShortcutId = keyof typeof shortcuts;
+
+/**
+ * The keys of shortcut `id`, as the registry writes them. A handler whose
+ * keys mean different things, such as Up and Down, keeps their meanings in
+ * a table keyed by these, so it covers each key the registry gives and no
+ * other.
+ */
+export type KeysOf<Id extends ShortcutId> =
+  (typeof shortcuts)[Id]["keys"][number];
 
 /** Every shortcut, by its id. */
 export const SHORTCUTS: Readonly<Record<ShortcutId, Shortcut>> = shortcuts;
@@ -246,31 +255,63 @@ export function combination(keys: string): Combination {
 /** What a key press names the key `key` names: " " for Space. */
 const pressed = (key: string) => (key === "Space" ? " " : key);
 
+/**
+ * A key press, as the DOM or React gives it. While an input method composes
+ * text, as for Japanese or Chinese, the DOM's event says so itself and
+ * React's says so on its native event.
+ */
 type KeyPress = Pick<
   KeyboardEvent,
   "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
->;
+> & {
+  isComposing?: boolean;
+  nativeEvent?: { isComposing?: boolean };
+};
 
-/**
- * Whether `event` is the shortcut `id`: one of its keys, with exactly its
- * modifiers held. A letter matches in either case.
- */
-export function isShortcut(id: ShortcutId, event: KeyPress): boolean {
-  return SHORTCUTS[id].keys.some((keys) => {
-    const wanted = combination(keys);
-    return (
-      event.metaKey === wanted.meta &&
-      event.ctrlKey === wanted.control &&
-      event.altKey === wanted.alt &&
-      event.shiftKey === wanted.shift &&
-      event.key.toLowerCase() === pressed(wanted.key).toLowerCase()
-    );
-  });
+/** Whether `event` is `keys`: its key, with exactly its modifiers held. */
+function presses(keys: string, event: KeyPress): boolean {
+  const wanted = combination(keys);
+  return (
+    event.metaKey === wanted.meta &&
+    event.ctrlKey === wanted.control &&
+    event.altKey === wanted.alt &&
+    event.shiftKey === wanted.shift &&
+    event.key.toLowerCase() === pressed(wanted.key).toLowerCase()
+  );
 }
 
-/** The shortcut `id` for a control's aria-keyshortcuts. */
-export function ariaKeys(id: ShortcutId): string {
-  return SHORTCUTS[id].keys.join(" ");
+/**
+ * Which of shortcut `id`'s keys `event` is, or null for none: one of its
+ * keys, with exactly its modifiers held. A letter matches in either case.
+ * A key pressed while an input method composes text is the input method's,
+ * so it is no shortcut.
+ */
+export function shortcutKey<Id extends ShortcutId>(
+  id: Id,
+  event: KeyPress,
+): KeysOf<Id> | null {
+  if (event.isComposing || event.nativeEvent?.isComposing) return null;
+  const keys: readonly KeysOf<Id>[] = shortcuts[id].keys;
+  return keys.find((each) => presses(each, event)) ?? null;
+}
+
+/**
+ * Which way Down and Up move through a list: on or back. The search field,
+ * the panel and menus move this way.
+ */
+export const UP_DOWN: Record<"ArrowDown" | "ArrowUp", 1 | -1> = {
+  ArrowDown: 1,
+  ArrowUp: -1,
+};
+
+/** Whether `event` is the shortcut `id`. */
+export function isShortcut(id: ShortcutId, event: KeyPress): boolean {
+  return shortcutKey(id, event) !== null;
+}
+
+/** The shortcuts `ids`, each in turn, for a control's aria-keyshortcuts. */
+export function ariaKeys(...ids: readonly ShortcutId[]): string {
+  return ids.flatMap((id) => SHORTCUTS[id].keys).join(" ");
 }
 
 /** Each modifier's symbol and spoken name, in the order macOS writes them. */
@@ -328,6 +369,9 @@ const HOTKEY_MODIFIERS: Record<string, string> = {
   meta: "Meta",
   cmd: "Meta",
   command: "Meta",
+  // On a Mac, the core's "CommandOrControl" is Command.
+  commandorcontrol: "Meta",
+  cmdorctrl: "Meta",
 };
 
 /** Keys the core names by their place that are written as characters. */
@@ -344,6 +388,9 @@ const HOTKEY_CODES: Record<string, string> = {
   Equal: "=",
   Backquote: "`",
 };
+
+/** What the sheet and the settings show while no quick-search hotkey is set. */
+export const NO_HOTKEY = "None set";
 
 /**
  * The quick-search hotkey, as the settings hold it for the core

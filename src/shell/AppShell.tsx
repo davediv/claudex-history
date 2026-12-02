@@ -10,34 +10,40 @@ import {
 
 import { type Backend, sessionKey, useCommand, useCoreEvent } from "../bridge";
 import type { PanelHit } from "../bridge/generated/PanelHit";
-import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { ProjectSummary } from "../bridge/generated/ProjectSummary";
+import type { SearchOrder } from "../bridge/generated/SearchOrder";
+import type { SessionFilter } from "../bridge/generated/SessionFilter";
 import type { SessionRow } from "../bridge/generated/SessionRow";
-import { SessionList } from "../library/SessionList";
+import { FirstRunGate } from "../firstrun/FirstRun";
 import { ALL, collectionChips, type Place } from "../library/collection";
 import { ProjectTimeline } from "../library/ProjectTimeline";
+import { SessionList } from "../library/SessionList";
 import { Sidebar } from "../library/Sidebar";
-import { Stats } from "../stats/Stats";
-import { IconButton } from "../ui/Button";
-import { EmptyState, NoticeBanner } from "../ui/Feedback";
-import { SettingsIcon, SidebarIcon } from "../ui/icons";
-import { SettingsDialog } from "../settings/Settings";
 import { ExcludeProjectDialog } from "../privacy/ExcludeProjectDialog";
-import type { SearchOrder } from "../bridge/generated/SearchOrder";
+import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
 import { hitId, listedHits } from "../search/hits";
 import { type FilterChip, searchText, toFilters } from "../search/operators";
 import { SearchBar } from "../search/SearchBar";
 import { SearchPane } from "../search/SearchPane";
-import { ariaKeys, isShortcut } from "../shortcuts/registry";
-import { ShortcutSheet } from "../shortcuts/ShortcutSheet";
 import { useSearch } from "../search/useSearch";
-import type { SearchTarget } from "../transcript/target";
-import { useIndexRunning } from "./useIndexStatus";
-import { RemoveSessionDialog } from "../privacy/RemoveSessionDialog";
+import { SettingsDialog } from "../settings/Settings";
 import { SettingsProvider } from "../settings/SettingsProvider";
+import {
+  ariaKeys,
+  isShortcut,
+  shortcutKey,
+  UP_DOWN,
+} from "../shortcuts/registry";
+import { ShortcutSheet } from "../shortcuts/ShortcutSheet";
+import { Stats } from "../stats/Stats";
+import type { SearchTarget } from "../transcript/target";
 import { Transcript } from "../transcript/Transcript";
-import { FirstRunGate } from "../firstrun/FirstRun";
+import { IconButton } from "../ui/Button";
+import { EmptyState, NoticeBanner } from "../ui/Feedback";
+import { SettingsIcon, SidebarIcon } from "../ui/icons";
+import { clamp } from "../ui/range";
 import { UpdatePrompt } from "../update/UpdatePrompt";
+import { IndexProgress } from "./IndexProgress";
 import {
   LIST,
   type Layout,
@@ -47,8 +53,8 @@ import {
   SIDEBAR,
   toggleSidebar,
 } from "./layout";
-import { IndexProgress } from "./IndexProgress";
 import { PaneDivider } from "./PaneDivider";
+import { useIndexRunning } from "./useIndexStatus";
 import "./shell.css";
 
 const libraryProblem = (backend: Backend) => backend.libraryProblem();
@@ -180,8 +186,11 @@ export function AppShell() {
     setTarget(null);
   }
 
-  /** The search field's keys: arrows move through the hits, Enter opens
-   * one, and Esc clears the search and returns to the list. */
+  /**
+   * The search field's keys: the registry's `searchMove` keys move through
+   * the hits, `searchOpen` opens one, and `searchClear` clears the search
+   * and returns to the list.
+   */
   function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.defaultPrevented) return;
     if (isShortcut("searchClear", event)) {
@@ -190,10 +199,11 @@ export function AppShell() {
       return;
     }
     if (!searching || hits.length === 0) return;
-    if (isShortcut("searchMove", event)) {
+    const move = shortcutKey("searchMove", event);
+    if (move) {
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setActiveHit((at) => Math.min(Math.max(at + step, 0), hits.length - 1));
+      const step = UP_DOWN[move];
+      setActiveHit((at) => clamp(at + step, 0, hits.length - 1));
     } else if (isShortcut("searchOpen", event)) {
       event.preventDefault();
       const entry = hits[activeHit];
@@ -206,6 +216,7 @@ export function AppShell() {
   }
 
   const collapsed = layout.sidebarCollapsed;
+  const selectedKey = selected && sessionKey(selected.row);
   const widths = {
     "--sidebar-width": `${layout.sidebar}px`,
     "--list-width": `${layout.list}px`,
@@ -234,6 +245,7 @@ export function AppShell() {
             chips={chips}
             onChipsChange={setChips}
             onKeyDown={onSearchKeyDown}
+            keyShortcuts={ariaKeys("focusSearch")}
             controls={searching ? "search-results" : undefined}
             activeDescendant={
               searching && hits[activeHit] ? hitId(activeHit) : undefined
@@ -327,7 +339,7 @@ export function AppShell() {
                         filter={filter}
                         onFilterChange={setFilter}
                         chips={chips}
-                        selected={selected && sessionKey(selected.row)}
+                        selected={selectedKey}
                         onSelect={select}
                         onRemove={setRemoving}
                       />
@@ -336,7 +348,7 @@ export function AppShell() {
                         filter={filter}
                         onFilterChange={setFilter}
                         chips={listChips}
-                        selected={selected && sessionKey(selected.row)}
+                        selected={selectedKey}
                         onSelect={select}
                         onRemove={setRemoving}
                       />

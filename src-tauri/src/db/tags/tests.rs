@@ -4,7 +4,7 @@ use tauri::Manager;
 
 use super::*;
 use crate::db::{ChipFilters, SearchOrder, SearchQuery, SessionState};
-use crate::test_support::{Corpus, app_with, indexed_corpus, run, snapshot};
+use crate::test_support::{Corpus, app_with, heard, indexed_corpus, run, snapshot};
 
 const CLAUDE: Source = Source::new("claudeCode");
 const CODEX: Source = Source::new("codex");
@@ -313,19 +313,12 @@ fn tags_are_suggested_as_they_are_typed() {
 
 #[test]
 fn the_tag_commands_mark_an_indexed_session_and_say_why_otherwise() {
-    use std::sync::mpsc;
-    use tauri::Listener;
-
     use crate::indexer::Indexing;
 
     let (_corpus, _data, index) = indexed_corpus();
     let app = app_with(index);
     app.manage(Indexing::default());
-    let (sender, heard) = mpsc::channel();
-    app.listen("indexStatus", move |event| {
-        let status: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
-        sender.send(status["marks"].as_u64().unwrap()).unwrap();
-    });
+    let statuses = heard(&app, "indexStatus");
     let handle = || app.handle().clone();
     let starred = crate::bridge::set_starred(
         handle(),
@@ -386,6 +379,10 @@ fn the_tag_commands_mark_an_indexed_session_and_say_why_otherwise() {
     .unwrap();
     assert!(untagged.tags.is_empty());
     // Each change, and only a change, has the lists fetch again.
-    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
+    let marks: Vec<u64> = statuses
+        .try_iter()
+        .map(|status| status["marks"].as_u64().unwrap())
+        .collect();
+    assert_eq!(marks, [1, 2, 3]);
     assert_eq!(app.state::<Indexing>().status().marks, 3);
 }

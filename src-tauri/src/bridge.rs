@@ -59,35 +59,19 @@ impl From<DbError> for CommandError {
     }
 }
 
+/// What [`Library::read`] and [`Library::write`] fail with: why the library
+/// could not be opened, or the read or write failed.
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
+
 /// What a command returns.
 pub type CommandResult<T> = Result<T, CommandError>;
 
 /// The most rows one page of a list holds, whatever is asked for.
 pub const MAX_PAGE: u32 = 500;
-
-/// Runs `read` on the index, which is the command's error when the library
-/// could not be opened or the read fails.
-fn read_index<T>(
-    library: &Library,
-    read: impl FnOnce(&Index) -> Result<T, DbError>,
-) -> CommandResult<T> {
-    write_index(library, |index| read(index))
-}
-
-/// Runs `write` on the index, as [`read_index`] runs a read.
-fn write_index<T>(
-    library: &Library,
-    write: impl FnOnce(&mut Index) -> Result<T, DbError>,
-) -> CommandResult<T> {
-    match library {
-        Library::Open(index) => {
-            // A command that panicked mid-read leaves the index usable.
-            let mut index = lock(index);
-            Ok(write(&mut index)?)
-        }
-        Library::Unavailable(reason) => Err(CommandError::new(reason.clone())),
-    }
-}
 
 /// The app's version and where it keeps its own files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -147,15 +131,17 @@ pub fn session_page(
     limit: u32,
     chips: Option<ChipFilters>,
 ) -> CommandResult<SessionPage> {
-    read_index(&library, |index| {
-        index.session_page(
-            filter,
-            project,
-            offset,
-            limit.min(MAX_PAGE),
-            &chips.unwrap_or_default(),
-        )
-    })
+    library
+        .read(|index| {
+            index.session_page(
+                filter,
+                project,
+                offset,
+                limit.min(MAX_PAGE),
+                &chips.unwrap_or_default(),
+            )
+        })
+        .map_err(CommandError::new)
 }
 
 /// Up to eight values the index holds for the chip `kind` that start with
@@ -166,14 +152,18 @@ pub fn chip_values(
     kind: SuggestKind,
     prefix: String,
 ) -> CommandResult<Vec<String>> {
-    read_index(&library, |index| index.chip_values(kind, &prefix))
+    library
+        .read(|index| index.chip_values(kind, &prefix))
+        .map_err(CommandError::new)
 }
 
 /// The sidebar's projects, most recently active first, each with how many
 /// sessions `filter` lists in it, and how many it lists in all (US-08, D-57).
 #[tauri::command(async)]
 pub fn projects(library: State<'_, Library>, filter: SessionFilter) -> CommandResult<ProjectList> {
-    read_index(&library, |index| index.project_list(filter))
+    library
+        .read(|index| index.project_list(filter))
+        .map_err(CommandError::new)
 }
 
 /// The error for a session the library does not hold.
@@ -199,7 +189,9 @@ pub fn session_detail(
     source: Source,
     id: String,
 ) -> CommandResult<SessionDetail> {
-    read_index(&library, |index| index.session_detail(&source, &id))?.ok_or_else(not_indexed)
+    library
+        .read(|index| index.session_detail(&source, &id))?
+        .ok_or_else(not_indexed)
 }
 
 /// A page of the transcript of the session `id` from `source`: up to
@@ -216,10 +208,9 @@ pub fn transcript_page(
     offset: u32,
     limit: u32,
 ) -> CommandResult<TranscriptPage> {
-    read_index(&library, |index| {
-        index.transcript_page(&source, &id, context, offset, limit.min(MAX_PAGE))
-    })?
-    .ok_or_else(not_indexed)
+    library
+        .read(|index| index.transcript_page(&source, &id, context, offset, limit.min(MAX_PAGE)))?
+        .ok_or_else(not_indexed)
 }
 
 /// The records of the session `id` from `source` that its reader could not
@@ -230,7 +221,9 @@ pub fn unrecognised_records(
     source: Source,
     id: String,
 ) -> CommandResult<Vec<Message>> {
-    read_index(&library, |index| index.unrecognised_records(&source, &id))?.ok_or_else(not_indexed)
+    library
+        .read(|index| index.unrecognised_records(&source, &id))?
+        .ok_or_else(not_indexed)
 }
 
 /// The message at `order` in the session `id` from `source`, whole: its tool
@@ -242,10 +235,9 @@ pub fn transcript_message(
     id: String,
     order: u64,
 ) -> CommandResult<Message> {
-    read_index(&library, |index| {
-        index.transcript_message(&source, &id, order)
-    })?
-    .ok_or_else(message_not_indexed)
+    library
+        .read(|index| index.transcript_message(&source, &id, order))?
+        .ok_or_else(message_not_indexed)
 }
 
 /// The subagents the session `id` from `source` started, each tied to the
@@ -257,7 +249,9 @@ pub fn subagents(
     source: Source,
     id: String,
 ) -> CommandResult<Vec<SubagentSummary>> {
-    read_index(&library, |index| index.subagents(&source, &id))?.ok_or_else(not_indexed)
+    library
+        .read(|index| index.subagents(&source, &id))?
+        .ok_or_else(not_indexed)
 }
 
 /// Every place `query` occurs, ignoring case, in the transcript of the
@@ -271,10 +265,9 @@ pub fn transcript_find(
     context: bool,
     query: String,
 ) -> CommandResult<Vec<FindHit>> {
-    read_index(&library, |index| {
-        index.transcript_find(&source, &id, context, &query)
-    })?
-    .ok_or_else(not_indexed)
+    library
+        .read(|index| index.transcript_find(&source, &id, context, &query))?
+        .ok_or_else(not_indexed)
 }
 
 /// The message at `order` in the session `id` from `source` as Markdown, for
@@ -287,10 +280,9 @@ pub fn message_markdown(
     id: String,
     order: u64,
 ) -> CommandResult<String> {
-    read_index(&library, |index| {
-        export::message_markdown(index, &source, &id, order)
-    })?
-    .ok_or_else(message_not_indexed)
+    library
+        .read(|index| export::message_markdown(index, &source, &id, order))?
+        .ok_or_else(message_not_indexed)
 }
 
 /// What the quick-search panel copies from the message at `order` in the
@@ -305,10 +297,9 @@ pub fn panel_copy(
     order: u64,
     part: FindPart,
 ) -> CommandResult<String> {
-    read_index(&library, |index| {
-        export::panel_copy(index, &source, &id, order, part)
-    })?
-    .ok_or_else(message_not_indexed)
+    library
+        .read(|index| export::panel_copy(index, &source, &id, order, part))?
+        .ok_or_else(message_not_indexed)
 }
 
 /// Tokens and their estimated cost over `query`'s period by day, week or
@@ -316,14 +307,18 @@ pub fn panel_copy(
 /// Every session counts, whatever the list filter (D-57).
 #[tauri::command(async)]
 pub fn usage_stats(library: State<'_, Library>, query: UsageQuery) -> CommandResult<UsageStats> {
-    read_index(&library, |index| index.usage_stats(&query))
+    library
+        .read(|index| index.usage_stats(&query))
+        .map_err(CommandError::new)
 }
 
 /// When the person worked over the period `range` (US-37): sessions and
 /// prompts per local day, and the hours and weekdays the prompts fall on.
 #[tauri::command(async)]
 pub fn activity(library: State<'_, Library>, range: DayRange) -> CommandResult<Activity> {
-    read_index(&library, |index| index.activity(&range))
+    library
+        .read(|index| index.activity(&range))
+        .map_err(CommandError::new)
 }
 
 /// The project at `project` as its timeline's header shows it (US-26): its
@@ -334,7 +329,8 @@ pub fn project_timeline(
     filter: SessionFilter,
     project: i64,
 ) -> CommandResult<ProjectTimeline> {
-    read_index(&library, |index| index.project_timeline(filter, project))?
+    library
+        .read(|index| index.project_timeline(filter, project))?
         .ok_or_else(project_not_indexed)
 }
 
@@ -398,7 +394,7 @@ fn mark<R: Runtime>(
     indexing: &Indexing,
     change: impl FnOnce(&mut Index) -> Result<Option<SessionMarks>, DbError>,
 ) -> CommandResult<SessionMarks> {
-    let marks = write_index(library, change)?.ok_or_else(not_indexed)?;
+    let marks = library.write(change)?.ok_or_else(not_indexed)?;
     indexing.marks_changed(app);
     Ok(marks)
 }
@@ -410,7 +406,9 @@ pub fn mark_counts(
     library: State<'_, Library>,
     filter: SessionFilter,
 ) -> CommandResult<MarkCounts> {
-    read_index(&library, |index| index.mark_counts(filter))
+    library
+        .read(|index| index.mark_counts(filter))
+        .map_err(CommandError::new)
 }
 
 /// Every terminal Resume knows (D-82) — Terminal, iTerm2, Ghostty and Warp —
@@ -432,7 +430,7 @@ pub fn resume_session<R: Runtime>(
     id: String,
 ) -> CommandResult<()> {
     let plan = resume_plan(&app, &library, &source, &id)?;
-    let terminal = read_index(&library, Index::settings)?.terminal;
+    let terminal = library.read(Index::settings)?.terminal;
     eprintln!(
         "Claudex History: resuming {id} in {} from {}: {}",
         terminal.name(),
@@ -491,7 +489,9 @@ pub fn open_in_desktop<R: Runtime>(
 /// The session `id` from `source` as the index holds it, or the error for
 /// one it does not.
 fn stored_session(library: &Library, source: &Source, id: &str) -> CommandResult<StoredSession> {
-    read_index(library, |index| index.session(source, id))?.ok_or_else(not_indexed)
+    library
+        .read(|index| index.session(source, id))?
+        .ok_or_else(not_indexed)
 }
 
 /// The person's home folder.
@@ -543,10 +543,9 @@ fn exported(
     id: &str,
     options: ExportOptions,
 ) -> CommandResult<SessionMarkdown> {
-    read_index(library, |index| {
-        export::session_markdown(index, source, id, options, export::local)
-    })?
-    .ok_or_else(not_indexed)
+    library
+        .read(|index| export::session_markdown(index, source, id, options, export::local))?
+        .ok_or_else(not_indexed)
 }
 
 /// Asks the person where to save a Markdown file with the system's save
@@ -613,7 +612,7 @@ pub fn rebuild_index(
     library: State<'_, Library>,
     indexing: State<'_, Indexing>,
 ) -> CommandResult<()> {
-    write_index(&library, |index| index.reread_all())?;
+    library.write(|index| index.reread_all())?;
     indexing.rescan();
     Ok(())
 }
@@ -673,7 +672,7 @@ pub fn search(
 /// Every setting, each at its stored value or its default (US-43).
 #[tauri::command(async)]
 pub fn settings(library: State<'_, Library>) -> CommandResult<Settings> {
-    read_index(&library, Index::settings)
+    library.read(Index::settings).map_err(CommandError::new)
 }
 
 /// Sets each setting `changes` names to its value, all or none, and returns
@@ -685,25 +684,44 @@ pub fn update_settings<R: Runtime>(
     library: State<'_, Library>,
     changes: Map<String, Value>,
 ) -> CommandResult<Settings> {
+    let hotkey = match changes.get("quickSearchHotkey") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(hotkey)) => Some(Some(hotkey.as_str())),
+        Some(_) => return Err(CommandError::new("A hotkey is a shortcut or none.")),
+    };
+    let login = match changes.get("launchAtLogin") {
+        Some(Value::Bool(enabled)) => Some(*enabled),
+        _ => None,
+    };
+    // As saved, to put back what is changed at once should the change not be
+    // saved. An unavailable library saves nothing, so nothing is changed.
+    let saved = library.read(Index::settings)?;
     // Changed at once, before it is saved: a shortcut that cannot be
     // registered leaves the setting as it was.
-    if let Some(value) = changes.get("quickSearchHotkey") {
-        let wanted = match value {
-            Value::Null => None,
-            Value::String(hotkey) => Some(hotkey.as_str()),
-            _ => return Err(CommandError::new("A hotkey is a shortcut or none.")),
-        };
-        let current = read_index(&library, |index| index.settings())?.quick_search_hotkey;
-        crate::panel::change_hotkey(&app, current.as_deref(), wanted).map_err(CommandError::new)?;
-    }
-    // Turned on or off at once, before it is saved: a login item that cannot
-    // be registered leaves the setting as it was.
-    if let Some(Value::Bool(enabled)) = changes.get("launchAtLogin") {
-        crate::tray::login::set_for_this_app(*enabled).map_err(|error| {
-            CommandError::new(format!("Launch at login could not be changed: {error}"))
-        })?;
-    }
-    let settings = write_index(&library, |index| index.update_settings(&changes))?;
+    let replaced = hotkey
+        .map(|wanted| crate::panel::change_hotkey(&app, wanted))
+        .transpose()?;
+    // Turned on or off at once too: a login item that cannot be registered
+    // leaves the setting as it was.
+    let written = match login.map(crate::tray::login::set_for_this_app).transpose() {
+        Ok(_) => library.write(|index| index.update_settings(&changes)),
+        Err(error) => Err(error.to_string()),
+    };
+    let settings = match written {
+        Ok(settings) => settings,
+        Err(error) => {
+            // Nothing was saved: what was changed at once is put back, as far
+            // as it can be.
+            if let Some(replaced) = replaced {
+                crate::panel::restore_hotkey(&app, replaced);
+            }
+            if login.is_some_and(|enabled| enabled != saved.launch_at_login) {
+                let _ = crate::tray::login::set_for_this_app(saved.launch_at_login);
+            }
+            return Err(CommandError::new(error));
+        }
+    };
     announce_settings(&app, &settings);
     // Turned on, the archive copies every session soon, not on its next
     // change.
@@ -716,8 +734,8 @@ pub fn update_settings<R: Runtime>(
 }
 
 /// Why the quick-search hotkey the settings hold is not registered, when it
-/// could not be as the app started and no other has been since; none when it
-/// is, or when there is none (US-41, D-85).
+/// could not be, as the app started or again after another could not be, and
+/// none has been since; none when it is, or when there is none (US-41, D-85).
 #[tauri::command]
 pub fn hotkey_problem<R: Runtime>(app: AppHandle<R>) -> Option<String> {
     crate::panel::hotkey_problem(&app)
@@ -731,7 +749,7 @@ pub fn panel_shown<R: Runtime>(app: AppHandle<R>) {
 }
 
 /// Puts the quick-search panel away, the focus back on the app that was in
-/// front (Esc).
+/// front, as the panel's Hide the panel shortcut asks.
 #[tauri::command]
 pub fn hide_panel<R: Runtime>(app: AppHandle<R>) {
     crate::panel::dismiss(&app);
@@ -789,9 +807,7 @@ pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> CommandResult<()> 
 /// hears it (D-94).
 pub fn set_indexing_paused<R: Runtime>(app: &AppHandle<R>, paused: bool) -> CommandResult<()> {
     let library = app.state::<Library>();
-    let settings = write_index(&library, |index| {
-        index.set_setting("indexingPaused", paused)
-    })?;
+    let settings = library.write(|index| index.set_setting("indexingPaused", paused))?;
     announce_settings(app, &settings);
     Ok(())
 }
@@ -828,10 +844,9 @@ pub struct Storage {
     pub source_deleted: u32,
 }
 
-/// The space the index and the archive in `data_dir` take, and how many
-/// sessions the archive alone keeps.
-fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<Storage> {
-    let archive = Archive::in_data_dir(data_dir)
+/// The space the archive in `data_dir` takes, by source.
+fn archive_sizes(data_dir: &std::path::Path) -> CommandResult<Vec<SourceBytes>> {
+    Ok(Archive::in_data_dir(data_dir)
         .sizes()
         .map_err(|error| CommandError::new(format!("The archive could not be measured: {error}")))?
         .into_iter()
@@ -839,18 +854,25 @@ fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<St
             source: Source::from(source),
             bytes,
         })
-        .collect();
+        .collect())
+}
+
+/// The space the index and the archive in `data_dir` take, and how many
+/// sessions the archive alone keeps.
+fn storage_in(library: &Library, data_dir: &std::path::Path) -> CommandResult<Storage> {
     Ok(Storage {
-        archive,
+        archive: archive_sizes(data_dir)?,
         index: crate::db::index_bytes(data_dir),
-        source_deleted: read_index(library, Index::source_deleted_count)?,
+        source_deleted: library.read(Index::source_deleted_count)?,
     })
 }
 
 /// Diagnostics for a bug report (US-44, D-96): the app's, macOS's and the
 /// CLIs' versions, and counts of stores, sessions and unrecognised records,
 /// and the space the app takes. None of the person's conversations, titles,
-/// projects or folders; the interface copies it to the clipboard.
+/// projects or folders; the interface copies it to the clipboard. A library
+/// that cannot be opened, when a report is wanted most, leaves out the
+/// sessions and says why.
 #[tauri::command(async)]
 pub fn diagnostics<R: Runtime>(
     app: AppHandle<R>,
@@ -859,13 +881,25 @@ pub fn diagnostics<R: Runtime>(
     data_dir: State<'_, DataDir>,
 ) -> CommandResult<String> {
     let system = crate::diagnostics::System::current(&app.package_info().version.to_string());
-    let sessions = read_index(&library, Index::session_tallies)?;
-    let storage = storage_in(&library, &data_dir.0)?;
+    let sessions = library
+        .read(Index::session_tallies)
+        .map_err(|reason| crate::diagnostics::without_folder(&reason, &data_dir.0));
+    // Nothing is indexed without the library, so its stores are found now.
+    let stores = if library.problem().is_some() {
+        stores::locate(&stores::Environment::current())
+            .iter()
+            .map(|store| stores::survey(store).0)
+            .collect()
+    } else {
+        indexing.status().stores
+    };
+    let archive = archive_sizes(&data_dir.0)?;
     Ok(crate::diagnostics::report(
         &system,
-        &indexing.status().stores,
-        &sessions,
-        &storage,
+        &stores,
+        sessions.as_deref().map_err(String::as_str),
+        &archive,
+        crate::db::index_bytes(&data_dir.0),
     ))
 }
 
@@ -889,7 +923,7 @@ pub fn purge_archive<R: Runtime>(
     data_dir: State<'_, DataDir>,
 ) -> CommandResult<Storage> {
     let purge = || {
-        let settings = write_index(&library, |index| {
+        let settings = library.write(|index| {
             let settings = index.set_setting("archiveEnabled", false)?;
             index.purge_archived()?;
             Ok(settings)
@@ -928,7 +962,7 @@ pub fn pick_folder<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<String
 /// The folders the person added (D-67), each with what it holds.
 #[tauri::command(async)]
 pub fn extra_folders(library: State<'_, Library>) -> CommandResult<Vec<FolderReport>> {
-    let settings = read_index(&library, Index::settings)?;
+    let settings = library.read(Index::settings)?;
     Ok(folder_reports(&settings))
 }
 
@@ -987,7 +1021,7 @@ fn change_folders<R: Runtime>(
     indexing: &Indexing,
     edit: impl FnOnce(&mut Vec<String>) -> Result<(), DbError>,
 ) -> CommandResult<Vec<FolderReport>> {
-    let settings = write_index(library, |index| {
+    let settings = library.write(|index| {
         let mut folders = index.settings()?.extra_folders;
         edit(&mut folders)?;
         index.set_setting("extraFolders", folders)
@@ -1027,7 +1061,8 @@ pub fn remove_session<R: Runtime>(
     id: String,
 ) -> CommandResult<()> {
     indexing.change(&app, || {
-        let removed = write_index(&library, |index| index.remove_session(&source, &id))?
+        let removed = library
+            .write(|index| index.remove_session(&source, &id))?
             .ok_or_else(not_indexed)?;
         Archive::in_data_dir(&data_dir.0)
             .remove_all(removed.iter().map(|id| (&source, id.as_str())))
@@ -1043,7 +1078,9 @@ pub fn remove_session<R: Runtime>(
 /// whether its source file is still there to restore it from (US-40, D-108).
 #[tauri::command(async)]
 pub fn removed_sessions(library: State<'_, Library>) -> CommandResult<Vec<RemovedSession>> {
-    read_index(&library, Index::removed_sessions)
+    library
+        .read(Index::removed_sessions)
+        .map_err(CommandError::new)
 }
 
 /// Restores the session `id` from `source` the person removed: it is
@@ -1056,7 +1093,7 @@ pub fn restore_session(
     source: Source,
     id: String,
 ) -> CommandResult<()> {
-    if !write_index(&library, |index| index.restore_session(&source, &id))? {
+    if !library.write(|index| index.restore_session(&source, &id))? {
         return Err(CommandError::new(
             "This session is not among those removed.",
         ));
@@ -1069,7 +1106,9 @@ pub fn restore_session(
 /// copies excluding it would delete (D-108).
 #[tauri::command(async)]
 pub fn project_session_count(library: State<'_, Library>, project: i64) -> CommandResult<u32> {
-    read_index(&library, |index| index.project_session_count(project))
+    library
+        .read(|index| index.project_session_count(project))
+        .map_err(CommandError::new)
 }
 
 /// Keeps the project `project` out of the app (US-39, D-51): the app's
@@ -1086,7 +1125,8 @@ pub fn exclude_project<R: Runtime>(
     project: i64,
 ) -> CommandResult<()> {
     indexing.change(&app, || {
-        let left = write_index(&library, |index| index.exclude_project(project))?
+        let left = library
+            .write(|index| index.exclude_project(project))?
             .ok_or_else(project_not_indexed)?;
         Archive::in_data_dir(&data_dir.0)
             .remove_all(left.iter().map(|(source, id)| (source, id.as_str())))
@@ -1101,7 +1141,9 @@ pub fn exclude_project<R: Runtime>(
 /// The projects the person excluded, most recently first (US-40).
 #[tauri::command(async)]
 pub fn excluded_projects(library: State<'_, Library>) -> CommandResult<Vec<ExcludedProject>> {
-    read_index(&library, Index::excluded_projects)
+    library
+        .read(Index::excluded_projects)
+        .map_err(CommandError::new)
 }
 
 /// Includes the excluded project rooted at `root` again: its sessions are
@@ -1112,7 +1154,7 @@ pub fn include_project(
     indexing: State<'_, Indexing>,
     root: String,
 ) -> CommandResult<()> {
-    if !write_index(&library, |index| index.include_project(&root))? {
+    if !library.write(|index| index.include_project(&root))? {
         return Err(CommandError::new(
             "This project is not among those excluded.",
         ));
@@ -1163,10 +1205,9 @@ pub fn transcript_position(
     context: bool,
     order: u64,
 ) -> CommandResult<u32> {
-    read_index(&library, |index| {
-        index.transcript_position(&source, &id, context, order)
-    })?
-    .ok_or_else(not_indexed)
+    library
+        .read(|index| index.transcript_position(&source, &id, context, order))?
+        .ok_or_else(not_indexed)
 }
 
 /// The events the core sends the interface, each named by its tag and
@@ -1236,13 +1277,12 @@ pub fn emit<R: Runtime>(app: &AppHandle<R>, event: &CoreEvent) -> tauri::Result<
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::mpsc;
 
+    use tauri::Manager;
     use tauri::test::MockRuntime;
-    use tauri::{Listener, Manager};
 
     use super::*;
-    use crate::test_support::{app_with, mock_app};
+    use crate::test_support::{app_with, heard, mock_app};
 
     /// A mock app with its data folder at `data_dir`, and no library.
     fn app(data_dir: &str) -> tauri::App<MockRuntime> {
@@ -1405,10 +1445,7 @@ mod tests {
         let (_data, index) = crate::test_support::temp_index();
         let app = app_on(index, "/tmp/claudex-bridge-test");
         assert_eq!(settings(app.state::<Library>()).unwrap().theme, Theme::Dark);
-        let (sender, received) = mpsc::channel();
-        app.listen("settings", move |event| {
-            sender.send(event.payload().to_owned()).unwrap();
-        });
+        let received = heard(&app, "settings");
         let changes = serde_json::json!({ "theme": "light" });
         let changed = update_settings(
             app.handle().clone(),
@@ -1418,9 +1455,8 @@ mod tests {
         .unwrap();
         assert_eq!(changed.theme, Theme::Light);
         assert_eq!(settings(app.state::<Library>()).unwrap(), changed);
-        let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
         assert_eq!(
-            payload,
+            received.recv().unwrap(),
             serde_json::json!({
                 "theme": "light",
                 "archiveEnabled": true,
@@ -1478,6 +1514,29 @@ mod tests {
         assert_eq!(
             cleared.quick_search_hotkey, None,
             "the hotkey can be cleared"
+        );
+    }
+
+    #[test]
+    fn a_hotkey_change_that_cannot_be_saved_says_why_and_changes_nothing() {
+        let (_data, index) = crate::test_support::temp_index();
+        let app = app_on(index, "/tmp/claudex-bridge-test");
+        app.manage(crate::panel::Panel::default());
+        let changes = serde_json::json!({ "quickSearchHotkey": "Alt+KeyK", "theme": "blue" });
+        let refused = update_settings(
+            app.handle().clone(),
+            app.state::<Library>(),
+            changes.as_object().unwrap().clone(),
+        )
+        .unwrap_err();
+        assert!(
+            refused.message.contains("is not a value theme can take"),
+            "the write's error: {}",
+            refused.message
+        );
+        assert_eq!(
+            settings(app.state::<Library>()).unwrap(),
+            Settings::default()
         );
     }
 
@@ -1680,19 +1739,15 @@ mod tests {
     #[test]
     fn progress_is_emitted_under_its_name() {
         let app = app("/tmp/claudex-bridge-test");
-        let (sender, received) = mpsc::channel();
-        app.listen("progress", move |event| {
-            sender.send(event.payload().to_owned()).unwrap();
-        });
+        let received = heard(&app, "progress");
         let progress = Progress {
             job: "index".into(),
             done: 3,
             total: Some(10),
         };
         emit(app.handle(), &CoreEvent::Progress(progress)).unwrap();
-        let payload: serde_json::Value = serde_json::from_str(&received.recv().unwrap()).unwrap();
         assert_eq!(
-            payload,
+            received.recv().unwrap(),
             serde_json::json!({ "job": "index", "done": 3, "total": 10 })
         );
     }

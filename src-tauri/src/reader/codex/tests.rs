@@ -17,7 +17,8 @@ use crate::model::{
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    copy_tree, expected_sessions, fixtures, serde_name, set_modified, snapshot,
+    assert_matches_figure, copy_tree, expected_sessions, fixtures, serde_name, set_modified,
+    snapshot,
 };
 
 const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
@@ -176,13 +177,9 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
         let file = &files[want["id"].as_str().unwrap()];
         let got = read_whole(&reader, file);
         let session = &got.session;
+        assert_matches_figure(&got, want);
 
-        // Kind and parent (D-74).
-        assert_eq!(
-            serde_json::to_value(session.kind).unwrap(),
-            want["kind"],
-            "{key} kind"
-        );
+        // Parent (D-74).
         if session.kind == SessionKind::Subagent {
             let link = session.subagent.as_ref().unwrap();
             assert_eq!(Some(link.parent_id.as_str()), want["parent"].as_str());
@@ -190,8 +187,7 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
             assert_eq!(session.subagent, None, "{key}: only a subagent links");
         }
 
-        // Title and where it came from (D-76).
-        assert_eq!(session.title().as_deref(), want["title"].as_str(), "{key}");
+        // Where the title came from (D-76).
         let title = want["title"].as_str();
         match want["titleFrom"].as_str().unwrap() {
             "session_index.jsonl (last entry)" => {
@@ -210,53 +206,11 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
             other => panic!("{key}: unknown title source {other}"),
         }
 
-        // Folders and branch.
-        assert_eq!(
-            session.folder.as_deref(),
-            want["startFolder"].as_str(),
-            "{key}"
-        );
-        let folders: Vec<&str> = want["folders"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|folder| folder.as_str().unwrap())
-            .collect();
-        assert_eq!(session.folders, folders, "{key}");
-        assert_eq!(session.branch.as_deref(), want["branch"].as_str(), "{key}");
-        assert_eq!(
-            serde_json::to_value(&session.cli_versions).unwrap(),
-            want["cliVersions"],
-            "{key} CLI versions"
-        );
-
         // Messages.
         let messages = counted(&got);
-        let counts = &want["messages"];
-        assert_eq!(
-            messages.len() as u64,
-            want["messageCount"].as_u64().unwrap(),
-            "{key} message count"
-        );
         let count = |test: &dyn Fn(&Message) -> bool| {
             messages.iter().filter(|message| test(message)).count() as u64
         };
-        let figure = |name: &str| counts[name].as_u64().unwrap();
-        for (author, name) in [
-            (Author::Person, "person"),
-            (Author::Agent, "agent"),
-            (Author::Context, "context"),
-        ] {
-            assert_eq!(count(&|m| m.author == author), figure(name), "{key} {name}");
-        }
-        for name in ["text", "thinking", "toolCall", "marker", "unrecognised"] {
-            assert_eq!(
-                count(&|m| m.kind.tag() == name),
-                figure(name),
-                "{key} {name}"
-            );
-        }
-        assert_eq!(count(&|m| m.abandoned), figure("abandoned"), "{key}");
         assert_eq!(
             count(&|m| matches!(m.kind, MessageKind::ToolResult(_))),
             0,
@@ -277,15 +231,7 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
         let orders: Vec<u64> = got.messages.iter().map(|m| m.order).collect();
         assert_eq!(orders, (0..got.messages.len() as u64).collect::<Vec<_>>());
 
-        // Unrecognised, malformed and unfinished lines (NFR-08).
-        assert_eq!(
-            got.report,
-            ReadReport {
-                unrecognised: figure("unrecognised"),
-                malformed: want["malformedLines"].as_u64().unwrap(),
-            },
-            "{key}"
-        );
+        // An unfinished last line (NFR-08).
         let unfinished = got.position.offset < records(file).len() as u64;
         assert_eq!(
             unfinished,
@@ -293,19 +239,7 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
             "{key}"
         );
 
-        // Usage per model, and per turn on the marker that starts it (D-106).
-        let by_model: HashMap<String, TokenCounts> = session
-            .usage
-            .iter()
-            .map(|usage| (usage.model.clone().unwrap(), usage.tokens))
-            .collect();
-        let want_by_model: HashMap<String, TokenCounts> = want["tokensByModel"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(model, tokens)| (model.clone(), tokens_of(tokens)))
-            .collect();
-        assert_eq!(by_model, want_by_model, "{key} usage");
+        // Usage per turn, on the marker that starts it (D-106).
         let turns: Vec<&Message> = messages
             .iter()
             .copied()

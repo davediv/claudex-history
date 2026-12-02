@@ -48,7 +48,13 @@ export default defineConfig([
     },
   },
   {
-    files: ["scripts/**/*.ts", "vite.config.ts", "fixtures/*.ts"],
+    files: [
+      "scripts/**/*.ts",
+      "vite.config.ts",
+      "fixtures/*.ts",
+      "playwright.config.ts",
+      "e2e/**/*.ts",
+    ],
     languageOptions: { globals: globals.node },
   },
 ]);

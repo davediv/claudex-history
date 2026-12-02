@@ -1,0 +1,10 @@
+{
+  // The journeys run in Node and reach into the page, so they see both.
+  "extends": "../tsconfig.node.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "resolveJsonModule": true
+  },
+  "include": ["."]
+}

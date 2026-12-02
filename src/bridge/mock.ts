@@ -355,6 +355,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     for (const handler of listeners.get(event) ?? []) handler(payload);
   }
 
+  // In a browser (`bun run dev:mock`) the panel opens at `#panel`, a page of
+  // its own with its own mock: a hit it opens reaches the main window's page
+  // on this channel, as the core sends it to the main window (US-19). The
+  // unit tests render one page, so they get none.
+  const otherPages =
+    import.meta.env.MODE === "mock"
+      ? new BroadcastChannel("claudex-history:openHit")
+      : null;
+  otherPages?.addEventListener(
+    "message",
+    (event: MessageEvent<EventPayloads["openHit"]>) =>
+      emit("openHit", event.data),
+  );
+
   async function respond<T>(command: Command, value: T): Promise<T> {
     const failure = failures.get(command);
     if (failure !== undefined) {
@@ -1032,8 +1046,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     hidePanel: () => respond("hidePanel", undefined),
     async openHit(hit) {
       await respond("openHit", undefined);
-      // The mock is one page: the main window hears it at once.
+      // The main window hears it at once on this page, and on its own.
       emit("openHit", hit);
+      otherPages?.postMessage(hit);
     },
 
     async chipValues(kind, prefix) {

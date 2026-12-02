@@ -13,8 +13,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint --max-warnings 0 .",
-    "typecheck": "bun scripts/bindings.ts --check && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "bun scripts/bindings.ts --check && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p e2e/tsconfig.json",
     "test": "vitest run",
+    "e2e": "playwright test --workers=2",
     "bindings": "bun scripts/bindings.ts",
     "mock:data": "bun scripts/mock-data.ts",
     "bench": "cargo test --manifest-path src-tauri/Cargo.toml --profile perf --lib perf::benchmark -- --ignored --exact --nocapture",
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

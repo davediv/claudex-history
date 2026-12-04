@@ -16,7 +16,7 @@
 
 mod gate;
 mod library;
-mod recall;
+pub(crate) mod recall;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -431,7 +431,29 @@ fn measure_library(data: &Path, source: &Source, large: &str, on_disk: u64, idle
         gb(archive_bytes),
         archive_bytes as f64 / on_disk as f64
     );
+    let pieces = trigram_bytes(data);
+    println!(
+        "    of which the trigram index of what was said: about {}, {:.0}% more than the index without it",
+        gb(pieces),
+        100.0 * pieces as f64 / index_bytes.saturating_sub(pieces).max(1) as f64
+    );
     tokenizer(data);
+}
+
+/// About how many bytes the trigram index of what was said holds (D-100):
+/// its lists of rows, the sizes of its rows and its terms. It keeps no text.
+fn trigram_bytes(data: &Path) -> u64 {
+    let index = Index::open_in(data).expect("open the index");
+    index
+        .conn_for_tests()
+        .query_row(
+            "SELECT (SELECT coalesce(sum(length(block)), 0) FROM message_trigram_data)
+                + (SELECT coalesce(sum(length(sz)), 0) FROM message_trigram_docsize)
+                + (SELECT coalesce(sum(length(term)) + 16 * count(*), 0) FROM message_trigram_idx)",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the trigram index's size")
 }
 
 /// Measures the fixed query set on `index` and prints the figures.

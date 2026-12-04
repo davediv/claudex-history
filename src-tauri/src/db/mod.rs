@@ -791,7 +791,16 @@ impl Index {
     fn delete_derived(&mut self) -> Result<(), DbError> {
         let tx = self.conn.transaction()?;
         for table in derived_tables(&tx)? {
-            tx.execute(&format!("DELETE FROM \"{table}\""), [])?;
+            // The trigram index reads the text it removes from the word
+            // index, which may be gone already: it is emptied whole.
+            if table == search::TRIGRAM_TABLE {
+                tx.execute(
+                    &format!("INSERT INTO {table} ({table}) VALUES ('delete-all')"),
+                    [],
+                )?;
+            } else {
+                tx.execute(&format!("DELETE FROM \"{table}\""), [])?;
+            }
         }
         tx.commit()?;
         Ok(())

@@ -100,6 +100,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "search places",
         sql: include_str!("schema/0017_search_places.sql"),
     },
+    Migration {
+        version: 18,
+        name: "search trigrams",
+        sql: include_str!("schema/0018_search_trigrams.sql"),
+    },
 ];
 
 /// The newest schema this build understands.
@@ -184,5 +189,32 @@ mod tests {
 
         assert!(migrate(&mut conn, 2_000).unwrap().is_empty());
         assert_eq!(recorded(&conn).unwrap(), first);
+    }
+
+    #[test]
+    fn the_trigram_index_is_filled_from_what_the_word_index_holds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..17] {
+            conn.execute_batch(migration.sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        conn.execute(
+            "INSERT INTO message_text (rowid, text, part)
+            VALUES (16, 'Fixed the crash in parseSessionMetaRecord.', 'text')",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(migrate(&mut conn, 1_000).unwrap(), [18]);
+        let found: Vec<i64> = conn
+            .prepare(
+                "SELECT rowid FROM message_trigram WHERE message_trigram MATCH '\"SessionMeta\"'",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(found, [16]);
     }
 }

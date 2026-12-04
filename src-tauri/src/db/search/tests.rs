@@ -700,3 +700,232 @@ fn a_search_matching_more_than_it_ranks_ranks_the_newest_sessions_listed_and_say
     assert_eq!(found(&only), found(&newest));
     assert!(!only.more);
 }
+
+/// An index holding one session in which the person and the agent, in
+/// turn, said each of the recall documents (`perf::recall`).
+#[cfg(target_os = "macos")]
+fn said_recall_documents() -> (tempfile::TempDir, Index) {
+    use crate::model::{Message, Session, SessionKind};
+    use crate::test_support::{TEST, at, temp_index, text};
+
+    let (dir, mut index) = temp_index();
+    let mut session = Session::new(TEST, "recall", SessionKind::Mine);
+    session.see_folder("/work/app");
+    session.see_time(at("09:00:00"));
+    let row = index
+        .upsert_session(&session, crate::db::SessionState::SourcePresent)
+        .unwrap();
+    let messages: Vec<Message> = crate::perf::recall::DOCUMENTS
+        .iter()
+        .enumerate()
+        .map(|(order, document)| {
+            let author = [Author::Person, Author::Agent][order % 2];
+            Message {
+                order: order as u64,
+                ..text(author, document)
+            }
+        })
+        .collect();
+    index.append_messages(row, &messages).unwrap();
+    (dir, index)
+}
+
+/// The orders of the messages a search for `text` finds, with tools.
+#[cfg(target_os = "macos")]
+fn orders_found(index: &Index, text: &str) -> Vec<u64> {
+    let results = index
+        .search_kinds(
+            &query(text, SessionFilter::Everything),
+            &SearchKind::WITH_TOOLS,
+        )
+        .unwrap();
+    results
+        .groups
+        .iter()
+        .flat_map(|group| group.hits.iter().map(|hit| hit.order))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_search_finds_every_piece_a_trigram_index_finds_but_not_a_two_character_word() {
+    use crate::perf::recall::{PROBES, compare};
+
+    let (_data, index) = said_recall_documents();
+    for (probe, found) in PROBES.iter().zip(compare()) {
+        let finds = orders_found(&index, probe.query).contains(&(probe.document as u64));
+        assert_eq!(
+            finds, found.trigram,
+            "{} ({})",
+            probe.query, probe.looks_for
+        );
+    }
+    // Neither index holds a word of two characters inside a sentence.
+    assert!(orders_found(&index, "修正").is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_part_found_by_its_words_and_as_a_piece_is_listed_once_with_its_words_marked() {
+    let (_data, index) = said_recall_documents();
+    let results = index
+        .search(&query("rank", SessionFilter::Everything))
+        .unwrap();
+    assert_eq!(results.groups.len(), 1);
+    let group = &results.groups[0];
+    assert_eq!(group.hit_count, 1);
+    assert_eq!(group.hits.len(), 1);
+    let marked: Vec<&str> = group.hits[0]
+        .snippet
+        .iter()
+        .filter(|piece| piece.matched)
+        .map(|piece| piece.text.as_str())
+        .collect();
+    assert_eq!(marked, ["ranking"], "the word index's snippet");
+
+    // Found only as a piece: the piece is marked, in whole words around it.
+    let piece = index
+        .search(&query("SessionMeta", SessionFilter::Everything))
+        .unwrap();
+    let snippet = &piece.groups[0].hits[0].snippet;
+    assert_eq!(
+        snippet
+            .iter()
+            .map(|piece| (piece.text.as_str(), piece.matched))
+            .collect::<Vec<_>>(),
+        [
+            ("Fixed the crash in parse", false),
+            ("SessionMeta", true),
+            ("Record when the cwd is missing.", false)
+        ]
+    );
+}
+
+#[test]
+fn pieces_are_searched_from_three_characters_while_the_last_word_is_typed() {
+    assert_eq!(trigrams("SessionMeta").as_deref(), Some("\"SessionMeta\""));
+    assert_eq!(
+        trigrams("sorts newest").as_deref(),
+        Some("\"sorts\" \"newest\"")
+    );
+    assert_eq!(trigrams("並び順").as_deref(), Some("\"並び順\""));
+    // Fewer than three characters, in any term: words and prefixes only.
+    assert_eq!(trigrams("ra"), None);
+    assert_eq!(trigrams("修正"), None);
+    assert_eq!(trigrams("go version"), None);
+    // A finished query matches whole words.
+    assert_eq!(trigrams("SessionMeta "), None);
+    assert_eq!(trigrams("\"cobalt heron\""), None);
+    // A last letter still being typed waits, as it does for words.
+    assert_eq!(trigrams("cobalt h"), None);
+
+    // Cut inside the matched word itself, the start of it is kept.
+    assert_eq!(
+        whole_words("…se\u{2}SessionMeta\u{3}Record when the cw…"),
+        "…se\u{2}SessionMeta\u{3}Record when the…"
+    );
+    assert_eq!(
+        whole_words("…w the \u{2}sorts\u{3} \u{2}newest\u{3} fi…"),
+        "…the \u{2}sorts\u{3} \u{2}newest\u{3}…"
+    );
+    assert_eq!(
+        whole_words("…の\u{2}並び順\u{3}を修…"),
+        "…の\u{2}並び順\u{3}を修…"
+    );
+}
+
+#[test]
+fn tool_output_and_thinking_keep_word_matching() {
+    let (_corpus, _data, index) = indexed_corpus();
+    let with_tools = |text: &str| {
+        index
+            .search_kinds(
+                &query(text, SessionFilter::Everything),
+                &SearchKind::WITH_TOOLS,
+            )
+            .unwrap()
+    };
+    // A command's output says `cat: missing-file.txt: No such file or
+    // directory`: its words are found, not a piece inside one.
+    assert!(!with_tools("missing").groups.is_empty());
+    assert!(with_tools("issing").groups.is_empty());
+}
+
+#[test]
+fn the_trigram_index_stays_in_step_with_reads_rebuilds_and_deletions() {
+    let corpus = Corpus::new();
+    let (_data, mut index) = corpus.indexed();
+    let count = |index: &Index, sql: &str| -> i64 {
+        index.conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    let pieces = |index: &Index| {
+        count(
+            index,
+            "SELECT count(*) FROM message_trigram WHERE message_trigram MATCH '\"the\"'",
+        )
+    };
+    // The index is whole, and finds just the parts whose text holds the
+    // piece: none of a part gone, none twice.
+    let in_step = |index: &Index| {
+        index
+            .conn
+            .execute(
+                "INSERT INTO message_trigram (message_trigram) VALUES ('integrity-check')",
+                [],
+            )
+            .unwrap();
+        let holding = count(
+            index,
+            "SELECT count(*) FROM message_text WHERE text LIKE '%the%'",
+        );
+        assert_eq!(pieces(index), holding);
+    };
+    in_step(&index);
+    let before = pieces(&index);
+    assert!(before > 0);
+
+    index.reread_all().unwrap();
+    crate::test_support::run(&mut index, &corpus.stores());
+    in_step(&index);
+    assert_eq!(pieces(&index), before, "read again, not twice");
+
+    let row = index.session_row(&claude::SOURCE, MAIN).unwrap().unwrap();
+    index.delete_session(row).unwrap();
+    in_step(&index);
+    assert!(
+        pieces(&index) < before,
+        "a deleted session's text goes with it"
+    );
+
+    index.clear_derived().unwrap();
+    in_step(&index);
+    assert_eq!(pieces(&index), 0);
+
+    // A rebuild reads the library again, and fills it.
+    crate::test_support::run(&mut index, &corpus.stores());
+    in_step(&index);
+    assert_eq!(pieces(&index), before, "filled again by a rebuild");
+}
+
+#[test]
+fn a_sessions_pieces_go_before_the_text_they_are_read_from() {
+    let (_data, index) = crate::test_support::temp_index();
+    let said = Message {
+        order: 3,
+        ..crate::test_support::text(Author::Person, "Fixed the crash in parseSessionMetaRecord.")
+    };
+    index_texts(&index.conn, 7, &[said]).unwrap();
+    let pieces = || -> i64 {
+        index
+            .conn
+            .query_row(
+                "SELECT count(*) FROM message_trigram WHERE message_trigram MATCH '\"SessionMeta\"'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(pieces(), 1);
+    delete_text(&index.conn, 7).unwrap();
+    assert_eq!(pieces(), 0);
+}

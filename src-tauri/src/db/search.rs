@@ -11,7 +11,7 @@
 //! first. A part's rowid says where it is, so a search ranks and groups
 //! every match from the index alone (NFR-02).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,20 @@ impl SearchKind {
 /// said is a small part of all the text, most of it tool output.
 const TEXT_TABLES: [&str; 3] = ["message_text", "tool_text", "context_text"];
 
+/// The trigram index of what the person and the agent said (D-100), which
+/// finds a piece inside a word: `SessionMeta` in `parseSessionMetaRecord`,
+/// 並び順 inside a sentence. It keeps no text of its own but reads that of
+/// `message_text`, at the same rowids (`schema/0018_search_trigrams.sql`).
+pub(super) const TRIGRAM_TABLE: &str = "message_trigram";
+/// How much a part found only as a piece inside a word counts against one
+/// found by its words, so the same text found as words ranks first.
+const PIECE_WEIGHT: f64 = 0.5;
+/// How many words a snippet shows around its match.
+const SNIPPET_WORDS: u32 = 14;
+/// How many characters a trigram index's snippet shows, as it counts
+/// characters rather than words: as many as it can.
+const SNIPPET_CHARACTERS: u32 = 64;
+
 /// The rowid of the part of kind `kind` of the message at `order` in the
 /// session at `session_row`; `None` past the room the layout has.
 fn text_row(session_row: i64, order: u64, kind: SearchKind) -> Option<i64> {
@@ -271,11 +285,18 @@ pub(super) fn index_texts(
     }
     parts.sort_by_key(|(row, ..)| *row);
     for (row, text, part) in parts {
+        let table = table_of(row);
         conn.prepare_cached(&format!(
-            "INSERT INTO {} (rowid, text, part) VALUES (?1, ?2, ?3)",
-            table_of(row)
+            "INSERT INTO {table} (rowid, text, part) VALUES (?1, ?2, ?3)"
         ))?
         .execute(params![row, text, to_text(&part)])?;
+        // What was said is found by pieces inside its words too.
+        if table == TEXT_TABLES[0] {
+            conn.prepare_cached(&format!(
+                "INSERT INTO {TRIGRAM_TABLE} (rowid, text) VALUES (?1, ?2)"
+            ))?
+            .execute(params![row, text])?;
+        }
     }
     Ok(())
 }
@@ -284,7 +305,9 @@ pub(super) fn index_texts(
 /// full-text tables, as its messages are about to be read again. A deleted
 /// session's goes by the trigger `session_text_goes`, which does the same.
 pub(super) fn delete_text(conn: &Connection, session_row: i64) -> Result<(), DbError> {
-    for (group, table) in (0_i64..).zip(TEXT_TABLES) {
+    // The trigram index reads the text it removes, so it goes first.
+    let tables = std::iter::once((0, TRIGRAM_TABLE)).chain((0_i64..).zip(TEXT_TABLES));
+    for (group, table) in tables {
         let start = group << GROUP_SHIFT | session_row << SESSION_SHIFT;
         conn.prepare_cached(&format!(
             "DELETE FROM {table} WHERE rowid >= ?1 AND rowid < ?2"
@@ -390,6 +413,15 @@ fn rendered(terms: &[Term<'_>]) -> Option<String> {
 /// word in the index, below its prefixes of two and three characters, and
 /// make the person wait for it.
 fn searched(text: &str) -> (Option<String>, bool) {
+    let (terms, shortened) = searched_terms(text);
+    let query = rendered(&terms);
+    let too_short = shortened && query.is_none();
+    (query, too_short)
+}
+
+/// The terms a search looks for in `text`, and whether a last word of one
+/// letter or digit still being typed was left out ([`searched`]).
+fn searched_terms(text: &str) -> (Vec<Term<'_>>, bool) {
     let mut terms = terms(text);
     let mut shortened = false;
     if let Some(last) = terms.last_mut().filter(|term| term.prefix) {
@@ -410,9 +442,53 @@ fn searched(text: &str) -> (Option<String>, bool) {
         }
     }
     terms.retain(|term| term.words.chars().any(char::is_alphanumeric));
-    let query = rendered(&terms);
-    let too_short = shortened && query.is_none();
-    (query, too_short)
+    (terms, shortened)
+}
+
+/// The trigram index's query for `text`: each term as a piece to find
+/// anywhere, inside a word too. Only while the last word is still being
+/// typed, as its prefix is: a query finished with a space or a closing
+/// quote matches whole words. `None` too when a term has fewer than three
+/// characters, which no trigram holds: such a query keeps word-and-prefix
+/// matching alone (D-100).
+fn trigrams(text: &str) -> Option<String> {
+    let (terms, _) = searched_terms(text);
+    if !terms.last().is_some_and(|term| term.prefix) {
+        return None;
+    }
+    let pieces: Option<Vec<String>> = terms
+        .iter()
+        .map(|term| {
+            let piece = term.words.trim();
+            (piece.chars().count() >= 3).then(|| format!("\"{}\"", piece.replace('"', "\"\"")))
+        })
+        .collect();
+    pieces
+        .filter(|pieces| !pieces.is_empty())
+        .map(|pieces| pieces.join(" "))
+}
+
+/// A trigram index's `snippet`, which it cuts by characters, without the
+/// pieces of words it cut at its ends: from the first space after an
+/// opening ellipsis, and to the last before a closing one, outside the
+/// matches. Text written without spaces is left as cut.
+fn whole_words(snippet: &str) -> String {
+    let (mut text, mut opening, mut closing) = (snippet, "", "");
+    if let Some(rest) = text.strip_prefix('…') {
+        let first = rest.find(MATCH_START).unwrap_or(rest.len());
+        if let Some(space) = rest[..first].find(char::is_whitespace) {
+            (text, opening) = (rest[space..].trim_start(), "…");
+        }
+    }
+    if let Some(rest) = text.strip_suffix('…') {
+        let last = rest
+            .rfind(MATCH_END)
+            .map_or(0, |at| at + MATCH_END.len_utf8());
+        if let Some(space) = rest[last..].rfind(char::is_whitespace) {
+            (text, closing) = (rest[..last + space].trim_end(), "…");
+        }
+    }
+    format!("{opening}{text}{closing}")
 }
 
 /// A snippet as the index marked it, in runs.
@@ -487,11 +563,23 @@ fn rank_query(table: &str) -> String {
 
 /// The part and snippet of each part of `table` at a rowid `?4` lists, all
 /// between `?2` and `?3`. The list is read as a filter, so the query is set
-/// up once rather than for each part.
+/// up once rather than for each part. The trigram index keeps no part: it
+/// is the word index's, at the same rowid.
 fn snippets_query(table: &str) -> String {
+    let (part, tokens) = if table == TRIGRAM_TABLE {
+        (
+            format!(
+                "(SELECT part FROM {} WHERE rowid = {table}.rowid)",
+                TEXT_TABLES[0]
+            ),
+            SNIPPET_CHARACTERS,
+        )
+    } else {
+        (format!("{table}.part"), SNIPPET_WORDS)
+    };
     format!(
-        "SELECT {table}.rowid, {table}.part,
-            snippet({table}, 0, char(2), char(3), '…', 14)
+        "SELECT {table}.rowid, {part},
+            snippet({table}, 0, char(2), char(3), '…', {tokens})
         FROM {table}
         WHERE {table} MATCH ?1 AND {table}.rowid >= ?2 AND {table}.rowid <= ?3
             AND +{table}.rowid IN (SELECT value FROM json_each(?4))"
@@ -652,20 +740,58 @@ impl Index {
         let (tables, codes) = scope(kinds);
         let filter = query.filter.kind();
         let chipped = query.chips.params()?;
+        // Each table read, with its query: what was said is searched for
+        // pieces inside its words too, when the query's terms are long
+        // enough.
+        let mut sources: Vec<(&str, String)> =
+            tables.iter().map(|table| (*table, fts.clone())).collect();
+        if let Some(pieces) =
+            trigrams(&query.text).filter(|_| tables.first() == Some(&TEXT_TABLES[0]))
+        {
+            sources.insert(1, (TRIGRAM_TABLE, pieces));
+        }
 
         // Counted no further than past what a search ranks, what was said
-        // first: past it, the tables after are not counted.
-        let mut count = 0;
-        for table in &tables {
+        // first: past it, the tables after are not counted. A part found as
+        // a piece is mostly found as words too, so what was said counts as
+        // the larger of the two.
+        let (mut count, mut said_past) = (0, false);
+        for (table, text) in &sources {
             if count > ranked {
                 break;
             }
-            count += self
-                .conn
-                .prepare_cached(&count_query(table))?
-                .query_row(params![fts, codes, ranked + 1 - count], |row| {
-                    row.get::<_, u32>(0)
-                })?;
+            let pieces = *table == TRIGRAM_TABLE;
+            let limit = if pieces {
+                ranked + 1
+            } else {
+                ranked + 1 - count
+            };
+            let counted = |text: &str| -> Result<u32, DbError> {
+                Ok(self
+                    .conn
+                    .prepare_cached(&count_query(table))?
+                    .query_row(params![text, codes, limit], |row| row.get(0))?)
+            };
+            // A word still being typed is counted first as typed, which
+            // needs no expanding into every word it begins: past the limit
+            // as typed, it is past it as a prefix.
+            let mut found = text.strip_suffix('*').map_or(Ok(0), counted)?;
+            if found < limit {
+                found = counted(text)?;
+            }
+            count = if pieces {
+                count.max(found)
+            } else {
+                count + found
+            };
+            said_past |= *table == TEXT_TABLES[0] && found > ranked;
+        }
+        // When the words alone match more of what was said than a search
+        // ranks, as a common word does, pieces inside words are not searched:
+        // they are mostly the same parts, and the rest is noise, "the" inside
+        // "other".
+        if said_past {
+            sources.retain(|(table, _)| *table != TRIGRAM_TABLE);
         }
         let (recent, all_listed) = if count > ranked {
             let (owns, all) = self.recent_sessions(filter, &chipped, ranked)?;
@@ -674,27 +800,44 @@ impl Index {
             (None, true)
         };
         let mut matched: HashMap<i64, Matched> = HashMap::new();
-        for table in &tables {
+        // The parts of what was said found by their words, and those found
+        // only as pieces inside words.
+        let (mut as_words, mut as_pieces) = (HashSet::new(), HashSet::new());
+        for (table, text) in &sources {
             let ranks: Vec<(i64, f64)> = self
                 .conn
                 .prepare_cached(&rank_query(table))?
-                .query_map(params![fts, codes, recent], |row| {
+                .query_map(params![text, codes, recent], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             // Each table ranks against its own text, a tool's output against
             // all tool output: its best match counts as -1, so the tables'
             // ranks compare, and ties go to what was said, whose rowids are
-            // lowest.
+            // lowest. A piece counts less than words.
             let best = ranks
                 .iter()
                 .map(|&(_, rank)| rank)
                 .fold(-f64::MIN_POSITIVE, f64::min);
+            let weight = if *table == TRIGRAM_TABLE {
+                PIECE_WEIGHT
+            } else {
+                1.0
+            };
             for (rowid, rank) in ranks {
+                if *table == TEXT_TABLES[0] {
+                    as_words.insert(rowid);
+                } else if *table == TRIGRAM_TABLE {
+                    // A part found by its words too is listed once, as words.
+                    if as_words.contains(&rowid) {
+                        continue;
+                    }
+                    as_pieces.insert(rowid);
+                }
                 matched
                     .entry(session_of(rowid))
                     .or_default()
-                    .add(rank / -best, rowid);
+                    .add(weight * rank / -best, rowid);
             }
         }
 
@@ -723,7 +866,7 @@ impl Index {
         let more = groups.len() > MAX_GROUPS || !all_listed;
         groups.truncate(MAX_GROUPS);
 
-        let mut snippets = self.snippets(&fts, &groups)?;
+        let mut snippets = self.snippets(&sources, &groups, &as_pieces)?;
         let mut found = Vec::with_capacity(groups.len());
         for group in groups {
             let Some(session) = self.listed_row(&group.source, &group.id)? else {
@@ -839,18 +982,29 @@ impl Index {
         Ok((groups, own_ids))
     }
 
-    /// The part and snippet of each hit `groups` list, by rowid.
+    /// The part and snippet of each hit `groups` list, by rowid, from the
+    /// table of `sources` that found it: the trigram index's for a part found
+    /// only as pieces (`as_pieces`).
     fn snippets(
         &self,
-        fts: &str,
+        sources: &[(&str, String)],
         groups: &[Group],
+        as_pieces: &HashSet<i64>,
     ) -> Result<HashMap<i64, (FindPart, Vec<SnippetPiece>)>, DbError> {
         let mut by_table: HashMap<&str, Vec<i64>> = HashMap::new();
         for &(_, rowid, _) in groups.iter().flat_map(|group| &group.best) {
-            by_table.entry(table_of(rowid)).or_default().push(rowid);
+            let table = if as_pieces.contains(&rowid) {
+                TRIGRAM_TABLE
+            } else {
+                table_of(rowid)
+            };
+            by_table.entry(table).or_default().push(rowid);
         }
         let mut snippets = HashMap::new();
         for (table, rows) in by_table {
+            let Some((_, fts)) = sources.iter().find(|(source, _)| *source == table) else {
+                continue;
+            };
             let (Some(&low), Some(&high)) = (rows.iter().min(), rows.iter().max()) else {
                 continue;
             };
@@ -858,7 +1012,10 @@ impl Index {
             let mut statement = self.conn.prepare_cached(&snippets_query(table))?;
             let mut found = statement.query(params![fts, low, high, listed])?;
             while let Some(row) = found.next()? {
-                let snippet: String = row.get(2)?;
+                let mut snippet: String = row.get(2)?;
+                if table == TRIGRAM_TABLE {
+                    snippet = whole_words(&snippet);
+                }
                 snippets.insert(
                     row.get(0)?,
                     (from_text(row.get::<_, String>(1)?)?, pieces(&snippet)),

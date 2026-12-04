@@ -410,6 +410,7 @@ fn clearing_the_db_empties_derived_tables_and_keeps_own_data() {
         [
             "context_text",
             "message_text",
+            "message_trigram",
             "messages",
             "projects",
             "sessions",

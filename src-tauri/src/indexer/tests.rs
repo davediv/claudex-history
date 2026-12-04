@@ -18,13 +18,12 @@ use crate::reader::claude;
 use crate::reader::codex::{self, CodexReader};
 use crate::reader::{ReadReport, Translation};
 use crate::test_support::{
-    Corpus, GENERATED_PROJECT, MAIN, PLAIN_ROLLOUT, expected, expected_sessions, fixtures, heard,
-    mock_app, mock_system, run, set_modified, snapshot, stores_at, temp_index,
+    CODEX_MAIN, Corpus, GENERATED_PROJECT, MAIN, PLAIN_ROLLOUT, expected, expected_sessions,
+    fixtures, heard, mock_app, mock_system, run, set_modified, snapshot, stores_at, temp_index,
     write_claude_session,
 };
 
 const ROBUST: &str = "c1a0de00-0000-4000-8000-000000000007";
-const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 
 /// The rest of `cc-robust`'s unfinished last line.
 const ROBUST_REST: &str = "ten.\"},\"uuid\":\"c1a0de07-0000-4000-9000-00000000000c\",\"timestamp\":\"2026-11-18T12:00:20.685Z\"}\n";
@@ -262,7 +261,7 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
         found.pop().unwrap()
     };
     // cx-cli-main is compressed in the store: a plain copy elsewhere wins.
-    let compressed = rollout(CLI_MAIN);
+    let compressed = rollout(CODEX_MAIN);
     let plain = backup.path().join(
         compressed
             .file_name()
@@ -299,7 +298,7 @@ fn indexing_the_same_session_found_twice_keeps_the_plain_newest_copy() {
 
     let path_of =
         |id: &str| PathBuf::from(read_state(&index, &codex::SOURCE, id).file.unwrap().path);
-    assert_eq!(path_of(CLI_MAIN), plain, "plain over compressed");
+    assert_eq!(path_of(CODEX_MAIN), plain, "plain over compressed");
     assert_eq!(path_of(PLAIN_ROLLOUT), newer, "then the newest");
 }
 
@@ -438,7 +437,7 @@ fn a_codex_rename_reaches_an_unchanged_session_without_reading_it() {
     reads.lock().unwrap().clear();
 
     let rename = serde_json::json!({
-        "id": CLI_MAIN,
+        "id": CODEX_MAIN,
         "thread_name": "Ranking, renamed",
         "updated_at": "2026-11-30T12:00:00.000000Z",
     });
@@ -452,7 +451,7 @@ fn a_codex_rename_reaches_an_unchanged_session_without_reading_it() {
     let summary = run(&mut index, &stores);
     assert_eq!(summary.unchanged, 21);
     assert!(reads.lock().unwrap().is_empty(), "no session file is read");
-    let session = index.session(&codex::SOURCE, CLI_MAIN).unwrap().unwrap();
+    let session = index.session(&codex::SOURCE, CODEX_MAIN).unwrap().unwrap();
     assert_eq!(session.session.title().as_deref(), Some("Ranking, renamed"));
     let claude = index.session(&claude::SOURCE, MAIN).unwrap().unwrap();
     assert_eq!(

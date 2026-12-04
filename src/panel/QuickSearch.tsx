@@ -183,7 +183,9 @@ function Panel() {
     }
   }
 
-  const searching = query.trim() !== "" || chips.length > 0;
+  // Chips narrow a search but are not one: the help shows until there is
+  // text to search for.
+  const searching = query.trim() !== "";
 
   return (
     <div className="panel" role="dialog" aria-label="Quick search">
@@ -221,25 +223,19 @@ function Panel() {
             description={search.error.message}
           />
         )}
-        {searching &&
-          search.status === "done" &&
-          rows.length === 0 &&
-          (search.results.tooShort ? (
-            <EmptyState {...TOO_SHORT} />
-          ) : (
-            <EmptyState
-              title={
-                query.trim()
-                  ? `No matches for “${query.trim()}”`
-                  : "No sessions match these filters"
-              }
-              description={
-                chips.length > 0
-                  ? filteredBy(chips)
-                  : "Nothing any session said matches it."
-              }
-            />
-          ))}
+        {searching && search.status === "done" && rows.length === 0 && (
+          <EmptyState
+            {...(search.results.tooShort
+              ? TOO_SHORT
+              : {
+                  title: `No matches for “${query.trim()}”`,
+                  description:
+                    chips.length > 0
+                      ? filteredBy(chips)
+                      : "Nothing any session said matches it.",
+                })}
+          />
+        )}
         {rows.length > 0 && (
           <ul
             id="panel-results"

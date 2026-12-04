@@ -11,18 +11,17 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::db::to_text;
 use crate::model::{
     Author, DiffLine, FileChange, MarkerKind, Message, MessageKind, Session, SessionKind,
     Timestamp, TokenCounts, ToolName, ToolStatus, UnrecognisedReason,
 };
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
-    PLAIN_ROLLOUT, assert_matches_figure, copy_tree, expected_sessions, fixtures, serde_name,
-    set_modified, snapshot,
+    CODEX_MAIN, CODEX_SUBAGENT, PLAIN_ROLLOUT, assert_matches_figure, copy_tree, expected_sessions,
+    fixtures, set_modified, snapshot,
 };
 
-const CLI_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
-const SUBAGENT: &str = "c0de0000-0000-7000-8000-000000000002";
 const VSCODE: &str = "c0de0000-0000-7000-8000-000000000004";
 const GUARDIAN: &str = "c0de0000-0000-7000-8000-000000000005";
 const EXEC: &str = "c0de0000-0000-7000-8000-000000000006";
@@ -88,14 +87,14 @@ fn counted(read: &SessionRead) -> Vec<&Message> {
 
 /// A message's author, context label and kind, for comparing sequences.
 fn describe(message: &Message) -> String {
-    let mut parts = vec![serde_name(message.author)];
+    let mut parts = vec![to_text(&message.author)];
     if let Some(context) = message.context {
-        parts.push(serde_name(context));
+        parts.push(to_text(&context));
     }
     parts.push(match &message.kind {
-        MessageKind::ToolCall(call) => format!("{} {}", serde_name(call.name), call.source_name),
+        MessageKind::ToolCall(call) => format!("{} {}", to_text(&call.name), call.source_name),
         MessageKind::Marker(marker) => {
-            format!("{} {}", message.kind.tag(), serde_name(marker.kind))
+            format!("{} {}", message.kind.tag(), to_text(&marker.kind))
         }
         kind => kind.tag().to_owned(),
     });
@@ -158,7 +157,7 @@ fn the_codex_store_lists_ten_sessions_from_eleven_rollouts() {
             .starts_with(store().join("archived_sessions")),
         "archived rollouts are listed (D-47)"
     );
-    assert!(files[CLI_MAIN].compressed);
+    assert!(files[CODEX_MAIN].compressed);
     for file in files.values() {
         assert_eq!(file.source, SOURCE);
         assert_eq!(file.size, fs::metadata(&file.path).unwrap().len());
@@ -273,7 +272,7 @@ fn every_codex_fixture_session_reads_with_its_expected_figures() {
 fn codex_records_are_read_in_recorded_order_with_context_apart() {
     let reader = CodexReader::default();
     let files = listed(&reader, &store());
-    let got = read_whole(&reader, &files[CLI_MAIN]);
+    let got = read_whole(&reader, &files[CODEX_MAIN]);
     let sequence: Vec<String> = got.messages.iter().map(describe).collect();
     assert_eq!(
         sequence,
@@ -456,7 +455,7 @@ fn a_codex_read_from_an_offset_keeps_the_whole_sessions_kind_link_and_usage() {
     let reader = CodexReader::default();
     let files = listed(&reader, dir.path());
     // (session, lines in the first read, stored compressed)
-    for (id, first_lines, compressed) in [(CLI_MAIN, 17, false), (SUBAGENT, 10, true)] {
+    for (id, first_lines, compressed) in [(CODEX_MAIN, 17, false), (CODEX_SUBAGENT, 10, true)] {
         let original = &files[id];
         let records = records(original);
         let name = original.path.file_name().unwrap().to_str().unwrap();

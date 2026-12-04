@@ -44,8 +44,8 @@ pub use library::{ChipFilters, SessionFilter, SessionPage, SessionRow};
 pub use privacy::{ExcludedProject, RemovedSession};
 pub use projects::{ProjectList, ProjectSummary, ProjectTimeline, SourceCount, UnplacedSession};
 pub use search::{
-    SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, SnippetPiece,
-    SuggestKind, fts_query,
+    SearchGroup, SearchHit, SearchKind, SearchOrder, SearchQuery, SearchResults, Searched,
+    SnippetPiece, SuggestKind, quoted, searched,
 };
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
@@ -69,6 +69,25 @@ macro_rules! select_messages {
     };
 }
 pub(crate) use select_messages;
+
+/// One step of a walk down a family of sessions: as `child`, the subagents
+/// of each session the walk `$walk` reached, by its `source` and
+/// `session_id`. Each step starts from the row it reached, as `CROSS JOIN`
+/// keeps it, and finds a session's subagents by their parent, as the `+`
+/// before their kind keeps it: left to choose, SQLite scans every subagent
+/// for each row instead.
+macro_rules! subagents_of {
+    ($walk:literal) => {
+        concat!(
+            "CROSS JOIN sessions AS child ON child.source = ",
+            $walk,
+            ".source AND child.parent_session_id = ",
+            $walk,
+            ".session_id AND +child.kind = 'subagent'"
+        )
+    };
+}
+use subagents_of;
 
 /// The index's file name in the data folder.
 pub const FILE_NAME: &str = "index.sqlite";
@@ -406,6 +425,9 @@ impl Index {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        // Reading a session uses more statements than the default room of
+        // 16: past it, each would be set up again for every session.
+        conn.set_prepared_statement_cache_capacity(64);
         migrations::migrate(&mut conn, now_ms())?;
         let folder = path.parent().map(Path::to_owned).unwrap_or_default();
         Ok(Self { conn, folder })
@@ -656,9 +678,7 @@ impl Index {
         let tx = self.conn.transaction()?;
         let row_id = upsert_session(&tx, read.session, SessionState::SourcePresent)?;
         if read.replace {
-            search::delete_text(&tx, row_id)?;
-            tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
-                .execute([row_id])?;
+            delete_messages(&tx, row_id)?;
         }
         insert_messages(&tx, row_id, read.messages)?;
         let file = FileStamp::of(read.file);
@@ -692,9 +712,7 @@ impl Index {
     pub fn record_archive_read(&mut self, read: &ArchiveRead<'_>) -> Result<(), DbError> {
         let tx = self.conn.transaction()?;
         upsert_session(&tx, read.session, SessionState::SourceDeleted)?;
-        search::delete_text(&tx, read.row_id)?;
-        tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
-            .execute([read.row_id])?;
+        delete_messages(&tx, read.row_id)?;
         insert_messages(&tx, read.row_id, read.messages)?;
         tx.prepare_cached(
             "UPDATE sessions SET unrecognised_count = ?2, malformed_count = ?3,
@@ -862,6 +880,15 @@ fn upsert_session(
             |row| row.get(0),
         )?;
     Ok(row_id)
+}
+
+/// Deletes the messages of the session at `row`, and their text from the
+/// search index, as they are about to be read again.
+fn delete_messages(conn: &Connection, row: i64) -> Result<(), DbError> {
+    search::delete_text(conn, row)?;
+    conn.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
+        .execute([row])?;
+    Ok(())
 }
 
 /// Inserts `messages` into a session's. Each keeps its order; content is

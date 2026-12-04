@@ -7,7 +7,8 @@ use std::fs;
 use super::*;
 use crate::reader::{claude, codex};
 use crate::test_support::{
-    Corpus, MAIN, PLAIN_ROLLOUT, SUBAGENTS, fixtures, run, snapshot, stores_at, temp_index,
+    CODEX_GRANDCHILD, CODEX_MAIN, CODEX_SUBAGENT, Corpus, MAIN, PLAIN_ROLLOUT, SUBAGENTS, fixtures,
+    run, snapshot, stores_at, temp_index,
 };
 
 fn indexed(index: &Index, source: &Source, id: &str) -> bool {
@@ -127,25 +128,22 @@ fn a_removed_session_whose_source_is_gone_cannot_be_restored() {
 
 #[test]
 fn a_removed_session_takes_its_subagents_own_subagents_and_restores_them_all() {
-    const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
-    const CHILD: &str = "c0de0000-0000-7000-8000-000000000002";
-    const GRANDCHILD: &str = "c0de0000-0000-7000-8000-000000000003";
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
     let removed = index
         .remove_session(&codex::SOURCE, CODEX_MAIN)
         .unwrap()
         .unwrap();
-    assert_eq!(removed, [CODEX_MAIN, CHILD, GRANDCHILD]);
+    assert_eq!(removed, [CODEX_MAIN, CODEX_SUBAGENT, CODEX_GRANDCHILD]);
     run(&mut index, &corpus.stores());
-    for id in [CODEX_MAIN, CHILD, GRANDCHILD] {
+    for id in [CODEX_MAIN, CODEX_SUBAGENT, CODEX_GRANDCHILD] {
         assert!(!indexed(&index, &codex::SOURCE, id), "{id} stays out");
     }
     assert_eq!(index.removed_sessions().unwrap().len(), 1);
 
     assert!(index.restore_session(&codex::SOURCE, CODEX_MAIN).unwrap());
     run(&mut index, &corpus.stores());
-    for id in [CODEX_MAIN, CHILD, GRANDCHILD] {
+    for id in [CODEX_MAIN, CODEX_SUBAGENT, CODEX_GRANDCHILD] {
         assert!(indexed(&index, &codex::SOURCE, id), "{id} is back");
     }
 }

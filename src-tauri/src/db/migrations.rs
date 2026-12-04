@@ -105,6 +105,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "search trigrams",
         sql: include_str!("schema/0018_search_trigrams.sql"),
     },
+    Migration {
+        version: 19,
+        name: "search text places",
+        sql: include_str!("schema/0019_search_text_places.sql"),
+    },
 ];
 
 /// The newest schema this build understands.
@@ -205,7 +210,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(migrate(&mut conn, 1_000).unwrap(), [18]);
+        assert_eq!(migrate(&mut conn, 1_000).unwrap(), [18, 19]);
         let found: Vec<i64> = conn
             .prepare(
                 "SELECT rowid FROM message_trigram WHERE message_trigram MATCH '\"SessionMeta\"'",

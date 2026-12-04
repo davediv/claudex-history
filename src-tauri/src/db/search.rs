@@ -9,17 +9,20 @@
 //! subagent's under the session that started it — and the groups ranked by
 //! their best hit, with a boost for recent sessions, or ordered newest
 //! first. A part's rowid says where it is, so a search ranks and groups
-//! every match from the index alone (NFR-02).
+//! every match from the index alone (NFR-02). While the last word is being
+//! typed, what was said is searched for pieces inside its words too, by a
+//! trigram index: `SessionMeta` inside `parseSessionMetaRecord` (D-100).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::find::{FindPart, searchable};
-use super::library::{ChipFilters, SESSION_COLUMNS, SessionFilter, with_chips};
+use super::library::{ChipFilters, SessionFilter, listed, with_chips};
 use super::tags::first_written;
-use super::{DbError, Index, SessionRow, from_text, now_ms, to_text};
+use super::{DbError, Index, SessionRow, from_text, now_ms, subagents_of, to_text};
 use crate::model::{Author, Message, MessageKind, Source};
 
 /// Whose words a part of a message holds, which decides whether a default
@@ -29,32 +32,17 @@ use crate::model::{Author, Message, MessageKind, Source};
 #[serde(rename_all = "camelCase")]
 pub enum SearchKind {
     /// What the person said.
-    Person,
+    Person = 0,
     /// What the agent said.
-    Agent,
+    Agent = 1,
     /// The agent's reasoning.
-    Thinking,
+    Thinking = 2,
     /// What the agent gave a tool: a command, an edit, a call's input.
-    ToolInput,
+    ToolInput = 3,
     /// What a tool returned.
-    ToolOutput,
+    ToolOutput = 4,
     /// Injected text, notes and summaries the transcript shows as context.
-    Context,
-}
-
-impl SearchKind {
-    /// The kinds a default search finds: what the person and the agent said.
-    pub const SAID: [Self; 2] = [Self::Person, Self::Agent];
-
-    /// The kinds a search finds with tools and thinking switched on (US-16):
-    /// commands, tool output and reasoning besides what was said.
-    pub const WITH_TOOLS: [Self; 5] = [
-        Self::Person,
-        Self::Agent,
-        Self::Thinking,
-        Self::ToolInput,
-        Self::ToolOutput,
-    ];
+    Context = 5,
 }
 
 /// How a search orders the sessions it found.
@@ -173,6 +161,8 @@ const ORDER_SHIFT: u32 = 4;
 /// No library comes near either; a part past them is not indexed.
 const SESSION_ROWS: i64 = 1 << (GROUP_SHIFT - SESSION_SHIFT);
 const ORDERS: u64 = 1 << (SESSION_SHIFT - ORDER_SHIFT);
+/// The bits of a rowid that hold its part's kind.
+const KIND_MASK: i64 = (1 << ORDER_SHIFT) - 1;
 
 impl SearchKind {
     /// Every kind, in the order of their codes in a rowid.
@@ -185,21 +175,18 @@ impl SearchKind {
         Self::Context,
     ];
 
-    /// Its code in a rowid.
+    /// Its code in a rowid, its discriminant: its place in
+    /// [`SearchKind::CODED`].
     fn code(self) -> i64 {
-        Self::CODED
-            .iter()
-            .position(|kind| *kind == self)
-            .unwrap_or(0) as i64
+        self as i64
     }
 
-    /// The group of kinds a search reads together: what was said, thinking
-    /// and tools, and context.
-    fn group(self) -> i64 {
+    /// The group of kinds a search reads together.
+    fn group(self) -> usize {
         match self {
-            Self::Person | Self::Agent => 0,
-            Self::Thinking | Self::ToolInput | Self::ToolOutput => 1,
-            Self::Context => 2,
+            Self::Person | Self::Agent => SAID,
+            Self::Thinking | Self::ToolInput | Self::ToolOutput => TOOLS,
+            Self::Context => CONTEXT,
         }
     }
 }
@@ -210,11 +197,20 @@ impl SearchKind {
 /// a word it is still typing are expanded over their text alone: what was
 /// said is a small part of all the text, most of it tool output.
 const TEXT_TABLES: [&str; 3] = ["message_text", "tool_text", "context_text"];
+/// The group of what the person and the agent said, which a default search
+/// reads.
+const SAID: usize = 0;
+/// The group of thinking, tool input and tool output, which a search reads
+/// with tools switched on (US-16).
+const TOOLS: usize = 1;
+/// The group of context.
+const CONTEXT: usize = 2;
 
 /// The trigram index of what the person and the agent said (D-100), which
 /// finds a piece inside a word: `SessionMeta` in `parseSessionMetaRecord`,
 /// 並び順 inside a sentence. It keeps no text of its own but reads that of
-/// `message_text`, at the same rowids (`schema/0018_search_trigrams.sql`).
+/// `message_text`, and its part, at the same rowids
+/// (`schema/0019_search_text_places.sql`).
 pub(super) const TRIGRAM_TABLE: &str = "message_trigram";
 /// How much a part found only as a piece inside a word counts against one
 /// found by its words, so the same text found as words ranks first.
@@ -229,16 +225,21 @@ const SNIPPET_CHARACTERS: u32 = 64;
 /// session at `session_row`; `None` past the room the layout has.
 fn text_row(session_row: i64, order: u64, kind: SearchKind) -> Option<i64> {
     ((0..SESSION_ROWS).contains(&session_row) && order < ORDERS).then(|| {
-        kind.group() << GROUP_SHIFT
+        (kind.group() as i64) << GROUP_SHIFT
             | session_row << SESSION_SHIFT
             | (order as i64) << ORDER_SHIFT
             | kind.code()
     })
 }
 
+/// The group of kinds the part at `rowid` is in.
+fn group_of(rowid: i64) -> usize {
+    (rowid >> GROUP_SHIFT) as usize % TEXT_TABLES.len()
+}
+
 /// The table the part at `rowid` is kept in.
 fn table_of(rowid: i64) -> &'static str {
-    TEXT_TABLES[(rowid >> GROUP_SHIFT) as usize % TEXT_TABLES.len()]
+    TEXT_TABLES[group_of(rowid)]
 }
 
 /// The row of the session the part at `rowid` is in.
@@ -253,7 +254,7 @@ fn order_of(rowid: i64) -> u64 {
 
 /// Whose words the part at `rowid` holds.
 fn kind_at(rowid: i64) -> SearchKind {
-    SearchKind::CODED[(rowid & 15) as usize % SearchKind::CODED.len()]
+    SearchKind::CODED[(rowid & KIND_MASK) as usize % SearchKind::CODED.len()]
 }
 
 /// Adds the text of each part of `messages`, in the session at
@@ -284,36 +285,35 @@ pub(super) fn index_texts(
         }
     }
     parts.sort_by_key(|(row, ..)| *row);
-    for (row, text, part) in parts {
-        let table = table_of(row);
+    let insert = |table: &str| {
         conn.prepare_cached(&format!(
             "INSERT INTO {table} (rowid, text, part) VALUES (?1, ?2, ?3)"
-        ))?
-        .execute(params![row, text, to_text(&part)])?;
-        // What was said is found by pieces inside its words too.
-        if table == TEXT_TABLES[0] {
-            conn.prepare_cached(&format!(
-                "INSERT INTO {TRIGRAM_TABLE} (rowid, text) VALUES (?1, ?2)"
-            ))?
-            .execute(params![row, text])?;
+        ))
+    };
+    let mut inserts = TEXT_TABLES
+        .iter()
+        .map(|table| insert(table))
+        .collect::<Result<Vec<_>, _>>()?;
+    // What was said is found by pieces inside its words too.
+    let mut trigram_insert = insert(TRIGRAM_TABLE)?;
+    for (row, text, part) in parts {
+        let group = group_of(row);
+        let part = to_text(&part);
+        inserts[group].execute(params![row, text, part])?;
+        if group == SAID {
+            trigram_insert.execute(params![row, text, part])?;
         }
     }
     Ok(())
 }
 
 /// Deletes the text of every part of the session at `session_row` from the
-/// full-text tables, as its messages are about to be read again. A deleted
-/// session's goes by the trigger `session_text_goes`, which does the same.
+/// full-text tables, as its messages are about to be read again: by the
+/// view `session_text`, whose trigger a deleted session's uses too
+/// (`schema/0019_search_text_places.sql`).
 pub(super) fn delete_text(conn: &Connection, session_row: i64) -> Result<(), DbError> {
-    // The trigram index reads the text it removes, so it goes first.
-    let tables = std::iter::once((0, TRIGRAM_TABLE)).chain((0_i64..).zip(TEXT_TABLES));
-    for (group, table) in tables {
-        let start = group << GROUP_SHIFT | session_row << SESSION_SHIFT;
-        conn.prepare_cached(&format!(
-            "DELETE FROM {table} WHERE rowid >= ?1 AND rowid < ?2"
-        ))?
-        .execute(params![start, start + (1 << SESSION_SHIFT)])?;
-    }
+    conn.prepare_cached("INSERT INTO session_text (session_row) VALUES (?1)")?
+        .execute([session_row])?;
     Ok(())
 }
 
@@ -334,14 +334,6 @@ fn kind_of(message: &Message, part: FindPart) -> Option<SearchKind> {
     })
 }
 
-/// `text`, as typed, as a full-text query (D-81, D-100): each word must
-/// match, a quoted phrase matches exactly, and the last word, or a phrase
-/// left open, matches as a prefix while it is being typed. `None` when it
-/// holds nothing to search for.
-pub fn fts_query(text: &str) -> Option<String> {
-    rendered(&terms(text))
-}
-
 /// One term of a query: words that must match in a row, the last of them as
 /// a prefix while it is still being typed.
 struct Term<'a> {
@@ -349,7 +341,7 @@ struct Term<'a> {
     prefix: bool,
 }
 
-/// The terms of `text`, as typed: those that hold a letter or digit to match.
+/// The terms of `text`, as typed.
 fn terms(text: &str) -> Vec<Term<'_>> {
     let mut terms = Vec::new();
     let mut rest = text;
@@ -389,7 +381,6 @@ fn terms(text: &str) -> Vec<Term<'_>> {
             prefix: rest.is_empty(),
         });
     }
-    terms.retain(|term| term.words.chars().any(char::is_alphanumeric));
     terms
 }
 
@@ -399,29 +390,42 @@ fn rendered(terms: &[Term<'_>]) -> Option<String> {
     let phrases: Vec<String> = terms
         .iter()
         .map(|term| {
-            let quoted = format!("\"{}\"", term.words.trim().replace('"', "\"\""));
-            if term.prefix { quoted + "*" } else { quoted }
+            let phrase = quoted(term.words);
+            if term.prefix { phrase + "*" } else { phrase }
         })
         .collect();
     (!phrases.is_empty()).then(|| phrases.join(" "))
 }
 
-/// What a search looks for in `text`: its full-text query, and whether it
-/// was left with nothing to search for by a last word of one letter or
-/// digit still being typed (PRD §3.4). Such a word is left out until a
-/// second character follows it: as a prefix it would match nearly every
-/// word in the index, below its prefixes of two and three characters, and
-/// make the person wait for it.
-fn searched(text: &str) -> (Option<String>, bool) {
-    let (terms, shortened) = searched_terms(text);
-    let query = rendered(&terms);
-    let too_short = shortened && query.is_none();
-    (query, too_short)
+/// `words` as one full-text phrase, matched exactly.
+pub fn quoted(words: &str) -> String {
+    format!("\"{}\"", words.trim().replace('"', "\"\""))
 }
 
-/// The terms a search looks for in `text`, and whether a last word of one
-/// letter or digit still being typed was left out ([`searched`]).
-fn searched_terms(text: &str) -> (Vec<Term<'_>>, bool) {
+/// What a search looks for in a query, as typed (D-81, D-100, PRD §3.4).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Searched {
+    /// Its words as a full-text query: each word must match, a quoted
+    /// phrase matches exactly, and the last word, or a phrase left open,
+    /// matches as a prefix while it is being typed. `None` when it holds
+    /// nothing to search for.
+    pub words: Option<String>,
+    /// Its terms as pieces to find anywhere in what was said, inside a word
+    /// too. Only while the last word is being typed, as its prefix is: a
+    /// query finished with a space or a closing quote matches whole words.
+    /// `None` too when a term has fewer than three characters, which no
+    /// trigram holds: such a query keeps word-and-prefix matching alone.
+    pub pieces: Option<String>,
+    /// Whether it was left with nothing to search for by a last word of one
+    /// letter or digit still being typed. Such a word is left out until a
+    /// second character follows it: as a prefix it would match nearly every
+    /// word in the index, below its prefixes of two and three characters,
+    /// and make the person wait for it.
+    pub too_short: bool,
+}
+
+/// What a search looks for in `text`, as typed.
+pub fn searched(text: &str) -> Searched {
     let mut terms = terms(text);
     let mut shortened = false;
     if let Some(last) = terms.last_mut().filter(|term| term.prefix) {
@@ -441,30 +445,25 @@ fn searched_terms(text: &str) -> (Vec<Term<'_>>, bool) {
             shortened = true;
         }
     }
+    // Only terms that hold a letter or digit match anything.
     terms.retain(|term| term.words.chars().any(char::is_alphanumeric));
-    (terms, shortened)
+    let words = rendered(&terms);
+    Searched {
+        too_short: shortened && words.is_none(),
+        pieces: trigrams(&terms),
+        words,
+    }
 }
 
-/// The trigram index's query for `text`: each term as a piece to find
-/// anywhere, inside a word too. Only while the last word is still being
-/// typed, as its prefix is: a query finished with a space or a closing
-/// quote matches whole words. `None` too when a term has fewer than three
-/// characters, which no trigram holds: such a query keeps word-and-prefix
-/// matching alone (D-100).
-fn trigrams(text: &str) -> Option<String> {
-    let (terms, _) = searched_terms(text);
-    if !terms.last().is_some_and(|term| term.prefix) {
+/// [`Searched::pieces`] for `terms`.
+fn trigrams(terms: &[Term<'_>]) -> Option<String> {
+    if !terms.last()?.prefix {
         return None;
     }
-    let pieces: Option<Vec<String>> = terms
+    terms
         .iter()
-        .map(|term| {
-            let piece = term.words.trim();
-            (piece.chars().count() >= 3).then(|| format!("\"{}\"", piece.replace('"', "\"\"")))
-        })
-        .collect();
-    pieces
-        .filter(|pieces| !pieces.is_empty())
+        .map(|term| (term.words.trim().chars().count() >= 3).then(|| quoted(term.words)))
+        .collect::<Option<Vec<_>>>()
         .map(|pieces| pieces.join(" "))
 }
 
@@ -492,7 +491,7 @@ fn whole_words(snippet: &str) -> String {
 }
 
 /// A snippet as the index marked it, in runs.
-fn pieces(snippet: &str) -> Vec<SnippetPiece> {
+fn snippet_runs(snippet: &str) -> Vec<SnippetPiece> {
     let mut pieces = Vec::new();
     let mut matched = false;
     let mut current = String::new();
@@ -518,67 +517,34 @@ fn pieces(snippet: &str) -> Vec<SnippetPiece> {
     pieces
 }
 
-/// The tables the parts of `kinds` are kept in, and the kinds' codes as
-/// bits: a search reads only the groups it needs.
-fn scope(kinds: &[SearchKind]) -> (Vec<&'static str>, i64) {
-    let mut groups: Vec<usize> = kinds.iter().map(|kind| kind.group() as usize).collect();
-    groups.sort_unstable();
-    groups.dedup();
-    let codes = kinds.iter().fold(0, |codes, kind| codes | 1 << kind.code());
-    (
-        groups.into_iter().map(|group| TEXT_TABLES[group]).collect(),
-        codes,
-    )
-}
-
-/// The parts of `table` the full-text query `?1` matches whose kinds' codes
-/// are bits of `?2`, as `columns`.
-fn matching(table: &str, columns: &str) -> String {
-    format!(
-        "SELECT {columns} FROM {table}
-        WHERE {table} MATCH ?1 AND (?2 >> ({table}.rowid & 15)) & 1"
-    )
-}
-
-/// How many parts of `table` match, counting no further than `?3`: whether
-/// a search can rank every one. Counting reads only the index's lists of
-/// rows.
+/// How many parts of `table` the full-text query `?1` matches, counting no
+/// further than `?2`: whether a search can rank every one. Counting reads
+/// only the index's lists of rows.
 fn count_query(table: &str) -> String {
-    format!(
-        "SELECT count(*) FROM ({} LIMIT ?3)",
-        matching(table, &format!("{table}.rowid"))
-    )
+    format!("SELECT count(*) FROM (SELECT rowid FROM {table} WHERE {table} MATCH ?1 LIMIT ?2)")
 }
 
-/// Every matching part of `table` with its rank, lower is better; with a
-/// list of session rows `?3`, those in these sessions only, ranked alone.
+/// Every part of `table` the full-text query `?1` matches from the rowid
+/// `?2` to before `?3`, with its rank, lower is better; with a list of
+/// session rows `?4`, those in these sessions only, ranked alone. The index
+/// skips the rows outside the rowids.
 fn rank_query(table: &str) -> String {
     format!(
-        "{} AND (?3 IS NULL OR ({table}.rowid >> {SESSION_SHIFT}) & {} IN
-            (SELECT value FROM json_each(?3)))",
-        matching(table, &format!("{table}.rowid, bm25({table})")),
+        "SELECT {table}.rowid, bm25({table}) FROM {table}
+        WHERE {table} MATCH ?1 AND {table}.rowid >= ?2 AND {table}.rowid < ?3
+            AND (?4 IS NULL OR ({table}.rowid >> {SESSION_SHIFT}) & {} IN
+                (SELECT value FROM json_each(?4)))",
         SESSION_ROWS - 1
     )
 }
 
-/// The part and snippet of each part of `table` at a rowid `?4` lists, all
-/// between `?2` and `?3`. The list is read as a filter, so the query is set
-/// up once rather than for each part. The trigram index keeps no part: it
-/// is the word index's, at the same rowid.
-fn snippets_query(table: &str) -> String {
-    let (part, tokens) = if table == TRIGRAM_TABLE {
-        (
-            format!(
-                "(SELECT part FROM {} WHERE rowid = {table}.rowid)",
-                TEXT_TABLES[0]
-            ),
-            SNIPPET_CHARACTERS,
-        )
-    } else {
-        (format!("{table}.part"), SNIPPET_WORDS)
-    };
+/// The part and snippet, of `tokens` tokens, of each part of `table` the
+/// full-text query `?1` matches at a rowid `?4` lists, all between `?2` and
+/// `?3`. The list is read as a filter, so the query is set up once rather
+/// than for each part.
+fn snippets_query(table: &str, tokens: u32) -> String {
     format!(
-        "SELECT {table}.rowid, {part},
+        "SELECT {table}.rowid, {table}.part,
             snippet({table}, 0, char(2), char(3), '…', {tokens})
         FROM {table}
         WHERE {table} MATCH ?1 AND {table}.rowid >= ?2 AND {table}.rowid <= ?3
@@ -586,19 +552,16 @@ fn snippets_query(table: &str) -> String {
     )
 }
 
-/// Each step of a walk up or down a family of sessions starts from the row
-/// it reached, as `CROSS JOIN` keeps it, and finds a session's subagents by
-/// their parent, as the `+` before their kind keeps it: left to choose,
-/// SQLite scans every subagent for each row instead.
-///
-/// The session each session row `?1` lists is listed under — its own, or
+/// The session each session row `?2` lists is listed under — its own, or
 /// the one that started it, however deeply nested (D-80) — when the filter
-/// `?2` lists that session and it holds every chip (`?3` on): the row, its
-/// own id, and the listed session's row, source, id and last activity.
+/// `?1` lists that session and it holds every chip (`?3` on): the row, its
+/// own id, and the listed session's row, source, id and last activity. Each
+/// step up starts from the row it reached, as a step down does
+/// (`subagents_of!`).
 fn listed_query() -> String {
     format!(
         "WITH RECURSIVE up (own, at) AS (
-            SELECT value, value FROM json_each(?1)
+            SELECT value, value FROM json_each(?2)
             UNION
             SELECT up.own, parent.id FROM up
             CROSS JOIN sessions AS child ON child.id = up.at AND child.kind = 'subagent'
@@ -608,40 +571,40 @@ fn listed_query() -> String {
         SELECT up.own, own.session_id, sessions.id, sessions.source, sessions.session_id,
             sessions.last_active
         FROM up
-        JOIN sessions ON sessions.id = up.at AND sessions.kind <> 'subagent'
+        JOIN sessions ON sessions.id = up.at
         JOIN sessions AS own ON own.id = up.own
         LEFT JOIN projects ON projects.id = sessions.project_id
-        WHERE (?2 IS NULL OR sessions.kind = ?2) AND {}",
-        ChipFilters::conditions(&SESSION_COLUMNS, 3)
+        WHERE {} AND {}",
+        listed!(),
+        ChipFilters::conditions(3)
     )
 }
 
 /// The `?2` most recently active sessions the filter `?1` lists that hold
 /// every chip (`?3` on), newest first, each with the sessions its matches
-/// may be in — its own and its subagents', however deeply nested — and how
-/// many messages each of those holds.
+/// may be in — its own and its subagents', however deeply nested: the
+/// listed session's place, and each session's row and how many messages it
+/// holds.
 fn recent_query() -> String {
     format!(
-        "WITH RECURSIVE listed (id, at) AS (
-            SELECT sessions.id, row_number() OVER (
-                ORDER BY sessions.last_active DESC, sessions.id)
+        "WITH RECURSIVE listed (at, id, source, session_id, messages) AS (
+            SELECT row_number() OVER (ORDER BY sessions.last_active DESC, sessions.id),
+                sessions.id, sessions.source, sessions.session_id, sessions.next_order
             FROM sessions LEFT JOIN projects ON projects.id = sessions.project_id
-            WHERE sessions.kind <> 'subagent' AND (?1 IS NULL OR sessions.kind = ?1) AND {}
+            WHERE {} AND {}
             ORDER BY sessions.last_active DESC, sessions.id
             LIMIT ?2
         ),
-        family (listed, at, own) AS (
-            SELECT id, at, id FROM listed
+        family (at, id, source, session_id, messages) AS (
+            SELECT * FROM listed
             UNION
-            SELECT family.listed, family.at, child.id FROM family
-            CROSS JOIN sessions AS parent ON parent.id = family.own
-            CROSS JOIN sessions AS child ON child.source = parent.source
-                AND child.parent_session_id = parent.session_id AND +child.kind = 'subagent'
+            SELECT family.at, child.id, child.source, child.session_id, child.next_order
+            FROM family {}
         )
-        SELECT family.listed, family.own, sessions.next_order
-        FROM family JOIN sessions ON sessions.id = family.own
-        ORDER BY family.at",
-        ChipFilters::conditions(&SESSION_COLUMNS, 3)
+        SELECT at, id, messages FROM family ORDER BY at",
+        listed!(),
+        ChipFilters::conditions(3),
+        subagents_of!("family")
     )
 }
 
@@ -649,7 +612,8 @@ fn recent_query() -> String {
 /// at most: more than it lists, as some hold no match.
 const RECENT_SESSIONS: u32 = 1_000;
 
-/// The matches a search ranked in one session, its own or a subagent's.
+/// The matches a search ranked in one session, its own or a subagent's, or
+/// gathered for the session the library lists.
 #[derive(Default)]
 struct Matched {
     count: u32,
@@ -660,6 +624,19 @@ struct Matched {
 impl Matched {
     fn add(&mut self, rank: f64, rowid: i64) {
         self.count += 1;
+        self.keep(rank, rowid);
+    }
+
+    /// Adds the matches of a session listed under this one.
+    fn merge(&mut self, other: &Self) {
+        self.count += other.count;
+        for &(rank, rowid) in &other.best {
+            self.keep(rank, rowid);
+        }
+    }
+
+    /// Keeps the match at `rowid` among the best, when it is one of them.
+    fn keep(&mut self, rank: f64, rowid: i64) {
         let at = self
             .best
             .partition_point(|&(other, row)| (other, row) <= (rank, rowid));
@@ -675,23 +652,69 @@ struct Group {
     source: Source,
     id: String,
     last_active: Option<i64>,
-    hit_count: u32,
-    /// Its best matches, as rank, rowid and the row of the session they
-    /// are in, best first.
-    best: Vec<(f64, i64, i64)>,
+    found: Matched,
 }
-
-/// Each matching session's own id, and whether it is a subagent of the
-/// session it is listed under, by row.
-type OwnIds = HashMap<i64, (String, bool)>;
 
 impl Group {
     /// Its best match's score, higher is better.
     fn score(&self) -> f64 {
-        self.best
+        self.found
+            .best
             .first()
-            .map_or(f64::NEG_INFINITY, |&(rank, ..)| -rank)
+            .map_or(f64::NEG_INFINITY, |&(rank, _)| -rank)
     }
+}
+
+/// The sessions a search ranks when more parts match than it can: their
+/// rows, as a JSON list, and the lowest and highest of them.
+struct Recent {
+    rows: String,
+    first: i64,
+    last: i64,
+}
+
+impl Recent {
+    fn of(rows: &[i64]) -> Result<Self, DbError> {
+        Ok(Self {
+            rows: serde_json::to_string(rows)?,
+            first: rows.iter().min().copied().unwrap_or(0),
+            last: rows.iter().max().copied().unwrap_or(-1),
+        })
+    }
+}
+
+/// The first [`MAX_GROUPS`] of `groups` in `order`: by their best match,
+/// boosted the more recently the session was active, as of `now`; or newest
+/// first.
+fn in_order(groups: Vec<Group>, order: SearchOrder, now: i64) -> Vec<Group> {
+    let boost = |group: &Group| {
+        let age_days = group.last_active.map_or(f64::INFINITY, |time| {
+            (now - time).max(0) as f64 / 86_400_000.0
+        });
+        group.score() * (1.0 + 0.5 * (-age_days / RECENCY_DAYS).exp())
+    };
+    // Ties go to the best match, then the newest session.
+    let tie = |a: &Group, b: &Group| {
+        b.score()
+            .total_cmp(&a.score())
+            .then_with(|| b.last_active.cmp(&a.last_active))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.source.id().cmp(b.source.id()))
+    };
+    let compare = |(a_boost, a): &(f64, Group), (b_boost, b): &(f64, Group)| match order {
+        SearchOrder::Relevance => b_boost.total_cmp(a_boost).then_with(|| tie(a, b)),
+        SearchOrder::Newest => b.last_active.cmp(&a.last_active).then_with(|| tie(a, b)),
+    };
+    let mut ordered: Vec<(f64, Group)> = groups
+        .into_iter()
+        .map(|group| (boost(&group), group))
+        .collect();
+    if ordered.len() > MAX_GROUPS {
+        ordered.select_nth_unstable_by(MAX_GROUPS, compare);
+        ordered.truncate(MAX_GROUPS);
+    }
+    ordered.sort_by(compare);
+    ordered.into_iter().map(|(_, group)| group).collect()
 }
 
 impl Index {
@@ -700,187 +723,69 @@ impl Index {
     /// includes tools — grouped by the session the library lists (US-14,
     /// US-16).
     pub fn search(&self, query: &SearchQuery) -> Result<SearchResults, DbError> {
-        let kinds: &[SearchKind] = if query.include_tools {
-            &SearchKind::WITH_TOOLS
+        let groups: &[usize] = if query.include_tools {
+            &[SAID, TOOLS]
         } else {
-            &SearchKind::SAID
+            &[SAID]
         };
-        self.search_kinds(query, kinds)
+        self.search_groups(query, groups, RANKED)
     }
 
-    /// The parts of messages of the `kinds` given that `query` matches,
-    /// grouped by the session the library lists (NFR-02). Every match is
-    /// ranked, and grouped, from the index alone: a part's rowid says its
-    /// session, message and kind. When more parts match than a search
-    /// ranks, those in the most recently active sessions are ranked, and
-    /// more is said to match. Snippets are made for the hits listed only.
-    fn search_kinds(
+    /// The parts of messages in the groups of kinds `groups`, in order, that
+    /// `query` matches, grouped by the session the library lists, ranking at
+    /// most about `ranked` of them (NFR-02). Every match is ranked, and
+    /// grouped, from the index alone: a part's rowid says its session,
+    /// message and kind. When more parts match than a search ranks, those in
+    /// the most recently active sessions are ranked, and more is said to
+    /// match. Snippets are made for the hits listed only.
+    fn search_groups(
         &self,
         query: &SearchQuery,
-        kinds: &[SearchKind],
-    ) -> Result<SearchResults, DbError> {
-        self.search_ranking(query, kinds, RANKED)
-    }
-
-    /// [`Index::search_kinds`], ranking at most about `ranked` parts.
-    fn search_ranking(
-        &self,
-        query: &SearchQuery,
-        kinds: &[SearchKind],
+        groups: &[usize],
         ranked: u32,
     ) -> Result<SearchResults, DbError> {
-        let (fts, too_short) = searched(&query.text);
-        let Some(fts) = fts else {
+        let typed = searched(&query.text);
+        let Some(words) = typed.words else {
             return Ok(SearchResults {
                 groups: Vec::new(),
                 more: false,
-                too_short,
+                too_short: typed.too_short,
             });
         };
-        let (tables, codes) = scope(kinds);
+        let pieces = typed.pieces.filter(|_| groups.contains(&SAID));
         let filter = query.filter.kind();
         let chipped = query.chips.params()?;
-        // Each table read, with its query: what was said is searched for
-        // pieces inside its words too, when the query's terms are long
-        // enough.
-        let mut sources: Vec<(&str, String)> =
-            tables.iter().map(|table| (*table, fts.clone())).collect();
-        if let Some(pieces) =
-            trigrams(&query.text).filter(|_| tables.first() == Some(&TEXT_TABLES[0]))
-        {
-            sources.insert(1, (TRIGRAM_TABLE, pieces));
-        }
 
-        // Counted no further than past what a search ranks, what was said
-        // first: past it, the tables after are not counted. A part found as
-        // a piece is mostly found as words too, so what was said counts as
-        // the larger of the two.
-        let (mut count, mut said_past) = (0, false);
-        for (table, text) in &sources {
-            if count > ranked {
-                break;
-            }
-            let pieces = *table == TRIGRAM_TABLE;
-            let limit = if pieces {
-                ranked + 1
-            } else {
-                ranked + 1 - count
-            };
-            let counted = |text: &str| -> Result<u32, DbError> {
-                Ok(self
-                    .conn
-                    .prepare_cached(&count_query(table))?
-                    .query_row(params![text, codes, limit], |row| row.get(0))?)
-            };
-            // A word still being typed is counted first as typed, which
-            // needs no expanding into every word it begins: past the limit
-            // as typed, it is past it as a prefix.
-            let mut found = text.strip_suffix('*').map_or(Ok(0), counted)?;
-            if found < limit {
-                found = counted(text)?;
-            }
-            count = if pieces {
-                count.max(found)
-            } else {
-                count + found
-            };
-            said_past |= *table == TEXT_TABLES[0] && found > ranked;
-        }
-        // When the words alone match more of what was said than a search
-        // ranks, as a common word does, pieces inside words are not searched:
-        // they are mostly the same parts, and the rest is noise, "the" inside
-        // "other".
-        if said_past {
-            sources.retain(|(table, _)| *table != TRIGRAM_TABLE);
-        }
+        let (count, pieces) = self.count_groups(groups, &words, pieces, ranked)?;
         let (recent, all_listed) = if count > ranked {
-            let (owns, all) = self.recent_sessions(filter, &chipped, ranked)?;
-            (Some(serde_json::to_string(&owns)?), all)
+            let (recent, all) = self.recent_sessions(filter, &chipped, ranked)?;
+            (Some(recent), all)
         } else {
             (None, true)
         };
-        let mut matched: HashMap<i64, Matched> = HashMap::new();
-        // The parts of what was said found by their words, and those found
-        // only as pieces inside words.
-        let (mut as_words, mut as_pieces) = (HashSet::new(), HashSet::new());
-        for (table, text) in &sources {
-            let ranks: Vec<(i64, f64)> = self
-                .conn
-                .prepare_cached(&rank_query(table))?
-                .query_map(params![text, codes, recent], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            // Each table ranks against its own text, a tool's output against
-            // all tool output: its best match counts as -1, so the tables'
-            // ranks compare, and ties go to what was said, whose rowids are
-            // lowest. A piece counts less than words.
-            let best = ranks
-                .iter()
-                .map(|&(_, rank)| rank)
-                .fold(-f64::MIN_POSITIVE, f64::min);
-            let weight = if *table == TRIGRAM_TABLE {
-                PIECE_WEIGHT
-            } else {
-                1.0
-            };
-            for (rowid, rank) in ranks {
-                if *table == TEXT_TABLES[0] {
-                    as_words.insert(rowid);
-                } else if *table == TRIGRAM_TABLE {
-                    // A part found by its words too is listed once, as words.
-                    if as_words.contains(&rowid) {
-                        continue;
-                    }
-                    as_pieces.insert(rowid);
-                }
-                matched
-                    .entry(session_of(rowid))
-                    .or_default()
-                    .add(weight * rank / -best, rowid);
-            }
-        }
-
-        let (mut groups, own_ids) = self.listed_groups(matched, filter, &chipped)?;
-        let now = now_ms();
-        let boost = |group: &Group| {
-            let age_days = group.last_active.map_or(f64::INFINITY, |time| {
-                (now - time).max(0) as f64 / 86_400_000.0
-            });
-            group.score() * (1.0 + 0.5 * (-age_days / RECENCY_DAYS).exp())
-        };
-        // Best match first, then the order asked for: ties keep it.
-        groups.sort_by(|a, b| {
-            b.score()
-                .total_cmp(&a.score())
-                .then_with(|| b.last_active.cmp(&a.last_active))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        match query.order {
-            SearchOrder::Relevance => groups.sort_by(|a, b| boost(b).total_cmp(&boost(a))),
-            SearchOrder::Newest => {
-                groups.sort_by_key(|group| std::cmp::Reverse(group.last_active));
-            }
-        }
+        let (matched, piece_only) =
+            self.matches(groups, &words, pieces.as_deref(), recent.as_ref())?;
+        let (listed, own_ids) = self.listed_groups(matched, filter, &chipped)?;
         // Sessions past those ranked may match too.
-        let more = groups.len() > MAX_GROUPS || !all_listed;
-        groups.truncate(MAX_GROUPS);
+        let more = listed.len() > MAX_GROUPS || !all_listed;
+        let listed = in_order(listed, query.order, now_ms());
+        let mut snippets = self.hit_snippets(&listed, &words, pieces.as_deref(), &piece_only)?;
 
-        let mut snippets = self.snippets(&sources, &groups, &as_pieces)?;
-        let mut found = Vec::with_capacity(groups.len());
-        for group in groups {
+        let mut found = Vec::with_capacity(listed.len());
+        for group in listed {
             let Some(session) = self.listed_row(&group.source, &group.id)? else {
                 continue;
             };
             let hits = group
+                .found
                 .best
                 .iter()
-                .filter_map(|&(_, rowid, own)| {
+                .filter_map(|&(_, rowid)| {
                     let (part, snippet) = snippets.remove(&rowid)?;
-                    let (session_id, in_subagent) = own_ids.get(&own)?.clone();
+                    let session_id = own_ids.get(&session_of(rowid))?.clone();
                     Some(SearchHit {
+                        in_subagent: session_id != group.id,
                         session_id,
-                        in_subagent,
                         order: order_of(rowid),
                         part,
                         kind: kind_at(rowid),
@@ -891,7 +796,7 @@ impl Index {
             found.push(SearchGroup {
                 session,
                 hits,
-                hit_count: group.hit_count,
+                hit_count: group.found.count,
             });
         }
         Ok(SearchResults {
@@ -901,126 +806,253 @@ impl Index {
         })
     }
 
-    /// The session rows a search ranks when more parts match than it can:
-    /// those of the most recently active sessions `filter` lists that hold
-    /// every chip, with their subagents, until about `ranked` messages are
-    /// in them. Also whether that is every session listed.
+    /// How many parts in `groups` the full-text query `words` matches,
+    /// counting no further than past `ranked`, what was said first: past
+    /// it, the tables after are not counted. Also `pieces`, the query for
+    /// pieces inside the words of what was said, unless its words alone
+    /// match more of it than a search ranks, as a common word does: they
+    /// are mostly the same parts, and the rest is noise, "the" inside
+    /// "other". Otherwise what was said counts as the larger of the two.
+    fn count_groups(
+        &self,
+        groups: &[usize],
+        words: &str,
+        mut pieces: Option<String>,
+        ranked: u32,
+    ) -> Result<(u32, Option<String>), DbError> {
+        let mut count = 0;
+        for &group in groups {
+            if count > ranked {
+                break;
+            }
+            count += self.count_matches(TEXT_TABLES[group], words, ranked + 1 - count)?;
+            if group == SAID {
+                pieces = pieces.filter(|_| count <= ranked);
+                if let Some(pieces) = &pieces {
+                    count = count.max(self.count_matches(TRIGRAM_TABLE, pieces, ranked + 1)?);
+                }
+            }
+        }
+        Ok((count, pieces))
+    }
+
+    /// Each part in `groups` the full-text query `words` matches, and each
+    /// part of what was said `pieces` matches as pieces inside its words,
+    /// ranked and gathered by the session it is in; with `recent`, in these
+    /// sessions only. Also the parts found only as pieces: a part found by
+    /// its words too is listed once, as words, and one found only as a
+    /// piece counts less.
+    fn matches(
+        &self,
+        groups: &[usize],
+        words: &str,
+        pieces: Option<&str>,
+        recent: Option<&Recent>,
+    ) -> Result<(HashMap<i64, Matched>, HashSet<i64>), DbError> {
+        let mut matched: HashMap<i64, Matched> = HashMap::new();
+        let mut as_words = HashSet::new();
+        for &group in groups {
+            for (rowid, score) in self.ranked(TEXT_TABLES[group], group, words, recent)? {
+                if group == SAID && pieces.is_some() {
+                    as_words.insert(rowid);
+                }
+                matched
+                    .entry(session_of(rowid))
+                    .or_default()
+                    .add(score, rowid);
+            }
+        }
+        let mut piece_only = HashSet::new();
+        if let Some(pieces) = pieces {
+            for (rowid, score) in self.ranked(TRIGRAM_TABLE, SAID, pieces, recent)? {
+                if !as_words.contains(&rowid) {
+                    piece_only.insert(rowid);
+                    matched
+                        .entry(session_of(rowid))
+                        .or_default()
+                        .add(PIECE_WEIGHT * score, rowid);
+                }
+            }
+        }
+        Ok((matched, piece_only))
+    }
+
+    /// The part and snippet of each hit the sessions `listed` show, by
+    /// rowid: around the words `words` matched, or, for a hit in
+    /// `piece_only`, the piece `pieces` matched, in the trigram index's
+    /// snippet, cut by characters, without the pieces of words at its ends.
+    fn hit_snippets(
+        &self,
+        listed: &[Group],
+        words: &str,
+        pieces: Option<&str>,
+        piece_only: &HashSet<i64>,
+    ) -> Result<HashMap<i64, (FindPart, Vec<SnippetPiece>)>, DbError> {
+        let mut by_table: HashMap<&str, Vec<i64>> = HashMap::new();
+        let mut as_pieces = Vec::new();
+        for &(_, rowid) in listed.iter().flat_map(|group| &group.found.best) {
+            if piece_only.contains(&rowid) {
+                as_pieces.push(rowid);
+            } else {
+                by_table.entry(table_of(rowid)).or_default().push(rowid);
+            }
+        }
+        let mut snippets = HashMap::new();
+        for (table, rows) in &by_table {
+            for (rowid, part, snippet) in self.snippets(table, words, SNIPPET_WORDS, rows)? {
+                snippets.insert(rowid, (part, snippet_runs(&snippet)));
+            }
+        }
+        if let Some(pieces) = pieces {
+            let cut = self.snippets(TRIGRAM_TABLE, pieces, SNIPPET_CHARACTERS, &as_pieces)?;
+            for (rowid, part, snippet) in cut {
+                snippets.insert(rowid, (part, snippet_runs(&whole_words(&snippet))));
+            }
+        }
+        Ok(snippets)
+    }
+
+    /// How many parts of `table` the full-text query `fts` matches, counting
+    /// no further than `limit`. A word still being typed is counted first as
+    /// typed, which needs no expanding into every word it begins: past the
+    /// limit as typed, it is past it as a prefix.
+    fn count_matches(&self, table: &str, fts: &str, limit: u32) -> Result<u32, DbError> {
+        let mut statement = self.conn.prepare_cached(&count_query(table))?;
+        let mut count = |fts: &str| statement.query_row(params![fts, limit], |row| row.get(0));
+        if let Some(typed) = fts.strip_suffix('*') {
+            let found = count(typed)?;
+            if found >= limit {
+                return Ok(found);
+            }
+        }
+        Ok(count(fts)?)
+    }
+
+    /// Each part of `table`, which keeps the parts of `group`, that the
+    /// full-text query `fts` matches, with its score: its rank against the
+    /// table's best match, which counts as -1, so the tables' ranks compare —
+    /// a tool's output ranks against all tool output — and ties go to what
+    /// was said, whose rowids are lowest. With `recent`, those in these
+    /// sessions only.
+    fn ranked(
+        &self,
+        table: &str,
+        group: usize,
+        fts: &str,
+        recent: Option<&Recent>,
+    ) -> Result<Vec<(i64, f64)>, DbError> {
+        let base = (group as i64) << GROUP_SHIFT;
+        let (first, end) =
+            recent.map_or((0, SESSION_ROWS), |recent| (recent.first, recent.last + 1));
+        let ranks: Vec<(i64, f64)> = self
+            .conn
+            .prepare_cached(&rank_query(table))?
+            .query_map(
+                params![
+                    fts,
+                    base + (first << SESSION_SHIFT),
+                    base + (end << SESSION_SHIFT),
+                    recent.map(|recent| recent.rows.as_str())
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let best = ranks
+            .iter()
+            .map(|&(_, rank)| rank)
+            .fold(-f64::MIN_POSITIVE, f64::min);
+        Ok(ranks
+            .into_iter()
+            .map(|(rowid, rank)| (rowid, rank / -best))
+            .collect())
+    }
+
+    /// The sessions a search ranks when more parts match than it can: those
+    /// of the most recently active sessions `filter` lists that hold every
+    /// chip, with their subagents, until about `ranked` messages are in
+    /// them. Also whether that is every session listed.
     fn recent_sessions(
         &self,
         filter: Option<&str>,
         chipped: &[rusqlite::types::Value],
         ranked: u32,
-    ) -> Result<(Vec<i64>, bool), DbError> {
+    ) -> Result<(Recent, bool), DbError> {
+        // One session more than it takes says whether there are more.
         let mut statement = self.conn.prepare_cached(&recent_query())?;
-        let mut rows = statement.query(with_chips([&filter, &RECENT_SESSIONS], chipped))?;
-        let (mut owns, mut messages, mut listed, mut taken) = (Vec::new(), 0, None, 0);
+        let mut rows = statement.query(with_chips([&filter, &(RECENT_SESSIONS + 1)], chipped))?;
+        let (mut owns, mut messages, mut taken) = (Vec::new(), 0, 0);
         while let Some(row) = rows.next()? {
-            let session: i64 = row.get(0)?;
-            // A session's family is whole: past the budget, the next ends it.
-            if listed != Some(session) {
-                if messages >= u64::from(ranked) {
-                    return Ok((owns, false));
+            let at: i64 = row.get(0)?;
+            // A session's family is whole: past the budget, or the sessions
+            // a search takes, the next ends it.
+            if at != taken {
+                if messages >= u64::from(ranked) || at > i64::from(RECENT_SESSIONS) {
+                    return Ok((Recent::of(&owns)?, false));
                 }
-                listed = Some(session);
-                taken += 1;
+                taken = at;
             }
             owns.push(row.get(1)?);
             messages += row.get::<_, u64>(2)?;
         }
-        Ok((owns, taken < RECENT_SESSIONS))
+        Ok((Recent::of(&owns)?, true))
     }
 
     /// The matches of each session in `matched` gathered under the session
     /// the library lists it under, for those the filter lists that hold
-    /// every chip; and each session's own id, and whether it is a subagent of
-    /// the listed one, by row.
+    /// every chip; and each session's own id, by row.
     fn listed_groups(
         &self,
         matched: HashMap<i64, Matched>,
         filter: Option<&str>,
         chipped: &[rusqlite::types::Value],
-    ) -> Result<(Vec<Group>, OwnIds), DbError> {
+    ) -> Result<(Vec<Group>, HashMap<i64, String>), DbError> {
         let owns = serde_json::to_string(&matched.keys().collect::<Vec<_>>())?;
         let mut statement = self.conn.prepare_cached(&listed_query())?;
-        let mut rows = statement.query(with_chips([&owns, &filter], chipped))?;
-        let mut groups: Vec<Group> = Vec::new();
-        let mut at: HashMap<i64, usize> = HashMap::new();
+        let mut rows = statement.query(with_chips([&filter, &owns], chipped))?;
+        let mut groups: HashMap<i64, Group> = HashMap::new();
         let mut own_ids = HashMap::new();
         while let Some(row) = rows.next()? {
             let own: i64 = row.get(0)?;
-            let listed: i64 = row.get(2)?;
             let Some(found) = matched.get(&own) else {
                 continue;
             };
-            own_ids.insert(own, (row.get(1)?, own != listed));
-            let index = match at.get(&listed) {
-                Some(&index) => index,
-                None => {
-                    groups.push(Group {
-                        source: Source::from(row.get::<_, String>(3)?),
-                        id: row.get(4)?,
-                        last_active: row.get(5)?,
-                        hit_count: 0,
-                        best: Vec::new(),
-                    });
-                    at.insert(listed, groups.len() - 1);
-                    groups.len() - 1
-                }
+            own_ids.insert(own, row.get(1)?);
+            let group = match groups.entry(row.get(2)?) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Group {
+                    source: Source::from(row.get::<_, String>(3)?),
+                    id: row.get(4)?,
+                    last_active: row.get(5)?,
+                    found: Matched::default(),
+                }),
             };
-            let group = &mut groups[index];
-            group.hit_count += found.count;
-            group
-                .best
-                .extend(found.best.iter().map(|&(rank, rowid)| (rank, rowid, own)));
+            group.found.merge(found);
         }
-        for group in &mut groups {
-            group
-                .best
-                .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            group.best.truncate(MAX_HITS);
-        }
-        Ok((groups, own_ids))
+        Ok((groups.into_values().collect(), own_ids))
     }
 
-    /// The part and snippet of each hit `groups` list, by rowid, from the
-    /// table of `sources` that found it: the trigram index's for a part found
-    /// only as pieces (`as_pieces`).
+    /// The part and snippet, of `tokens` tokens, of each part at `rows` of
+    /// `table` that the full-text query `fts` matches.
     fn snippets(
         &self,
-        sources: &[(&str, String)],
-        groups: &[Group],
-        as_pieces: &HashSet<i64>,
-    ) -> Result<HashMap<i64, (FindPart, Vec<SnippetPiece>)>, DbError> {
-        let mut by_table: HashMap<&str, Vec<i64>> = HashMap::new();
-        for &(_, rowid, _) in groups.iter().flat_map(|group| &group.best) {
-            let table = if as_pieces.contains(&rowid) {
-                TRIGRAM_TABLE
-            } else {
-                table_of(rowid)
-            };
-            by_table.entry(table).or_default().push(rowid);
-        }
-        let mut snippets = HashMap::new();
-        for (table, rows) in by_table {
-            let Some((_, fts)) = sources.iter().find(|(source, _)| *source == table) else {
-                continue;
-            };
-            let (Some(&low), Some(&high)) = (rows.iter().min(), rows.iter().max()) else {
-                continue;
-            };
-            let listed = serde_json::to_string(&rows)?;
-            let mut statement = self.conn.prepare_cached(&snippets_query(table))?;
-            let mut found = statement.query(params![fts, low, high, listed])?;
-            while let Some(row) = found.next()? {
-                let mut snippet: String = row.get(2)?;
-                if table == TRIGRAM_TABLE {
-                    snippet = whole_words(&snippet);
-                }
-                snippets.insert(
-                    row.get(0)?,
-                    (from_text(row.get::<_, String>(1)?)?, pieces(&snippet)),
-                );
-            }
+        table: &str,
+        fts: &str,
+        tokens: u32,
+        rows: &[i64],
+    ) -> Result<Vec<(i64, FindPart, String)>, DbError> {
+        let (Some(&low), Some(&high)) = (rows.iter().min(), rows.iter().max()) else {
+            return Ok(Vec::new());
+        };
+        let rows_json = serde_json::to_string(rows)?;
+        let mut statement = self.conn.prepare_cached(&snippets_query(table, tokens))?;
+        let mut found = statement.query(params![fts, low, high, rows_json])?;
+        let mut snippets = Vec::with_capacity(rows.len());
+        while let Some(row) = found.next()? {
+            snippets.push((
+                row.get(0)?,
+                from_text(row.get::<_, String>(1)?)?,
+                row.get(2)?,
+            ));
         }
         Ok(snippets)
     }

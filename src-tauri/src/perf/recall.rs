@@ -4,7 +4,12 @@
 
 use rusqlite::Connection;
 
-use crate::db::fts_query;
+use crate::db::{quoted, searched};
+
+/// The word index's settings, as `schema/0017_search_places.sql` has them.
+pub const WORDS_TOKENIZER: &str = "tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'";
+/// The trigram index's, as `schema/0019_search_text_places.sql` has them.
+pub const TRIGRAM_TOKENIZER: &str = "tokenize = 'trigram remove_diacritics 1'";
 
 /// Messages with identifiers and text written without spaces.
 pub const DOCUMENTS: &[&str] = &[
@@ -18,8 +23,11 @@ pub const DOCUMENTS: &[&str] = &[
 
 /// A query, what it looks for, and the message it should find.
 pub struct Probe {
+    /// What is typed.
     pub query: &'static str,
+    /// What kind of text it is in that message.
     pub looks_for: &'static str,
+    /// The message, by its place in [`DOCUMENTS`].
     pub document: usize,
 }
 
@@ -86,20 +94,21 @@ pub const PROBES: &[Probe] = &[
     },
 ];
 
-/// Whether each probe found its message: by word-and-prefix matching as the
-/// app searches, and by a trigram index.
+/// Whether a probe found its message.
 pub struct Found {
+    /// By the word index, as typed: its words, the last as a prefix.
     pub words: bool,
+    /// By the trigram index, as a piece anywhere in a word.
     pub trigram: bool,
 }
 
 /// Runs every probe against both indexes of [`DOCUMENTS`].
 pub fn compare() -> Vec<Found> {
     let conn = Connection::open_in_memory().expect("an in-memory database");
-    conn.execute_batch(
-        "CREATE VIRTUAL TABLE words USING fts5(text, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
-         CREATE VIRTUAL TABLE trigram USING fts5(text, tokenize = 'trigram');",
-    )
+    conn.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE words USING fts5(text, {WORDS_TOKENIZER});
+         CREATE VIRTUAL TABLE trigram USING fts5(text, {TRIGRAM_TOKENIZER});"
+    ))
     .expect("both indexes");
     for (at, text) in DOCUMENTS.iter().enumerate() {
         for table in ["words", "trigram"] {
@@ -123,13 +132,10 @@ pub fn compare() -> Vec<Found> {
     PROBES
         .iter()
         .map(|probe| Found {
-            words: fts_query(probe.query)
+            words: searched(probe.query)
+                .words
                 .is_some_and(|query| finds("words", &query, probe.document)),
-            trigram: finds(
-                "trigram",
-                &format!("\"{}\"", probe.query.replace('"', "\"\"")),
-                probe.document,
-            ),
+            trigram: finds("trigram", &quoted(probe.query), probe.document),
         })
         .collect()
 }
@@ -137,18 +143,15 @@ pub fn compare() -> Vec<Found> {
 #[test]
 fn word_and_prefix_matching_misses_pieces_inside_words_that_a_trigram_index_finds() {
     let found = compare();
-    let words: Vec<&str> = PROBES
-        .iter()
-        .zip(&found)
-        .filter(|(_, found)| found.words)
-        .map(|(probe, _)| probe.query)
-        .collect();
-    let trigram: Vec<&str> = PROBES
-        .iter()
-        .zip(&found)
-        .filter(|(_, found)| found.trigram)
-        .map(|(probe, _)| probe.query)
-        .collect();
+    let finding = |by: fn(&Found) -> bool| -> Vec<&str> {
+        PROBES
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| by(found))
+            .map(|(probe, _)| probe.query)
+            .collect()
+    };
+    let (words, trigram) = (finding(|found| found.words), finding(|found| found.trigram));
     assert_eq!(
         words,
         [

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::translate::context_kind;
 use super::*;
+use crate::db::to_text;
 use crate::model::{
     Author, ContextKind, DiffLine, FileChange, Image, Marker, MarkerKind, Message, MessageKind,
     Timestamp, ToolName, ToolStatus, UnrecognisedReason,
@@ -19,8 +20,8 @@ use crate::model::{
 use crate::reader::{Position, ReadReport, SessionRead, read};
 use crate::test_support::{
     GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, MAIN, MemoryUse, assert_matches_figure,
-    claude_record, copy_tree, expected, expected_sessions, fixtures, measure_memory, serde_name,
-    set_modified, snapshot, write_claude_session,
+    claude_record, copy_tree, expected, expected_sessions, fixtures, measure_memory, set_modified,
+    snapshot, write_claude_session,
 };
 
 const CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
@@ -211,7 +212,7 @@ fn the_claude_fixture_store_lists_each_session_once_with_its_kind() {
     let mut kinds = BTreeMap::new();
     for file in &files {
         *kinds
-            .entry(serde_name(read_whole(file).session.kind))
+            .entry(to_text(&read_whole(file).session.kind))
             .or_insert(0) += 1;
     }
     let counts = &expected()["sessionCounts"][SOURCE.id()];
@@ -232,7 +233,7 @@ fn a_claude_session_reads_prompts_replies_thinking_tools_and_images_in_recorded_
     let shape: Vec<(String, &str)> = read
         .messages
         .iter()
-        .map(|m| (serde_name(m.author), m.kind.tag()))
+        .map(|m| (to_text(&m.author), m.kind.tag()))
         .collect();
     assert_eq!(
         shape,
@@ -554,7 +555,7 @@ fn claude_context_is_never_the_persons_and_a_compaction_is_a_marker_with_its_sum
     let labelled: Vec<(String, Option<ContextKind>, &str)> = read
         .messages
         .iter()
-        .map(|m| (serde_name(m.author), m.context, m.kind.tag()))
+        .map(|m| (to_text(&m.author), m.context, m.kind.tag()))
         .collect();
     use ContextKind::*;
     assert_eq!(
@@ -790,7 +791,7 @@ fn a_rewound_claude_prompt_keeps_both_attempts_with_the_abandoned_one_flagged() 
     let shape: Vec<(String, bool, &str)> = read
         .messages
         .iter()
-        .map(|m| (serde_name(m.author), m.abandoned, text_of(m)))
+        .map(|m| (to_text(&m.author), m.abandoned, text_of(m)))
         .collect();
     assert_eq!(shape.len(), 8);
     let flagged: Vec<usize> = shape

@@ -532,8 +532,8 @@ fn first_content(data: &Path, source: &Source, id: &str) -> f64 {
     started.elapsed().as_secs_f64() * 1e3
 }
 
-/// The recall of word-and-prefix matching against a trigram index, and what
-/// a trigram index would cost, measured on a sample of the index's text.
+/// What the word index and the trigram index each find, and what a trigram
+/// index costs against a word index, measured on a sample of what was said.
 fn tokenizer(data: &Path) {
     println!("  tokenizer: what each finds (word-and-prefix / trigram)");
     for (probe, found) in recall::PROBES.iter().zip(recall::compare()) {
@@ -586,11 +586,8 @@ fn tokenizer(data: &Path) {
         );
         bytes
     };
-    let words = build(
-        "words",
-        "tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'",
-    );
-    let trigram = build("trigram", "tokenize = 'trigram'");
+    let words = build("words", recall::WORDS_TOKENIZER);
+    let trigram = build("trigram", recall::TRIGRAM_TOKENIZER);
     println!(
         "    a trigram index is {:.1}x the size of the word index",
         trigram / words

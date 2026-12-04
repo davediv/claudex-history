@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
+use super::subagents_of;
 use super::{DbError, Index, now_ms, to_time};
 use crate::model::{Source, Timestamp, TitleCandidates};
 use crate::projects::Exclusion;
@@ -58,10 +59,10 @@ struct Leaving {
 
 impl Index {
     /// Takes the session `id` from `source` out of the app with its
-    /// subagents, however deeply nested: their index entries are deleted, and they are listed as
-    /// removed so no run indexes them again (D-51). Returns the ids taken
-    /// out, the session's first, so their archive copies can be deleted;
-    /// `None` when the session is not indexed.
+    /// subagents, however deeply nested: their index entries are deleted,
+    /// and they are listed as removed so no run indexes them again (D-51).
+    /// Returns the ids taken out, the session's first, so their archive
+    /// copies can be deleted; `None` when the session is not indexed.
     pub fn remove_session(
         &mut self,
         source: &Source,
@@ -74,21 +75,19 @@ impl Index {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let leaving: Vec<Leaving> = tx
-            .prepare(
-                "WITH RECURSIVE family (session_id) AS (
-                    SELECT ?2
-                    UNION
-                    SELECT child.session_id FROM family
-                    CROSS JOIN sessions AS child ON child.source = ?1
-                        AND child.parent_session_id = family.session_id
-                        AND +child.kind = 'subagent'
-                )
-                SELECT session_id, parent_session_id, custom_title, generated_title,
-                    first_prompt, last_active, file_path
-                FROM sessions
-                WHERE source = ?1 AND session_id IN (SELECT session_id FROM family)
-                ORDER BY session_id = ?2 DESC, session_id",
-            )?
+            .prepare(&format!(
+                "WITH RECURSIVE family (source, session_id) AS (
+                        SELECT ?1, ?2
+                        UNION
+                        SELECT child.source, child.session_id FROM family {}
+                    )
+                    SELECT session_id, parent_session_id, custom_title, generated_title,
+                        first_prompt, last_active, file_path
+                    FROM sessions
+                    WHERE source = ?1 AND session_id IN (SELECT session_id FROM family)
+                    ORDER BY session_id = ?2 DESC, session_id",
+                subagents_of!("family")
+            ))?
             .query_map(params![source.id(), id], |row| {
                 Ok(Leaving {
                     id: row.get(0)?,
@@ -249,20 +248,17 @@ impl Index {
             params![root, name, remote, now_ms()],
         )?;
         // The project's sessions, and the subagents they started, and those
-        // subagents' own, wherever those were placed. Each step finds a
-        // session's subagents by their parent (`search::listed_query`).
+        // subagents' own, wherever those were placed.
         let leaving: Vec<(Source, String)> = tx
-            .prepare(
+            .prepare(&format!(
                 "WITH RECURSIVE leaving (source, session_id) AS (
                     SELECT source, session_id FROM sessions WHERE project_id = ?1
                     UNION
-                    SELECT child.source, child.session_id FROM leaving
-                    CROSS JOIN sessions AS child ON child.source = leaving.source
-                        AND child.parent_session_id = leaving.session_id
-                        AND +child.kind = 'subagent'
+                    SELECT child.source, child.session_id FROM leaving {}
                 )
                 SELECT source, session_id FROM leaving",
-            )?
+                subagents_of!("leaving")
+            ))?
             .query_map([project_id], |row| {
                 Ok((Source::from(row.get::<_, String>(0)?), row.get(1)?))
             })?

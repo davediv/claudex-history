@@ -127,7 +127,9 @@ fn task_of(call: &ToolCall) -> Option<String> {
 mod tests {
     use super::*;
     use crate::db::SessionFilter;
-    use crate::test_support::{Corpus, expected_sessions, indexed_corpus};
+    use crate::test_support::{
+        CODEX_MAIN, Corpus, MAIN, SUBAGENTS, expected_sessions, indexed_corpus,
+    };
 
     fn subagents(index: &Index, source: &str, id: &str) -> Vec<SubagentSummary> {
         index
@@ -156,7 +158,7 @@ mod tests {
             assert_eq!(u64::from(child.messages), shown, "{}", figure["key"]);
         }
 
-        let main = subagents(&index, "claudeCode", "c1a0de00-0000-4000-8000-000000000001");
+        let main = subagents(&index, "claudeCode", MAIN);
         assert_eq!(
             main.iter()
                 .map(|child| child.call_id.as_deref().unwrap())
@@ -171,7 +173,7 @@ mod tests {
             main[0].description.as_deref(),
             Some("Survey ranking call sites")
         );
-        let codex = subagents(&index, "codex", "c0de0000-0000-7000-8000-000000000001");
+        let codex = subagents(&index, "codex", CODEX_MAIN);
         assert_eq!(codex.len(), 1);
         assert_eq!(codex[0].call_id.as_deref(), Some("call_FX0100000000000007"));
         // Two levels deep: the subagent's own subagent.
@@ -186,10 +188,7 @@ mod tests {
     #[test]
     fn each_subagent_names_the_order_of_its_spawning_call_in_its_parent() {
         let (_corpus, _data, index) = indexed_corpus();
-        for (source, parent) in [
-            ("claudeCode", "c1a0de00-0000-4000-8000-000000000001"),
-            ("codex", "c0de0000-0000-7000-8000-000000000001"),
-        ] {
+        for (source, parent) in [("claudeCode", MAIN), ("codex", CODEX_MAIN)] {
             let source = Source::from(source.to_owned());
             let row = index.session_row(&source, parent).unwrap().unwrap();
             let messages = index.messages(row).unwrap();
@@ -228,13 +227,12 @@ mod tests {
     #[test]
     fn a_subagent_whose_transcript_is_missing_is_not_listed() {
         let corpus = Corpus::new();
-        let folder = corpus.claude().join(
-            "projects/-tmp-claudex-fixtures-quartz-app/\
-             c1a0de00-0000-4000-8000-000000000001/subagents",
-        );
-        std::fs::remove_file(folder.join("agent-ac0ffee0000000002.jsonl")).unwrap();
+        let folder = corpus.claude().join(format!(
+            "projects/-tmp-claudex-fixtures-quartz-app/{MAIN}/subagents"
+        ));
+        std::fs::remove_file(folder.join(format!("agent-{}.jsonl", SUBAGENTS[1]))).unwrap();
         let (_data, index) = corpus.indexed();
-        let main = subagents(&index, "claudeCode", "c1a0de00-0000-4000-8000-000000000001");
+        let main = subagents(&index, "claudeCode", MAIN);
         assert_eq!(main.len(), 1);
         assert_eq!(
             main[0].call_id.as_deref(),

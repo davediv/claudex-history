@@ -58,12 +58,15 @@ describe("the quick-search panel", () => {
   it("reads operators as the main window does", async () => {
     const user = userEvent.setup();
     renderPanel();
-    await user.type(searchField(), "source:codex cobalt");
+    await user.type(searchField(), "source:codex ");
     expect(
       [...document.querySelectorAll(".search-chip .chip__label")].map(
         (chip) => chip.textContent,
       ),
     ).toEqual(["source:codex"]);
+    // A chip narrows a search but is not one: the help stays.
+    expect(screen.getByText("Search every session")).toBeTruthy();
+    await user.type(searchField(), "cobalt");
     const rows = within(await results()).getAllByRole("option");
     for (const row of rows) {
       expect(badgeSource(row)).toBe("Codex");

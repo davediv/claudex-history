@@ -5,22 +5,19 @@ use tauri::Manager;
 
 use super::*;
 use crate::db::Library;
-use crate::test_support::{app_with, indexed_corpus};
+// `MAIN`, `cc-main`: thinking, tool calls, an Edit with a structured patch,
+// and two subagents. `CODEX_MAIN`, `cx-cli-main`: Codex's tool calls, an
+// apply_patch edit, and a subagent with one of its own.
+use crate::test_support::{CODEX_MAIN, MAIN as CC_MAIN, app_with, indexed_corpus};
 
 const CLAUDE: Source = Source::new("claudeCode");
 const CODEX: Source = Source::new("codex");
-/// `cc-main`: thinking, tool calls, an Edit with a structured patch, and two
-/// subagents.
-const CC_MAIN: &str = "c1a0de00-0000-4000-8000-000000000001";
 /// `cc-context`: context the person did not type, and a compaction.
 const CC_CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
 /// `cc-rewind`: a prompt rewound and asked again.
 const CC_REWIND: &str = "c1a0de00-0000-4000-8000-000000000003";
 /// `cc-multifolder`: a Markdown-rich reply with fenced code.
 const CC_MULTIFOLDER: &str = "c1a0de00-0000-4000-8000-000000000004";
-/// `cx-cli-main`: Codex's tool calls, an apply_patch edit, and a subagent
-/// with one of its own.
-const CX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
 
 const EVERYTHING: ExportOptions = ExportOptions {
     tool_calls: true,
@@ -73,7 +70,7 @@ fn a_session_exports_as_its_snapshot_from_each_source_with_and_without_tool_call
     let (_corpus, _data, index) = indexed_corpus();
     for (name, source, id) in [
         ("claude-code-main", &CLAUDE, CC_MAIN),
-        ("codex-main", &CODEX, CX_MAIN),
+        ("codex-main", &CODEX, CODEX_MAIN),
     ] {
         assert_snapshot(name, &export(&index, source, id, EVERYTHING).markdown);
         assert_snapshot(
@@ -107,7 +104,7 @@ fn the_markdown_starts_with_the_header_then_each_message_under_its_author() {
     ));
     assert!(markdown.ends_with("CHANGELOG.md.\n"));
 
-    let codex = export(&index, &CODEX, CX_MAIN, WITHOUT_TOOLS).markdown;
+    let codex = export(&index, &CODEX, CODEX_MAIN, WITHOUT_TOOLS).markdown;
     assert!(codex.contains("- **Source:** Codex\n"));
     assert!(codex.contains("- **Models:** gpt-5.3-codex, gpt-5.1-codex\n"));
     assert!(codex.contains("\n\n## Codex\n\n"));
@@ -147,7 +144,7 @@ fn included_tool_calls_show_their_input_output_diffs_and_subagents() {
     }
 
     // Codex: a subagent with one of its own, two levels deep.
-    let codex = export(&index, &CODEX, CX_MAIN, EVERYTHING).markdown;
+    let codex = export(&index, &CODEX, CODEX_MAIN, EVERYTHING).markdown;
     assert!(codex.contains("**Tool call: apply_patch** `src/search/rank.ts`"));
     assert!(codex.contains("```diff\n"));
     assert!(codex.contains("> **Subagent transcript:** worker"));
@@ -564,7 +561,7 @@ fn the_panel_copies_a_messages_text() {
 #[test]
 fn the_panel_copies_a_tool_calls_output_or_its_command() {
     let (_corpus, _data, index) = indexed_corpus();
-    let row = index.session(&CODEX, CX_MAIN).unwrap().unwrap().row_id;
+    let row = index.session(&CODEX, CODEX_MAIN).unwrap().unwrap().row_id;
     let (order, call) = index
         .messages(row)
         .unwrap()
@@ -585,11 +582,11 @@ fn the_panel_copies_a_tool_calls_output_or_its_command() {
     let app = app_with(index);
     let output = call.output.unwrap().text;
     assert_eq!(
-        panel_copied(&app, CODEX, CX_MAIN, order, FindPart::Output).unwrap(),
+        panel_copied(&app, CODEX, CODEX_MAIN, order, FindPart::Output).unwrap(),
         mask::mask(&output)
     );
     assert_eq!(
-        panel_copied(&app, CODEX, CX_MAIN, order, FindPart::Command).unwrap(),
+        panel_copied(&app, CODEX, CODEX_MAIN, order, FindPart::Command).unwrap(),
         mask::mask(call.command.as_deref().unwrap())
     );
 }

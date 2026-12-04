@@ -180,6 +180,26 @@ describe("searching", () => {
   });
 });
 
+describe("the mock's search", () => {
+  it("lists a hit in a subagent of a subagent under the session that started them", async () => {
+    const results = await createMockBackend().search({
+      text: "Top three for",
+      filter: "everything",
+      order: "relevance",
+      chips: NO_CHIPS,
+      includeTools: false,
+    });
+    const main = "c0de0000-0000-7000-8000-000000000001";
+    const grandchild = "c0de0000-0000-7000-8000-000000000003";
+    expect(results?.groups.map((group) => group.session.id)).toEqual([main]);
+    expect(
+      results?.groups[0].hits.some(
+        (hit) => hit.sessionId === grandchild && hit.inSubagent,
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("a search query", () => {
   it("is read as the core reads it", () => {
     expect(parseQuery("cobalt heron")).toEqual([

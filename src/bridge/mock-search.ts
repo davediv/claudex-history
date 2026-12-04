@@ -1,7 +1,8 @@
 // Search over the mock's corpus, by the core's rules (src-tauri/src/db/
 // search.rs): every word must match, a quoted phrase matches whole, the
 // last word matches as a prefix while it is typed, and a default search
-// finds only what the person and the agent said.
+// finds only what the person and the agent said. It does not find pieces
+// inside words, as the core's trigram index does (D-100).
 
 import type { ChipFilters } from "./generated/ChipFilters";
 import type { FindPart } from "./generated/FindPart";
@@ -180,6 +181,27 @@ export function holdsChips(
 }
 
 /** What the mock's search sees: the sessions, their rows and messages. */
+/**
+ * The id of the session `id` from `source` is listed under: its own, or the
+ * one that started it, however deeply nested (D-80). Undefined when a
+ * subagent's parent is not known.
+ */
+function listedIdOf(
+  sessions: Map<string, Session>,
+  source: string,
+  id: string,
+): string | undefined {
+  const walked = new Set<string>();
+  for (let at: string | undefined = id; at;) {
+    const session = sessions.get(sessionKey({ source, id: at }));
+    if (session?.kind !== "subagent") return at;
+    if (walked.has(at)) return undefined;
+    walked.add(at);
+    at = session.subagent?.parentId;
+  }
+  return undefined;
+}
+
 type SearchCorpus = {
   sessions: Session[];
   library: SessionRow[];
@@ -215,12 +237,11 @@ export function mockSearch(
     const split = key.indexOf(":");
     const source = key.slice(0, split);
     const id = key.slice(split + 1);
-    const session = sessions.get(key);
-    const listedId =
-      session?.kind === "subagent" ? session.subagent?.parentId : id;
+    const listedId = listedIdOf(sessions, source, id);
     if (!listedId) continue;
     const row = rows.get(sessionKey({ source, id: listedId }));
     if (!row || !corpus.lists(row)) continue;
+    const groupKey = sessionKey(row);
     for (const message of messages) {
       for (const { part, texts } of searchable(message)) {
         const kind = kindOf(message, part);
@@ -235,15 +256,14 @@ export function mockSearch(
           kind,
           snippet: snippetOf(text, patterns),
         };
-        const key = sessionKey(row);
-        const group = groups.get(key) ?? {
+        const group = groups.get(groupKey) ?? {
           session: row,
           hits: [],
           hitCount: 0,
         };
         group.hitCount += 1;
         if (group.hits.length < MAX_HITS) group.hits.push(hit);
-        groups.set(key, group);
+        groups.set(groupKey, group);
       }
     }
   }

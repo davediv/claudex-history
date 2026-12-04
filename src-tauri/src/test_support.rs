@@ -30,14 +30,6 @@ pub fn text_at(time: &str, author: Author, body: &str) -> Message {
     }
 }
 
-/// The name `value`, a fieldless enum, crosses the bridge as.
-pub fn serde_name(value: impl serde::Serialize) -> String {
-    match serde_json::to_value(value) {
-        Ok(serde_json::Value::String(name)) => name,
-        other => panic!("not a fieldless enum: {other:?}"),
-    }
-}
-
 /// A new, empty index in a temporary data folder, which it lives as long as.
 pub fn temp_index() -> (tempfile::TempDir, crate::db::Index) {
     let dir = tempfile::tempdir().unwrap();
@@ -237,7 +229,11 @@ pub fn assert_matches_figure(read: &crate::reader::SessionRead, figure: &serde_j
 
     let key = figure["key"].as_str().unwrap_or_default();
     let session = &read.session;
-    assert_eq!(serde_name(session.kind), figure["kind"], "{key} kind");
+    assert_eq!(
+        crate::db::to_text(&session.kind),
+        figure["kind"],
+        "{key} kind"
+    );
     assert_eq!(
         session.title().as_deref(),
         figure["title"].as_str(),
@@ -272,7 +268,7 @@ pub fn assert_matches_figure(read: &crate::reader::SessionRead, figure: &serde_j
     for tag in ["person", "agent", "context"] {
         let count = messages
             .iter()
-            .filter(|m| serde_name(m.author) == tag)
+            .filter(|m| crate::db::to_text(&m.author) == tag)
             .count();
         assert_eq!(json!(count), counts[tag], "{key} {tag} messages");
     }
@@ -323,9 +319,9 @@ pub fn assert_matches_figure(read: &crate::reader::SessionRead, figure: &serde_j
 }
 
 pub use folders::{
-    BACKUP_ROLLOUT, MAIN, PLAIN_ROLLOUT, SUBAGENT, SUBAGENTS, add_rollout, copy_fixture_stores,
-    copy_tree, expected, expected_sessions, files_under, fill_flat_backup, fixtures, flat_backup,
-    set_modified, snapshot,
+    BACKUP_ROLLOUT, CODEX_GRANDCHILD, CODEX_MAIN, CODEX_SUBAGENT, MAIN, PLAIN_ROLLOUT, SUBAGENT,
+    SUBAGENTS, add_rollout, copy_fixture_stores, copy_tree, expected, expected_sessions,
+    files_under, fill_flat_backup, fixtures, flat_backup, set_modified, snapshot,
 };
 pub use generated::{
     GENERATED_FOLDER, GENERATED_PROJECT, GeneratedSession, claude_record, write_claude_session,
@@ -358,6 +354,12 @@ mod folders {
     pub const PLAIN_ROLLOUT: &str = "c0de0000-0000-7000-8000-000000000009";
     const PLAIN_ROLLOUT_NAME: &str =
         "rollout-2026-11-26T12-00-00-c0de0000-0000-7000-8000-000000000009.jsonl";
+
+    /// The fixture store's main Codex rollout (`cx-cli-main`), the subagent
+    /// it started, and the subagent that one started.
+    pub const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
+    pub const CODEX_SUBAGENT: &str = "c0de0000-0000-7000-8000-000000000002";
+    pub const CODEX_GRANDCHILD: &str = "c0de0000-0000-7000-8000-000000000003";
 
     /// The session a [flat backup](fill_flat_backup) holds that the stores
     /// do not.

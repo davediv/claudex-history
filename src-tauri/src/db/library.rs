@@ -62,36 +62,16 @@ pub struct ChipFilters {
     pub tags: Vec<String>,
 }
 
-/// The columns [`ChipFilters`] are held against, as a query names them.
-pub(super) struct ChipColumns {
-    pub source: &'static str,
-    pub session_id: &'static str,
-    pub project_name: &'static str,
-    pub branch: &'static str,
-    pub models: &'static str,
-    pub last_active: &'static str,
-}
-
-/// The sessions' own columns, with their project joined as `projects`.
-pub(super) const SESSION_COLUMNS: ChipColumns = ChipColumns {
-    source: "sessions.source",
-    session_id: "sessions.session_id",
-    project_name: "projects.name",
-    branch: "sessions.branch",
-    models: "sessions.models",
-    last_active: "sessions.last_active",
-};
-
 impl ChipFilters {
     /// Whether no chip is set.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
-    /// The conditions the chips put on `columns`, their values the eight
-    /// parameters from `?first` on (see [`ChipFilters::params`]). Each holds
-    /// when its chips are none.
-    pub(super) fn conditions(columns: &ChipColumns, first: usize) -> String {
+    /// The conditions the chips put on `sessions`, with their project joined
+    /// as `projects`, their values the eight parameters from `?first` on
+    /// (see [`ChipFilters::params`]). Each holds when its chips are none.
+    pub(super) fn conditions(first: usize) -> String {
         let [
             sources,
             projects,
@@ -102,31 +82,25 @@ impl ChipFilters {
             starred,
             tags,
         ] = std::array::from_fn(|at| first + at);
-        let ChipColumns {
-            source,
-            session_id,
-            project_name,
-            branch,
-            models: used,
-            last_active,
-        } = columns;
         format!(
             "(?{sources} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{sources})
-                WHERE value <> {source}))
+                WHERE value <> sessions.source))
             AND (?{projects} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{projects})
-                WHERE lower(value) <> lower(coalesce({project_name}, ''))))
+                WHERE lower(value) <> lower(coalesce(projects.name, ''))))
             AND (?{branches} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{branches})
-                WHERE value <> coalesce({branch}, '')))
+                WHERE value <> coalesce(sessions.branch, '')))
             AND (?{models} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{models}) AS chip
-                WHERE NOT EXISTS (SELECT 1 FROM json_each({used}) AS used
+                WHERE NOT EXISTS (SELECT 1 FROM json_each(sessions.models) AS used
                     WHERE lower(used.value) LIKE lower(chip.value) || '%')))
-            AND (?{before} IS NULL OR {last_active} < ?{before})
-            AND (?{after} IS NULL OR {last_active} >= ?{after})
+            AND (?{before} IS NULL OR sessions.last_active < ?{before})
+            AND (?{after} IS NULL OR sessions.last_active >= ?{after})
             AND (NOT ?{starred} OR EXISTS (SELECT 1 FROM own_stars
-                WHERE own_stars.source = {source} AND own_stars.session_id = {session_id}))
+                WHERE own_stars.source = sessions.source
+                    AND own_stars.session_id = sessions.session_id))
             AND (?{tags} IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?{tags}) AS chip
                 WHERE NOT EXISTS (SELECT 1 FROM own_tags
-                    WHERE own_tags.source = {source} AND own_tags.session_id = {session_id}
+                    WHERE own_tags.source = sessions.source
+                        AND own_tags.session_id = sessions.session_id
                         AND own_tags.tag = chip.value)))"
         )
     }
@@ -266,7 +240,7 @@ pub(super) fn rows_query(in_project: bool) -> String {
         } else {
             "AND ?4 IS NULL"
         },
-        ChipFilters::conditions(&SESSION_COLUMNS, 5),
+        ChipFilters::conditions(5),
     )
 }
 
@@ -289,7 +263,7 @@ pub(super) fn total_query(in_project: bool, chipped: bool) -> String {
         "SELECT count(*) FROM sessions LEFT JOIN projects ON projects.id = sessions.project_id
         WHERE {} {project} AND {}",
         listed!(),
-        ChipFilters::conditions(&SESSION_COLUMNS, 3),
+        ChipFilters::conditions(3),
     )
 }
 

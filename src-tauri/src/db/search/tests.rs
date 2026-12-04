@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::db::ChipFilters;
 use crate::reader::{claude, codex};
-use crate::test_support::{Corpus, MAIN, expected, indexed_corpus};
+use crate::test_support::{
+    CODEX_GRANDCHILD, CODEX_MAIN, Corpus, MAIN, PLAIN_ROLLOUT, expected, indexed_corpus,
+};
 
 fn marker(key: &str) -> String {
     expected()["markers"][key].as_str().unwrap().to_owned()
@@ -37,38 +39,48 @@ fn found(results: &SearchResults) -> Vec<String> {
         .collect()
 }
 
-const ALL_KINDS: [SearchKind; 6] = [
-    SearchKind::Person,
-    SearchKind::Agent,
-    SearchKind::Thinking,
-    SearchKind::ToolInput,
-    SearchKind::ToolOutput,
-    SearchKind::Context,
-];
+/// What `text` finds with tools and thinking switched on.
+fn search_with_tools(index: &Index, text: &str) -> SearchResults {
+    index
+        .search(&SearchQuery {
+            include_tools: true,
+            ..query(text, SessionFilter::Everything)
+        })
+        .unwrap()
+}
+
+/// What `text` finds in every kind of part, context too.
+fn search_everything(index: &Index, text: &str) -> SearchResults {
+    index
+        .search_groups(
+            &query(text, SessionFilter::Everything),
+            &[SAID, TOOLS, CONTEXT],
+            RANKED,
+        )
+        .unwrap()
+}
 
 #[test]
 fn a_search_query_needs_every_word_takes_phrases_whole_and_the_last_word_as_a_prefix() {
+    let words = |text: &str| searched(text).words;
     assert_eq!(
-        fts_query("cobalt heron").as_deref(),
+        words("cobalt heron").as_deref(),
         Some("\"cobalt\" \"heron\"*")
     );
     assert_eq!(
-        fts_query("cobalt heron ").as_deref(),
+        words("cobalt heron ").as_deref(),
         Some("\"cobalt\" \"heron\"")
     );
     assert_eq!(
-        fts_query("\"cobalt heron\" plan").as_deref(),
+        words("\"cobalt heron\" plan").as_deref(),
         Some("\"cobalt heron\" \"plan\"*")
     );
-    assert_eq!(
-        fts_query("\"cobalt her").as_deref(),
-        Some("\"cobalt her\"*")
-    );
+    assert_eq!(words("\"cobalt her").as_deref(), Some("\"cobalt her\"*"));
     // An empty phrase, and one opened with nothing in it yet, add nothing.
-    assert_eq!(fts_query("say \"\"hi\"").as_deref(), Some("\"say\" \"hi\""));
-    assert_eq!(fts_query("a+b -- c").as_deref(), Some("\"a+b\" \"c\"*"));
-    assert_eq!(fts_query("  -- && ").as_deref(), None);
-    assert_eq!(fts_query("").as_deref(), None);
+    assert_eq!(words("say \"\"hi\"").as_deref(), Some("\"say\" \"hi\""));
+    assert_eq!(words("a+b -- cd").as_deref(), Some("\"a+b\" \"cd\"*"));
+    assert_eq!(words("  -- && ").as_deref(), None);
+    assert_eq!(words("").as_deref(), None);
 }
 
 #[test]
@@ -86,7 +98,7 @@ fn a_search_finds_a_phrase_in_both_sources_with_its_words_highlighted() {
     );
     for group in &results.groups {
         let hit = &group.hits[0];
-        assert!(SearchKind::SAID.contains(&hit.kind));
+        assert_eq!(hit.kind.group(), SAID);
         let matched: String = hit
             .snippet
             .iter()
@@ -136,9 +148,7 @@ fn a_default_search_finds_only_what_was_said_though_all_of_it_is_indexed() {
     for key in ["toolOutputOnly", "thinkingOnly", "commandOnly"] {
         let text = marker(key);
         assert!(search(&index, &text).groups.is_empty(), "{key} is not said");
-        let all = index
-            .search_kinds(&query(&text, SessionFilter::Everything), &ALL_KINDS)
-            .unwrap();
+        let all = search_everything(&index, &text);
         let kind = all.groups[0].hits[0].kind;
         let expected = match key {
             "toolOutputOnly" => SearchKind::ToolOutput,
@@ -152,11 +162,7 @@ fn a_default_search_finds_only_what_was_said_though_all_of_it_is_indexed() {
 #[test]
 fn a_search_hit_in_a_subagent_is_listed_under_its_parent() {
     let (_corpus, _data, index) = indexed_corpus();
-    let all = |key: &str| {
-        index
-            .search_kinds(&query(&marker(key), SessionFilter::Everything), &ALL_KINDS)
-            .unwrap()
-    };
+    let all = |key: &str| search_everything(&index, &marker(key));
     let claude = all("subagentOnly");
     assert_eq!(found(&claude), [format!("claudeCode:{MAIN}")]);
     let hit = &claude.groups[0].hits[0];
@@ -182,13 +188,7 @@ fn a_search_follows_the_mine_headless_everything_filter() {
 fn a_search_finds_archived_abandoned_and_source_deleted_text() {
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
-    let all = |index: &Index, key: &str| {
-        index
-            .search_kinds(&query(&marker(key), SessionFilter::Everything), &ALL_KINDS)
-            .unwrap()
-            .groups
-            .len()
-    };
+    let all = |index: &Index, key: &str| search_everything(index, &marker(key)).groups.len();
     assert_eq!(all(&index, "abandonedOnly"), 1, "a rewound attempt (D-55)");
     assert_eq!(all(&index, "archivedOnly"), 1, "Codex's archived folder");
 
@@ -232,15 +232,39 @@ fn a_search_does_not_find_a_removed_session_or_an_excluded_project() {
 fn the_search_index_stays_in_step_with_reads_rebuilds_and_deletions() {
     let corpus = Corpus::new();
     let (_data, mut index) = corpus.indexed();
-    let rows = |index: &Index| -> i64 {
+    let count = |index: &Index, sql: &str| -> i64 {
+        index.conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    // The parts indexed, and those the trigram index finds holding "the":
+    // it is whole, and finds just the parts whose text holds the piece,
+    // none of a part gone and none twice.
+    let rows = |index: &Index| {
         index
             .conn
-            .query_row("SELECT count(*) FROM message_text", [], |row| row.get(0))
-            .unwrap()
+            .execute(
+                "INSERT INTO message_trigram (message_trigram) VALUES ('integrity-check')",
+                [],
+            )
+            .unwrap();
+        let pieces = count(
+            index,
+            "SELECT count(*) FROM message_trigram WHERE message_trigram MATCH '\"the\"'",
+        );
+        let holding = count(
+            index,
+            "SELECT count(*) FROM message_text WHERE text LIKE '%the%'",
+        );
+        assert_eq!(pieces, holding);
+        let parts = count(
+            index,
+            "SELECT (SELECT count(*) FROM message_text) + (SELECT count(*) FROM tool_text)
+                + (SELECT count(*) FROM context_text)",
+        );
+        (parts, pieces)
     };
     let before = rows(&index);
     let results = search(&index, &marker("bothSources"));
-    assert!(before > 0);
+    assert!(before.0 > 0 && before.1 > 0);
 
     index.reread_all().unwrap();
     crate::test_support::run(&mut index, &corpus.stores());
@@ -249,12 +273,17 @@ fn the_search_index_stays_in_step_with_reads_rebuilds_and_deletions() {
 
     let row = index.session_row(&claude::SOURCE, MAIN).unwrap().unwrap();
     index.delete_session(row).unwrap();
+    let after = rows(&index);
     assert!(
-        rows(&index) < before,
+        after.0 < before.0 && after.1 < before.1,
         "a deleted session's text goes with it"
     );
     index.clear_derived().unwrap();
-    assert_eq!(rows(&index), 0);
+    assert_eq!(rows(&index), (0, 0));
+
+    // A rebuild reads the library again, and fills it.
+    crate::test_support::run(&mut index, &corpus.stores());
+    assert_eq!(rows(&index), before, "filled again by a rebuild");
 }
 
 #[test]
@@ -263,11 +292,8 @@ fn a_search_orders_sessions_by_relevance_or_newest_first() {
     let ordered = |order| {
         index
             .search(&SearchQuery {
-                text: "the".into(),
-                filter: SessionFilter::Everything,
                 order,
-                chips: ChipFilters::default(),
-                include_tools: false,
+                ..query("the", SessionFilter::Everything)
             })
             .unwrap()
     };
@@ -588,7 +614,10 @@ fn a_search_finds_tool_output_commands_and_thinking_only_with_tools_switched_on(
 
 #[test]
 fn a_last_word_of_one_character_waits_for_a_second_and_the_words_before_it_are_searched() {
-    let typed = |text: &str| searched(text);
+    let typed = |text: &str| {
+        let typed = searched(text);
+        (typed.words, typed.too_short)
+    };
     assert_eq!(typed("r"), (None, true));
     assert_eq!(typed("\"r"), (None, true));
     assert_eq!(typed("並"), (None, true));
@@ -614,15 +643,13 @@ fn a_last_word_of_one_character_waits_for_a_second_and_the_words_before_it_are_s
 
 #[test]
 fn a_search_hit_in_a_subagent_of_a_subagent_is_listed_under_the_session_that_started_them() {
-    const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
-    const GRANDCHILD: &str = "c0de0000-0000-7000-8000-000000000003";
     let (_corpus, _data, index) = indexed_corpus();
     let results = search(&index, "\"Top three for\"");
     assert_eq!(found(&results), [format!("codex:{CODEX_MAIN}")]);
     let hits = &results.groups[0].hits;
     assert!(
         hits.iter()
-            .any(|hit| hit.in_subagent && hit.session_id == GRANDCHILD),
+            .any(|hit| hit.in_subagent && hit.session_id == CODEX_GRANDCHILD),
         "{hits:?}"
     );
 }
@@ -635,14 +662,12 @@ fn a_parts_rowid_says_its_session_message_and_kind_and_what_was_said_is_kept_apa
             (session_of(row), order_of(row), kind_at(row)),
             (42, 7, kind)
         );
-        let (tables, codes) = scope(&[kind]);
-        assert_eq!(tables, [table_of(row)]);
-        assert_eq!(codes >> (row & 15) & 1, 1);
+        assert_eq!(SearchKind::CODED[kind.code() as usize], kind);
+        assert_eq!(TEXT_TABLES[kind.group()], table_of(row));
     }
-    assert_eq!(scope(&SearchKind::SAID).0, ["message_text"]);
     assert_eq!(
-        scope(&SearchKind::WITH_TOOLS).0,
-        ["message_text", "tool_text"]
+        table_of(text_row(1, 0, SearchKind::Agent).unwrap()),
+        "message_text"
     );
     assert_eq!(text_row(SESSION_ROWS, 0, SearchKind::Person), None);
     assert_eq!(text_row(1, ORDERS, SearchKind::Person), None);
@@ -657,9 +682,7 @@ fn a_search_matching_more_than_it_ranks_ranks_the_newest_sessions_listed_and_say
             chips,
             ..query(text, SessionFilter::Everything)
         };
-        index
-            .search_ranking(&query, &SearchKind::SAID, ranked)
-            .unwrap()
+        index.search_groups(&query, &[SAID], ranked).unwrap()
     };
     let all = ranking("the ", ChipFilters::default(), 1_000_000);
     assert!(all.groups.len() > 10 && !all.more);
@@ -668,20 +691,14 @@ fn a_search_matching_more_than_it_ranks_ranks_the_newest_sessions_listed_and_say
     // With room for one message, only the newest session listed is ranked —
     // the newest that holds the chips, when there are chips.
     let newest = ranking("the ", ChipFilters::default(), 1);
-    assert_eq!(
-        found(&newest),
-        ["codex:c0de0000-0000-7000-8000-000000000009"]
-    );
+    assert_eq!(found(&newest), [format!("codex:{PLAIN_ROLLOUT}")]);
     assert!(newest.more);
     let claude = ChipFilters {
         sources: vec!["claudeCode".into()],
         ..ChipFilters::default()
     };
     let newest_claude = ranking("the ", claude, 1);
-    assert_eq!(
-        found(&newest_claude),
-        ["claudeCode:c1a0de00-0000-4000-8000-000000000001"]
-    );
+    assert_eq!(found(&newest_claude), [format!("claudeCode:{MAIN}")]);
     assert!(newest_claude.more);
     // Its hits are those it holds when every match is ranked.
     let whole = all
@@ -733,13 +750,7 @@ fn said_recall_documents() -> (tempfile::TempDir, Index) {
 /// The orders of the messages a search for `text` finds, with tools.
 #[cfg(target_os = "macos")]
 fn orders_found(index: &Index, text: &str) -> Vec<u64> {
-    let results = index
-        .search_kinds(
-            &query(text, SessionFilter::Everything),
-            &SearchKind::WITH_TOOLS,
-        )
-        .unwrap();
-    results
+    search_with_tools(index, text)
         .groups
         .iter()
         .flat_map(|group| group.hits.iter().map(|hit| hit.order))
@@ -803,21 +814,22 @@ fn a_part_found_by_its_words_and_as_a_piece_is_listed_once_with_its_words_marked
 
 #[test]
 fn pieces_are_searched_from_three_characters_while_the_last_word_is_typed() {
-    assert_eq!(trigrams("SessionMeta").as_deref(), Some("\"SessionMeta\""));
+    let pieces = |text: &str| searched(text).pieces;
+    assert_eq!(pieces("SessionMeta").as_deref(), Some("\"SessionMeta\""));
     assert_eq!(
-        trigrams("sorts newest").as_deref(),
+        pieces("sorts newest").as_deref(),
         Some("\"sorts\" \"newest\"")
     );
-    assert_eq!(trigrams("並び順").as_deref(), Some("\"並び順\""));
+    assert_eq!(pieces("並び順").as_deref(), Some("\"並び順\""));
     // Fewer than three characters, in any term: words and prefixes only.
-    assert_eq!(trigrams("ra"), None);
-    assert_eq!(trigrams("修正"), None);
-    assert_eq!(trigrams("go version"), None);
+    assert_eq!(pieces("ra"), None);
+    assert_eq!(pieces("修正"), None);
+    assert_eq!(pieces("go version"), None);
     // A finished query matches whole words.
-    assert_eq!(trigrams("SessionMeta "), None);
-    assert_eq!(trigrams("\"cobalt heron\""), None);
+    assert_eq!(pieces("SessionMeta "), None);
+    assert_eq!(pieces("\"cobalt heron\""), None);
     // A last letter still being typed waits, as it does for words.
-    assert_eq!(trigrams("cobalt h"), None);
+    assert_eq!(pieces("cobalt h"), None);
 
     // Cut inside the matched word itself, the start of it is kept.
     assert_eq!(
@@ -837,74 +849,10 @@ fn pieces_are_searched_from_three_characters_while_the_last_word_is_typed() {
 #[test]
 fn tool_output_and_thinking_keep_word_matching() {
     let (_corpus, _data, index) = indexed_corpus();
-    let with_tools = |text: &str| {
-        index
-            .search_kinds(
-                &query(text, SessionFilter::Everything),
-                &SearchKind::WITH_TOOLS,
-            )
-            .unwrap()
-    };
     // A command's output says `cat: missing-file.txt: No such file or
     // directory`: its words are found, not a piece inside one.
-    assert!(!with_tools("missing").groups.is_empty());
-    assert!(with_tools("issing").groups.is_empty());
-}
-
-#[test]
-fn the_trigram_index_stays_in_step_with_reads_rebuilds_and_deletions() {
-    let corpus = Corpus::new();
-    let (_data, mut index) = corpus.indexed();
-    let count = |index: &Index, sql: &str| -> i64 {
-        index.conn.query_row(sql, [], |row| row.get(0)).unwrap()
-    };
-    let pieces = |index: &Index| {
-        count(
-            index,
-            "SELECT count(*) FROM message_trigram WHERE message_trigram MATCH '\"the\"'",
-        )
-    };
-    // The index is whole, and finds just the parts whose text holds the
-    // piece: none of a part gone, none twice.
-    let in_step = |index: &Index| {
-        index
-            .conn
-            .execute(
-                "INSERT INTO message_trigram (message_trigram) VALUES ('integrity-check')",
-                [],
-            )
-            .unwrap();
-        let holding = count(
-            index,
-            "SELECT count(*) FROM message_text WHERE text LIKE '%the%'",
-        );
-        assert_eq!(pieces(index), holding);
-    };
-    in_step(&index);
-    let before = pieces(&index);
-    assert!(before > 0);
-
-    index.reread_all().unwrap();
-    crate::test_support::run(&mut index, &corpus.stores());
-    in_step(&index);
-    assert_eq!(pieces(&index), before, "read again, not twice");
-
-    let row = index.session_row(&claude::SOURCE, MAIN).unwrap().unwrap();
-    index.delete_session(row).unwrap();
-    in_step(&index);
-    assert!(
-        pieces(&index) < before,
-        "a deleted session's text goes with it"
-    );
-
-    index.clear_derived().unwrap();
-    in_step(&index);
-    assert_eq!(pieces(&index), 0);
-
-    // A rebuild reads the library again, and fills it.
-    crate::test_support::run(&mut index, &corpus.stores());
-    in_step(&index);
-    assert_eq!(pieces(&index), before, "filled again by a rebuild");
+    assert!(!search_with_tools(&index, "missing").groups.is_empty());
+    assert!(search_with_tools(&index, "issing").groups.is_empty());
 }
 
 #[test]

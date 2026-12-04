@@ -9,7 +9,7 @@ import {
 import { BridgeError, sessionKey, useBackend } from "../bridge";
 import type { PanelHit } from "../bridge/generated/PanelHit";
 import { useResume } from "../resume/useResume";
-import { resultsOf, searchAnnouncement } from "../search/hits";
+import { resultsOf, searchAnnouncement, TOO_SHORT } from "../search/hits";
 import { kindLabel } from "../search/kinds";
 import {
   type FilterChip,
@@ -221,20 +221,25 @@ function Panel() {
             description={search.error.message}
           />
         )}
-        {searching && search.status === "done" && rows.length === 0 && (
-          <EmptyState
-            title={
-              query.trim()
-                ? `No matches for “${query.trim()}”`
-                : "No sessions match these filters"
-            }
-            description={
-              chips.length > 0
-                ? filteredBy(chips)
-                : "Nothing any session said matches it."
-            }
-          />
-        )}
+        {searching &&
+          search.status === "done" &&
+          rows.length === 0 &&
+          (search.results.tooShort ? (
+            <EmptyState {...TOO_SHORT} />
+          ) : (
+            <EmptyState
+              title={
+                query.trim()
+                  ? `No matches for “${query.trim()}”`
+                  : "No sessions match these filters"
+              }
+              description={
+                chips.length > 0
+                  ? filteredBy(chips)
+                  : "Nothing any session said matches it."
+              }
+            />
+          ))}
         {rows.length > 0 && (
           <ul
             id="panel-results"

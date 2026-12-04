@@ -95,6 +95,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "CLI versions",
         sql: include_str!("schema/0016_cli_versions.sql"),
     },
+    Migration {
+        version: 17,
+        name: "search places",
+        sql: include_str!("schema/0017_search_places.sql"),
+    },
 ];
 
 /// The newest schema this build understands.

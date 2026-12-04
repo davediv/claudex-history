@@ -17,7 +17,13 @@ import { Segmented } from "../ui/Segmented";
 import { SourceBadge } from "../ui/SourceBadge";
 import { Switch } from "../ui/Switch";
 import { sessionLabel, sessionPlace, sessionTitle } from "../ui/titles";
-import { hitId, type ListedHit, resultsOf, searchAnnouncement } from "./hits";
+import {
+  hitId,
+  type ListedHit,
+  resultsOf,
+  searchAnnouncement,
+  TOO_SHORT,
+} from "./hits";
 import { kindLabel } from "./kinds";
 import { type FilterChip, filteredBy } from "./operators";
 import { Snippet } from "./Snippet";
@@ -90,7 +96,7 @@ export function SearchPane({
           onChange={onOrderChange}
         />
         <Announcement text={searchAnnouncement(state)} />
-        {results && (
+        {results && !results.tooShort && (
           <span className="meta search__count">
             {plural(results.groups.length, "session")}
             {results.more ? "+" : ""}
@@ -122,19 +128,23 @@ export function SearchPane({
           description={state.error.message}
         />
       )}
-      {state.status === "done" && results?.groups.length === 0 && (
-        <EmptyState
-          title={`No matches for “${query.trim()}”`}
-          description={[
-            chips.length > 0 && filteredBy(chips),
-            filter === "everything"
-              ? "Nothing any session said matches it."
-              : `Nothing in ${filterLabel} matches it. Choose Everything to search every session.`,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        />
-      )}
+      {state.status === "done" &&
+        results?.groups.length === 0 &&
+        (results.tooShort ? (
+          <EmptyState {...TOO_SHORT} />
+        ) : (
+          <EmptyState
+            title={`No matches for “${query.trim()}”`}
+            description={[
+              chips.length > 0 && filteredBy(chips),
+              filter === "everything"
+                ? "Nothing any session said matches it."
+                : `Nothing in ${filterLabel} matches it. Choose Everything to search every session.`,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          />
+        ))}
       {listed.length > 0 && (
         <div
           ref={list}

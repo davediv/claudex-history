@@ -9,8 +9,10 @@
 //!   temporary data folder, and prints numbers only.
 //!
 //! The work goes in `CLAUDEX_BENCH_DIR` (the system's temporary folder
-//! unless set) and is deleted at the end. `CLAUDEX_BENCH_IDLE_SECS` sets how
-//! long idle CPU is measured (30 s).
+//! unless set) and is deleted at the end, unless `CLAUDEX_BENCH_KEEP=1` keeps
+//! it. `CLAUDEX_BENCH_SEARCH=<data folder>` measures search alone on an
+//! index kept that way. `CLAUDEX_BENCH_IDLE_SECS` sets how long idle CPU is
+//! measured (30 s).
 
 mod gate;
 mod library;
@@ -122,6 +124,10 @@ struct Settings {
     bytes: u64,
     dir: PathBuf,
     idle: Duration,
+    /// Whether the work folder is kept at the end.
+    keep: bool,
+    /// The data folder of a kept index, to measure search alone.
+    search: Option<PathBuf>,
 }
 
 /// The environment variable `name`, when it is set and not empty.
@@ -149,6 +155,8 @@ impl Settings {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(30),
             ),
+            keep: flag("CLAUDEX_BENCH_KEEP"),
+            search: var("CLAUDEX_BENCH_SEARCH").map(PathBuf::from),
         }
     }
 }
@@ -157,6 +165,14 @@ impl Settings {
 #[ignore = "the performance benchmark; run by `bun run bench` or `bun run bench:real`"]
 fn benchmark() {
     let settings = Settings::from_env();
+    if let Some(data) = &settings.search {
+        println!(
+            "Claudex History benchmark: search alone, on {}",
+            data.display()
+        );
+        report_search(&Index::open_in(data).expect("open the index"));
+        return;
+    }
     let work = settings
         .dir
         .join(format!("claudex-bench-{}", std::process::id()));
@@ -168,7 +184,11 @@ fn benchmark() {
     } else {
         synthetic(&settings, &work.join("library"), &data);
     }
-    let _ = std::fs::remove_dir_all(&work);
+    if settings.keep {
+        println!("  kept: {}", work.display());
+    } else {
+        let _ = std::fs::remove_dir_all(&work);
+    }
 }
 
 /// Measures a synthetic library of `settings.bytes`.
@@ -386,24 +406,7 @@ fn describe_library(made: &Generated) {
 /// Measures search, a large transcript's first content, idle CPU, the
 /// index's size against the library's `on_disk` bytes, and the tokenizer.
 fn measure_library(data: &Path, source: &Source, large: &str, on_disk: u64, idle_cpu: Option<f64>) {
-    let index = Index::open_in(data).expect("open the index");
-    let (latencies, slowest) = search_latencies(&index);
-    let search = Percentiles::of(&latencies);
-    println!(
-        "  search: p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms over {} queries x {ROUNDS} (target p95 {SEARCH_P95_MS:.0} ms: {})",
-        search.p50,
-        search.p95,
-        search.max,
-        QUERIES.len(),
-        verdict(search.p95 <= SEARCH_P95_MS)
-    );
-    let slow: Vec<String> = slowest
-        .iter()
-        .take(5)
-        .map(|(at, ms)| format!("#{} {ms:.0} ms", at + 1))
-        .collect();
-    println!("    slowest queries: {}", slow.join(", "));
-    drop(index);
+    report_search(&Index::open_in(data).expect("open the index"));
 
     let first_content = first_content(data, source, large);
     println!(
@@ -429,6 +432,26 @@ fn measure_library(data: &Path, source: &Source, large: &str, on_disk: u64, idle
         archive_bytes as f64 / on_disk as f64
     );
     tokenizer(data);
+}
+
+/// Measures the fixed query set on `index` and prints the figures.
+fn report_search(index: &Index) {
+    let (latencies, slowest) = search_latencies(index);
+    let search = Percentiles::of(&latencies);
+    println!(
+        "  search: p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms over {} queries x {ROUNDS} (target p95 {SEARCH_P95_MS:.0} ms: {})",
+        search.p50,
+        search.p95,
+        search.max,
+        QUERIES.len(),
+        verdict(search.p95 <= SEARCH_P95_MS)
+    );
+    let slow: Vec<String> = slowest
+        .iter()
+        .take(5)
+        .map(|(at, ms)| format!("#{} {ms:.0} ms", at + 1))
+        .collect();
+    println!("    slowest queries: {}", slow.join(", "));
 }
 
 /// Every query's latency in milliseconds over [`ROUNDS`] after a warming

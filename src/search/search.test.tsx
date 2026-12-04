@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Backend } from "../bridge";
 import type { SearchResults } from "../bridge/generated/SearchResults";
 import { createMockBackend, type MockBackend } from "../bridge/mock";
-import { NO_CHIPS, parseQuery } from "../bridge/mock-search";
+import { NO_CHIPS, parseQuery, searchedTerms } from "../bridge/mock-search";
 import {
   badgeSource,
   renderShell,
@@ -53,6 +53,23 @@ describe("searching", () => {
 
     await user.clear(searchField());
     await user.keyboard(`"${BOTH}"`);
+    await waitFor(() => expect(groups().length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("asks for a second letter instead of searching one, and searches the words before it", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await searchFor(user, "c");
+    const hint = { selector: ".empty-state__title" };
+    expect(await screen.findByText("Keep typing", hint)).toBeTruthy();
+    expect(screen.queryByText(/No matches for/)).toBeNull();
+    expect(screen.queryByText(/\d+ sessions?/)).toBeNull();
+    await user.keyboard("o");
+    await waitFor(() => expect(groups().length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByText("Keep typing", hint)).toBeNull();
+
+    await user.clear(searchField());
+    await user.keyboard("cobalt h");
     await waitFor(() => expect(groups().length).toBeGreaterThanOrEqual(2));
   });
 
@@ -177,5 +194,24 @@ describe("a search query", () => {
       { words: ["half"], prefix: true },
     ]);
     expect(parseQuery(" -- ")).toEqual([]);
+  });
+
+  it("leaves out a last word of one character until a second is typed", () => {
+    expect(searchedTerms("r")).toEqual({ terms: [], tooShort: true });
+    expect(searchedTerms("ranking o")).toEqual({
+      terms: [{ words: ["ranking"], prefix: false }],
+      tooShort: false,
+    });
+    expect(searchedTerms('"cobalt h')).toEqual({
+      terms: [{ words: ["cobalt"], prefix: false }],
+      tooShort: false,
+    });
+    expect(searchedTerms("r ")).toEqual({
+      terms: [{ words: ["r"], prefix: false }],
+      tooShort: false,
+    });
+    expect(searchedTerms("ra").terms).toEqual([
+      { words: ["ra"], prefix: true },
+    ]);
   });
 });

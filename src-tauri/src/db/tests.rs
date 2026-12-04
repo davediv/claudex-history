@@ -407,7 +407,15 @@ fn clearing_the_db_empties_derived_tables_and_keeps_own_data() {
     let derived = derived_tables(&index.conn).unwrap();
     assert_eq!(
         derived,
-        ["message_text", "messages", "projects", "sessions", "stores"],
+        [
+            "context_text",
+            "message_text",
+            "messages",
+            "projects",
+            "sessions",
+            "stores",
+            "tool_text"
+        ],
         "the search index is derived, its shadow tables with it"
     );
 

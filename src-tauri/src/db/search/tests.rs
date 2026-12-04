@@ -585,3 +585,118 @@ fn a_search_finds_tool_output_commands_and_thinking_only_with_tools_switched_on(
     };
     assert_eq!(index.search(&mine).unwrap().groups.len(), 1);
 }
+
+#[test]
+fn a_last_word_of_one_character_waits_for_a_second_and_the_words_before_it_are_searched() {
+    let typed = |text: &str| searched(text);
+    assert_eq!(typed("r"), (None, true));
+    assert_eq!(typed("\"r"), (None, true));
+    assert_eq!(typed("並"), (None, true));
+    assert_eq!(typed("ranking o"), (Some("\"ranking\"".into()), false));
+    assert_eq!(typed("\"cobalt h"), (Some("\"cobalt\"".into()), false));
+    assert_eq!(typed("a+b"), (Some("\"a+\"".into()), false));
+    // A finished word of one letter is a word like any other.
+    assert_eq!(typed("r "), (Some("\"r\"".into()), false));
+    assert_eq!(typed("ra"), (Some("\"ra\"*".into()), false));
+    assert_eq!(typed("並び"), (Some("\"並び\"*".into()), false));
+    assert_eq!(typed(" -- "), (None, false));
+
+    let (_corpus, _data, index) = indexed_corpus();
+    let one = search(&index, "c");
+    assert!(one.too_short && one.groups.is_empty() && !one.more);
+    assert!(!search(&index, "co").too_short);
+    assert_eq!(
+        search(&index, "cobalt h"),
+        search(&index, "cobalt "),
+        "the words before it are searched meanwhile"
+    );
+}
+
+#[test]
+fn a_search_hit_in_a_subagent_of_a_subagent_is_listed_under_the_session_that_started_them() {
+    const CODEX_MAIN: &str = "c0de0000-0000-7000-8000-000000000001";
+    const GRANDCHILD: &str = "c0de0000-0000-7000-8000-000000000003";
+    let (_corpus, _data, index) = indexed_corpus();
+    let results = search(&index, "\"Top three for\"");
+    assert_eq!(found(&results), [format!("codex:{CODEX_MAIN}")]);
+    let hits = &results.groups[0].hits;
+    assert!(
+        hits.iter()
+            .any(|hit| hit.in_subagent && hit.session_id == GRANDCHILD),
+        "{hits:?}"
+    );
+}
+
+#[test]
+fn a_parts_rowid_says_its_session_message_and_kind_and_what_was_said_is_kept_apart() {
+    for kind in SearchKind::CODED {
+        let row = text_row(42, 7, kind).unwrap();
+        assert_eq!(
+            (session_of(row), order_of(row), kind_at(row)),
+            (42, 7, kind)
+        );
+        let (tables, codes) = scope(&[kind]);
+        assert_eq!(tables, [table_of(row)]);
+        assert_eq!(codes >> (row & 15) & 1, 1);
+    }
+    assert_eq!(scope(&SearchKind::SAID).0, ["message_text"]);
+    assert_eq!(
+        scope(&SearchKind::WITH_TOOLS).0,
+        ["message_text", "tool_text"]
+    );
+    assert_eq!(text_row(SESSION_ROWS, 0, SearchKind::Person), None);
+    assert_eq!(text_row(1, ORDERS, SearchKind::Person), None);
+}
+
+#[test]
+fn a_search_matching_more_than_it_ranks_ranks_the_newest_sessions_listed_and_says_more_match() {
+    let (_corpus, _data, index) = indexed_corpus();
+    // With room to rank every match, "the" is found in many sessions.
+    let ranking = |text: &str, chips: ChipFilters, ranked: u32| {
+        let query = SearchQuery {
+            chips,
+            ..query(text, SessionFilter::Everything)
+        };
+        index
+            .search_ranking(&query, &SearchKind::SAID, ranked)
+            .unwrap()
+    };
+    let all = ranking("the ", ChipFilters::default(), 1_000_000);
+    assert!(all.groups.len() > 10 && !all.more);
+    assert_eq!(all, search(&index, "the "));
+
+    // With room for one message, only the newest session listed is ranked —
+    // the newest that holds the chips, when there are chips.
+    let newest = ranking("the ", ChipFilters::default(), 1);
+    assert_eq!(
+        found(&newest),
+        ["codex:c0de0000-0000-7000-8000-000000000009"]
+    );
+    assert!(newest.more);
+    let claude = ChipFilters {
+        sources: vec!["claudeCode".into()],
+        ..ChipFilters::default()
+    };
+    let newest_claude = ranking("the ", claude, 1);
+    assert_eq!(
+        found(&newest_claude),
+        ["claudeCode:c1a0de00-0000-4000-8000-000000000001"]
+    );
+    assert!(newest_claude.more);
+    // Its hits are those it holds when every match is ranked.
+    let whole = all
+        .groups
+        .iter()
+        .find(|group| group.session.id == newest_claude.groups[0].session.id)
+        .unwrap();
+    assert_eq!(newest_claude.groups[0], *whole);
+
+    // When the sessions ranked are every one listed, nothing more matches.
+    let since = ChipFilters {
+        after: Some("2026-11-25T00:00:00Z".parse().unwrap()),
+        ..ChipFilters::default()
+    };
+    let only = ranking("the ", since, 1);
+    assert_eq!(found(&only), found(&newest));
+    assert!(!only.more);
+}

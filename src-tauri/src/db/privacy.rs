@@ -58,7 +58,7 @@ struct Leaving {
 
 impl Index {
     /// Takes the session `id` from `source` out of the app with its
-    /// subagents: their index entries are deleted, and they are listed as
+    /// subagents, however deeply nested: their index entries are deleted, and they are listed as
     /// removed so no run indexes them again (D-51). Returns the ids taken
     /// out, the session's first, so their archive copies can be deleted;
     /// `None` when the session is not indexed.
@@ -75,11 +75,18 @@ impl Index {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let leaving: Vec<Leaving> = tx
             .prepare(
-                "SELECT session_id, parent_session_id, custom_title, generated_title,
+                "WITH RECURSIVE family (session_id) AS (
+                    SELECT ?2
+                    UNION
+                    SELECT child.session_id FROM family
+                    CROSS JOIN sessions AS child ON child.source = ?1
+                        AND child.parent_session_id = family.session_id
+                        AND +child.kind = 'subagent'
+                )
+                SELECT session_id, parent_session_id, custom_title, generated_title,
                     first_prompt, last_active, file_path
                 FROM sessions
-                WHERE source = ?1 AND (session_id = ?2
-                    OR (parent_session_id = ?2 AND kind = 'subagent'))
+                WHERE source = ?1 AND session_id IN (SELECT session_id FROM family)
                 ORDER BY session_id = ?2 DESC, session_id",
             )?
             .query_map(params![source.id(), id], |row| {
@@ -184,8 +191,15 @@ impl Index {
             .is_some();
         self.conn
             .prepare_cached(
-                "DELETE FROM own_removed_sessions
-                WHERE source = ?1 AND (session_id = ?2 OR parent_session_id = ?2)",
+                "WITH RECURSIVE family (session_id) AS (
+                    SELECT ?2
+                    UNION
+                    SELECT removed.session_id FROM own_removed_sessions AS removed
+                    JOIN family ON removed.parent_session_id = family.session_id
+                    WHERE removed.source = ?1
+                )
+                DELETE FROM own_removed_sessions
+                WHERE source = ?1 AND session_id IN (SELECT session_id FROM family)",
             )?
             .execute(params![source.id(), id])?;
         Ok(listed)
@@ -234,16 +248,20 @@ impl Index {
             ON CONFLICT (root_path) DO UPDATE SET excluded_at = excluded.excluded_at",
             params![root, name, remote, now_ms()],
         )?;
-        // The project's sessions, and the subagents they started wherever
-        // those were placed.
+        // The project's sessions, and the subagents they started, and those
+        // subagents' own, wherever those were placed. Each step finds a
+        // session's subagents by their parent (`search::listed_query`).
         let leaving: Vec<(Source, String)> = tx
             .prepare(
-                "SELECT source, session_id FROM sessions WHERE project_id = ?1
-                UNION
-                SELECT child.source, child.session_id FROM sessions AS child
-                JOIN sessions AS parent ON parent.source = child.source
-                    AND parent.session_id = child.parent_session_id
-                WHERE parent.project_id = ?1 AND child.kind = 'subagent'",
+                "WITH RECURSIVE leaving (source, session_id) AS (
+                    SELECT source, session_id FROM sessions WHERE project_id = ?1
+                    UNION
+                    SELECT child.source, child.session_id FROM leaving
+                    CROSS JOIN sessions AS child ON child.source = leaving.source
+                        AND child.parent_session_id = leaving.session_id
+                        AND +child.kind = 'subagent'
+                )
+                SELECT source, session_id FROM leaving",
             )?
             .query_map([project_id], |row| {
                 Ok((Source::from(row.get::<_, String>(0)?), row.get(1)?))

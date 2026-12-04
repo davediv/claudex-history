@@ -55,6 +55,28 @@ export function parseQuery(text: string): Term[] {
   return terms;
 }
 
+/**
+ * The terms a search looks for in `text`, as the core reads it: a last word
+ * of one letter or digit still being typed is left out, and when nothing is
+ * left the search asks for another (PRD §3.4).
+ */
+export function searchedTerms(text: string): {
+  terms: Term[];
+  tooShort: boolean;
+} {
+  const terms = parseQuery(text);
+  const last = terms.at(-1);
+  const typed = last?.prefix ? last.words.at(-1) : undefined;
+  if (!last || typed === undefined || [...typed].length !== 1) {
+    return { terms, tooShort: false };
+  }
+  const words = last.words.slice(0, -1);
+  const kept = words.length
+    ? [...terms.slice(0, -1), { words, prefix: false }]
+    : terms.slice(0, -1);
+  return { terms: kept, tooShort: kept.length === 0 };
+}
+
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -178,8 +200,8 @@ export function mockSearch(
   const kinds: readonly SearchKind[] = query.includeTools
     ? ["person", "agent", "thinking", "toolInput", "toolOutput"]
     : ["person", "agent"];
-  const terms = parseQuery(query.text);
-  if (terms.length === 0) return { groups: [], more: false };
+  const { terms, tooShort } = searchedTerms(query.text);
+  if (terms.length === 0) return { groups: [], more: false, tooShort };
   const patterns = terms.map(patternOf);
   const rows = new Map(corpus.library.map((row) => [sessionKey(row), row]));
   const groups = new Map<string, SearchGroup>();
@@ -235,5 +257,6 @@ export function mockSearch(
   return {
     groups: found.slice(0, MAX_GROUPS),
     more: found.length > MAX_GROUPS,
+    tooShort: false,
   };
 }

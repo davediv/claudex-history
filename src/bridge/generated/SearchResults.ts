@@ -12,4 +12,9 @@ groups: Array<SearchGroup>,
 /**
  * Whether more sessions matched than are listed.
  */
-more: boolean, };
+more: boolean, 
+/**
+ * Whether nothing was searched because the query is one letter or
+ * digit still being typed: the person is asked for another (PRD §3.4).
+ */
+tooShort: boolean, };

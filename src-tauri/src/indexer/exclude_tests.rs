@@ -121,3 +121,29 @@ fn an_exclusion_survives_a_relaunch_and_a_rebuild_and_including_it_reads_it_agai
     assert!(index.excluded_projects().unwrap().is_empty());
     assert!(!index.include_project(&root).unwrap());
 }
+
+#[test]
+fn an_excluded_project_takes_its_sessions_subagents_however_deeply_nested() {
+    let (_data, mut index) = crate::test_support::temp_index();
+    index
+        .conn_for_tests()
+        .execute_batch(
+            "INSERT INTO projects (id, name, root_path) VALUES (1, 'app', '/work/app');
+            INSERT INTO sessions (source, session_id, kind, project_id, parent_session_id)
+            VALUES ('codex', 'top', 'mine', 1, NULL),
+                ('codex', 'child', 'subagent', NULL, 'top'),
+                ('codex', 'grandchild', 'subagent', NULL, 'child'),
+                ('codex', 'other', 'mine', NULL, NULL);",
+        )
+        .unwrap();
+    let mut left: Vec<String> = index
+        .exclude_project(1)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    left.sort();
+    assert_eq!(left, ["child", "grandchild", "top"]);
+    assert!(index.session(&codex::SOURCE, "other").unwrap().is_some());
+}

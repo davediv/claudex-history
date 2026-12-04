@@ -656,6 +656,7 @@ impl Index {
         let tx = self.conn.transaction()?;
         let row_id = upsert_session(&tx, read.session, SessionState::SourcePresent)?;
         if read.replace {
+            search::delete_text(&tx, row_id)?;
             tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
                 .execute([row_id])?;
         }
@@ -691,6 +692,7 @@ impl Index {
     pub fn record_archive_read(&mut self, read: &ArchiveRead<'_>) -> Result<(), DbError> {
         let tx = self.conn.transaction()?;
         upsert_session(&tx, read.session, SessionState::SourceDeleted)?;
+        search::delete_text(&tx, read.row_id)?;
         tx.prepare_cached("DELETE FROM messages WHERE session_id = ?1")?
             .execute([read.row_id])?;
         insert_messages(&tx, read.row_id, read.messages)?;
@@ -861,7 +863,6 @@ fn insert_messages(
     messages: &[Message],
 ) -> Result<(), DbError> {
     let mut encoder = content::Encoder::new()?;
-    let mut text = conn.prepare_cached(search::INSERT_TEXT)?;
     let mut insert = conn.prepare_cached(
         "INSERT INTO messages (
             session_id, ord, time, author, context, kind, abandoned, content, compressed,
@@ -894,8 +895,8 @@ fn insert_messages(
                 _ => None,
             },
         ])?;
-        search::index_text(&mut text, conn.last_insert_rowid(), message)?;
     }
+    search::index_texts(conn, session_row, messages)?;
     Ok(())
 }
 

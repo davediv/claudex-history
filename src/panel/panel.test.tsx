@@ -86,6 +86,19 @@ describe("the quick-search panel", () => {
     ).toBeTruthy();
   });
 
+  it("asks for a second letter rather than search for one", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.type(searchField(), "c");
+    const hint = { selector: ".empty-state__title" };
+    expect(await screen.findByText("Keep typing", hint)).toBeTruthy();
+    expect(screen.queryByText(/No matches for/)).toBeNull();
+    await user.type(searchField(), "obalt");
+    expect(
+      within(await results()).getAllByRole("option").length,
+    ).toBeGreaterThan(0);
+  });
+
   it("moves with the arrows and opens the selected hit in the main window", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend();

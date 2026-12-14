@@ -324,7 +324,7 @@ const SessionOption = memo(function SessionOption({
       onClick={() => onSelect(row)}
       onContextMenu={(event) => onMenu(row, event)}
     >
-      {/* Heard in words; its short forms ("CC", "3h") are only seen. */}
+      {/* Heard in words; its short forms (a badge, "3h") are only seen. */}
       <span className="visually-hidden">{sessionLabel(row)}</span>
       <span className="list-row__title" dir="auto" aria-hidden="true">
         {sessionTitle(row)}

@@ -22,7 +22,7 @@ export function sessionPlace(
  * What a row naming `session` says to a screen reader, in the order it is
  * read: its title, source, project and how long ago it was active, then
  * whether it is starred, its branch, subagents and tags, and whether its
- * file is gone (D-90). The row's own short forms ("3h", a badge's "CC")
+ * file is gone (D-90). The row's own short forms ("3h", a badge's icon)
  * read badly aloud.
  */
 export function sessionLabel(session: SessionRow): string {

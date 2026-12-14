@@ -70,8 +70,6 @@ const TEXT_PAIRS: [string, string][] = [
   ),
   ["--color-on-accent", "--color-accent"],
   ["--color-on-accent", "--color-accent-hover"],
-  ["--color-claude-text", "--color-claude-bg"],
-  ["--color-codex-text", "--color-codex-bg"],
   ["--color-info-text", "--color-info-bg"],
   ["--color-success-text", "--color-success-bg"],
   ["--color-warning-text", "--color-warning-bg"],

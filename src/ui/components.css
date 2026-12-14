@@ -130,27 +130,27 @@ button.chip {
 
 .source-badge {
   display: inline-block;
+  flex: none;
+}
+
+/* A source the app knows, as its product's own icon in its own colours. */
+.source-badge--icon {
+  width: 16px;
+  height: 16px;
+  /* An image has no text baseline to sit on in a row laid out by one. */
+  align-self: center;
+}
+
+/* One it does not, as the first two letters of its id. */
+.source-badge--letters {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   line-height: 18px;
-}
-
-.source-badge--claudeCode {
-  background: var(--color-claude-bg);
-  color: var(--color-claude-text);
-}
-
-.source-badge--codex {
-  background: var(--color-codex-bg);
-  color: var(--color-codex-text);
-}
-
-.source-badge--other {
-  background: var(--color-surface-raised);
-  color: var(--color-text-secondary);
 }
 
 .switch {

@@ -3,6 +3,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import claudeIcon from "../assets/sources/claude-icon.svg";
+import codexIcon from "../assets/sources/codex-icon.svg";
 import { Button, IconButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import {
@@ -81,7 +83,7 @@ describe("shell base components", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it("SourceBadge names the source and abbreviates it", () => {
+  it("SourceBadge shows a known source's icon and abbreviates one not known", () => {
     render(
       <>
         <SourceBadge source="claudeCode" />
@@ -89,11 +91,18 @@ describe("shell base components", () => {
         <SourceBadge source="gemini" />
       </>,
     );
-    expect(screen.getByRole("img", { name: "Claude Code" }).textContent).toBe(
-      "CC",
-    );
-    expect(screen.getByRole("img", { name: "Codex" }).textContent).toBe("CX");
+    const claude = screen.getByRole("img", { name: "Claude Code" });
+    const codex = screen.getByRole("img", { name: "Codex" });
+    expect(claude.getAttribute("src")).toBe(claudeIcon);
+    expect(codex.getAttribute("src")).toBe(codexIcon);
+    expect(claude.textContent).toBe("");
     expect(screen.getByRole("img", { name: "gemini" }).textContent).toBe("GE");
+  });
+
+  it("SourceBadge can be only seen, where its row already names the source", () => {
+    const { container } = render(<SourceBadge source="codex" hidden />);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(container.querySelector("img")?.getAttribute("title")).toBe("Codex");
   });
 
   it("EmptyState shows its title, description and action", () => {

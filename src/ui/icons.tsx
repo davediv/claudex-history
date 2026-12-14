@@ -94,6 +94,15 @@ export function ChevronDownIcon(props: IconProps) {
   );
 }
 
+/** Arrows opening up and down: show what is around. */
+export function UnfoldIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m4.5 6 3.5-3.5L11.5 6M4.5 10l3.5 3.5 3.5-3.5" />
+    </Icon>
+  );
+}
+
 /** Two overlapping pages: copy. */
 export function CopyIcon(props: IconProps) {
   return (

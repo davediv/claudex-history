@@ -40,7 +40,10 @@ export function SubagentTranscript({
   /** The parent's chips, which these follow on Expand all and Collapse all. */
   base: ChipBase;
 }) {
-  const query = useMemo(() => ({ source, id, context: false }), [source, id]);
+  const query = useMemo(
+    () => ({ source, id, view: "conversation" as const }),
+    [source, id],
+  );
   const session = useMemo(() => ({ source, id }), [source, id]);
   const pager = usePager(fetchTranscript, NESTED_PAGE, query, null);
   const chips = useChips(source, id, base);
@@ -56,7 +59,7 @@ export function SubagentTranscript({
   useEffect(() => {
     if (!target || target.sessionId !== id) return;
     let live = true;
-    backend.transcriptPosition(source, id, false, target.order).then(
+    backend.transcriptPosition(source, id, "conversation", target.order).then(
       (index) => {
         if (!live) return;
         setLimit((count) => Math.max(count, index + 1));

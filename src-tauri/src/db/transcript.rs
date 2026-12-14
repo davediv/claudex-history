@@ -3,7 +3,7 @@
 //! (D-79, NFR-03), and what its header names.
 
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{DbError, Index, SessionMarks, SessionState, read_messages, select_messages};
 use crate::model::{Message, MessageKind, Source, ToolOutput};
@@ -70,23 +70,47 @@ pub struct TranscriptPage {
     pub total: u32,
 }
 
-/// The messages a transcript shows while context is hidden: the person's,
-/// the agent's, and the boundaries between them, such as a compaction.
-/// Injected text and unrecognised records wait for "Show context" (D-77).
-/// Word for word the condition of the `messages_shown` index.
+/// Which of a session's messages its transcript shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptView {
+    /// The person's messages, the agent's, and the boundaries between them,
+    /// such as a compaction. Injected text and unrecognised records wait for
+    /// "Show context" (D-77).
+    Conversation,
+    /// Those and the context too: every message but the turn boundaries,
+    /// which mark nothing a person reads.
+    WithContext,
+    /// Only what the person typed: their prompts, without the agent's
+    /// replies and tool calls, so one is found among them.
+    Prompts,
+}
+
+impl TranscriptView {
+    /// Every view, for the tests that hold of each.
+    #[cfg(test)]
+    pub(super) const ALL: [Self; 3] = [Self::Conversation, Self::WithContext, Self::Prompts];
+}
+
+/// The messages of [`TranscriptView::Conversation`]. Word for word the
+/// condition of the `messages_shown` index.
 const WITHOUT_CONTEXT: &str = "(author <> 'context' OR kind = 'marker')
     AND coalesce(marker, '') NOT IN ('turnStarted', 'turnCompleted')";
 
-/// With context, every message but the turn boundaries, which mark nothing
-/// a person reads.
+/// The messages of [`TranscriptView::WithContext`].
 const WITH_CONTEXT: &str = "coalesce(marker, '') NOT IN ('turnStarted', 'turnCompleted')";
 
-/// The condition on messages a transcript shows, with context or without.
-pub(super) fn shown(context: bool) -> &'static str {
-    if context {
-        WITH_CONTEXT
-    } else {
-        WITHOUT_CONTEXT
+/// The messages of [`TranscriptView::Prompts`]. Word for word the condition
+/// of the `messages_typed` index.
+const PROMPTS: &str = "author = 'person'";
+
+/// The condition on the messages a transcript shows in `view`.
+pub(super) fn shown(view: TranscriptView) -> &'static str {
+    match view {
+        TranscriptView::Conversation => WITHOUT_CONTEXT,
+        TranscriptView::WithContext => WITH_CONTEXT,
+        TranscriptView::Prompts => PROMPTS,
     }
 }
 
@@ -142,21 +166,20 @@ impl Index {
         let sql = format!(
             "{} AND {} AND kind NOT IN (SELECT value FROM json_each(?2)) ORDER BY ord",
             select_messages!("WHERE session_id = ?1"),
-            shown(false)
+            shown(TranscriptView::Conversation)
         );
         let mut statement = self.conn.prepare_cached(&sql)?;
         read_messages(statement.query(params![row, serde_json::to_string(left_out)?])?)
     }
 
     /// Where the message at `order` in the session `id` from `source` is
-    /// among the messages its transcript shows, with `context` or without:
-    /// how many shown come before it. `None` when the session is not
-    /// indexed.
+    /// among the messages its transcript shows in `view`: how many shown
+    /// come before it. `None` when the session is not indexed.
     pub fn transcript_position(
         &self,
         source: &Source,
         id: &str,
-        context: bool,
+        view: TranscriptView,
         order: u64,
     ) -> Result<Option<u32>, DbError> {
         let Some(row) = self.session_row(source, id)? else {
@@ -164,7 +187,7 @@ impl Index {
         };
         let sql = format!(
             "SELECT count(*) FROM messages WHERE session_id = ?1 AND ord < ?2 AND {}",
-            shown(context)
+            shown(view)
         );
         let before = self
             .conn
@@ -174,26 +197,26 @@ impl Index {
     }
 
     /// Up to `limit` of the messages the transcript of the session `id`
-    /// from `source` shows, with `context` or without, from `offset` on, and
-    /// how many it shows in all. `None` when the session is not indexed.
+    /// from `source` shows in `view`, from `offset` on, and how many it
+    /// shows in all. `None` when the session is not indexed.
     pub fn transcript_page(
         &self,
         source: &Source,
         id: &str,
-        context: bool,
+        view: TranscriptView,
         offset: u32,
         limit: u32,
     ) -> Result<Option<TranscriptPage>, DbError> {
         let Some(row) = self.session_row(source, id)? else {
             return Ok(None);
         };
-        let mut statement = self.conn.prepare_cached(&shown_query(context))?;
+        let mut statement = self.conn.prepare_cached(&shown_query(view))?;
         let messages = read_messages(statement.query(params![row, limit, offset])?)?;
         let total = self
             .conn
             .prepare_cached(&format!(
                 "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
-                shown(context)
+                shown(view)
             ))?
             .query_row([row], |row| row.get(0))?;
         Ok(Some(TranscriptPage {
@@ -239,15 +262,15 @@ impl Index {
     }
 }
 
-/// The query for the messages a transcript shows, with `context` or
-/// without, in recorded order: the session's row is `?1`, and `?2` and `?3`
-/// limit and skip (`-1` and `0` for all of them). Pages and find share it,
-/// so a match's index is its message's place in the pages.
-pub(super) fn shown_query(context: bool) -> String {
+/// The query for the messages a transcript shows in `view`, in recorded
+/// order: the session's row is `?1`, and `?2` and `?3` limit and skip (`-1`
+/// and `0` for all of them). Pages and find share it, so a match's index is
+/// its message's place in the pages.
+pub(super) fn shown_query(view: TranscriptView) -> String {
     format!(
         "{} AND {} ORDER BY ord LIMIT ?2 OFFSET ?3",
         select_messages!("WHERE session_id = ?1"),
-        shown(context)
+        shown(view)
     )
 }
 
@@ -289,8 +312,18 @@ mod tests {
     const LARGE: &str = "c1a0de00-0000-4000-8000-000000000008";
 
     fn page(index: &Index, id: &str, offset: u32, limit: u32) -> TranscriptPage {
+        page_of(index, id, TranscriptView::Conversation, offset, limit)
+    }
+
+    fn page_of(
+        index: &Index,
+        id: &str,
+        view: TranscriptView,
+        offset: u32,
+        limit: u32,
+    ) -> TranscriptPage {
         index
-            .transcript_page(&CLAUDE, id, false, offset, limit)
+            .transcript_page(&CLAUDE, id, view, offset, limit)
             .unwrap()
             .unwrap()
     }
@@ -298,25 +331,67 @@ mod tests {
     #[test]
     fn a_messages_position_is_how_many_shown_messages_come_before_it() {
         let (_corpus, _data, index) = indexed_corpus();
-        for context in [false, true] {
-            let rows = index
-                .transcript_page(&CLAUDE, MAIN, context, 0, 500)
-                .unwrap()
-                .unwrap()
-                .rows;
+        for view in TranscriptView::ALL {
+            let rows = page_of(&index, MAIN, view, 0, 500).rows;
             for (at, entry) in rows.iter().enumerate() {
                 let position = index
-                    .transcript_position(&CLAUDE, MAIN, context, entry.message.order)
+                    .transcript_position(&CLAUDE, MAIN, view, entry.message.order)
                     .unwrap();
                 assert_eq!(position, Some(at as u32));
             }
         }
         assert_eq!(
             index
-                .transcript_position(&CLAUDE, "nope", false, 0)
+                .transcript_position(&CLAUDE, "nope", TranscriptView::Conversation, 0)
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn the_prompts_view_shows_only_what_the_person_typed() {
+        let (_corpus, _data, index) = indexed_corpus();
+        for figure in expected_sessions(None) {
+            let source = Source::from(figure["source"].as_str().unwrap().to_owned());
+            let id = figure["id"].as_str().unwrap();
+            let prompts = index
+                .transcript_page(&source, id, TranscriptView::Prompts, 0, 1_000)
+                .unwrap()
+                .unwrap();
+            let typed = figure["messages"]["person"].as_u64().unwrap();
+            assert_eq!(prompts.total as u64, typed, "{}", figure["key"]);
+            assert_eq!(prompts.rows.len() as u64, typed);
+            // They are the conversation's own, in its order, with nothing
+            // of the agent's or the context's between them.
+            let conversation = index
+                .transcript_page(&source, id, TranscriptView::Conversation, 0, 1_000)
+                .unwrap()
+                .unwrap();
+            let persons: Vec<_> = conversation
+                .rows
+                .into_iter()
+                .filter(|entry| entry.message.author == Author::Person)
+                .collect();
+            assert_eq!(prompts.rows, persons, "{}", figure["key"]);
+        }
+    }
+
+    #[test]
+    fn a_reply_is_placed_after_the_prompt_it_answers_in_the_prompts_view() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let conversation = page(&index, MAIN, 0, 500).rows;
+        let mut typed = 0;
+        for entry in &conversation {
+            let position = index
+                .transcript_position(&CLAUDE, MAIN, TranscriptView::Prompts, entry.message.order)
+                .unwrap();
+            // How many prompts come before it: its own place, if it is one.
+            assert_eq!(position, Some(typed));
+            if entry.message.author == Author::Person {
+                typed += 1;
+            }
+        }
+        assert!(typed > 1, "the session holds several prompts");
     }
 
     #[test]
@@ -328,7 +403,7 @@ mod tests {
             let shown = figure["messages"]["person"].as_u64().unwrap()
                 + figure["messages"]["agent"].as_u64().unwrap();
             let page = index
-                .transcript_page(&source, id, false, 0, 1_000)
+                .transcript_page(&source, id, TranscriptView::Conversation, 0, 1_000)
                 .unwrap()
                 .unwrap();
             // Turn boundaries are never shown: count them from the index.
@@ -347,7 +422,7 @@ mod tests {
                     || matches!(entry.message.kind, MessageKind::Marker(_))
             }));
             let all = index
-                .transcript_page(&source, id, true, 0, 1_000)
+                .transcript_page(&source, id, TranscriptView::WithContext, 0, 1_000)
                 .unwrap()
                 .unwrap();
             assert!(all.rows.iter().all(|entry| !is_turn(&entry.message.kind)));
@@ -467,7 +542,13 @@ mod tests {
         );
         assert_eq!(
             index
-                .transcript_page(&CLAUDE, "no-such-session", false, 0, 10)
+                .transcript_page(
+                    &CLAUDE,
+                    "no-such-session",
+                    TranscriptView::Conversation,
+                    0,
+                    10
+                )
                 .unwrap(),
             None
         );

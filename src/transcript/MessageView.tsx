@@ -9,8 +9,10 @@ import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
 import { CONTEXT_LABELS } from "../bridge/messages";
 import { CopyMessage } from "../export/CopyMessage";
 import { formatClock, formatFull } from "../ui/time";
+import { IconButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/cx";
+import { UnfoldIcon } from "../ui/icons";
 import { plural } from "../ui/plural";
 import { knownSource } from "../ui/sources";
 import { Markdown, SessionImages } from "./Markdown";
@@ -74,18 +76,25 @@ type MessageViewProps = MessageBodyProps & {
   leads: boolean;
   /** For a message of a rewound attempt, where it stands in it. */
   rewound: Rewound | null;
+  /**
+   * Shows the message at `order` in the conversation around it, where it is
+   * listed among the person's prompts alone.
+   */
+  onShowInConversation?: (order: number) => void;
 };
 
 /**
  * One message of a transcript, in the session `SessionContext` names: what
  * was said in full, or a one-line chip for a tool call or thinking that
  * opens in place (D-39), with the time it was recorded and an action that
- * copies it as Markdown (US-30).
+ * copies it as Markdown (US-30). A prompt listed without the conversation
+ * has an action that shows it there.
  */
 export const MessageView = memo(function MessageView({
   entry,
   leads,
   rewound,
+  onShowInConversation,
   ...chip
 }: MessageViewProps) {
   const { source } = useContext(SessionContext);
@@ -138,6 +147,14 @@ export const MessageView = memo(function MessageView({
         </div>
       )}
       <div className="message__aside">
+        {shown && onShowInConversation && (
+          <IconButton
+            className="message__jump"
+            label="Show in conversation"
+            icon={<UnfoldIcon />}
+            onClick={() => onShowInConversation(message.order)}
+          />
+        )}
         {shown && <CopyMessage order={message.order} />}
         {message.time && (
           <time

@@ -29,6 +29,7 @@ import type { Source } from "./generated/Source";
 import type { SubagentSummary } from "./generated/SubagentSummary";
 import type { SuggestKind } from "./generated/SuggestKind";
 import type { TranscriptPage } from "./generated/TranscriptPage";
+import type { TranscriptView } from "./generated/TranscriptView";
 import type { UsageQuery } from "./generated/UsageQuery";
 import type { UsageStats } from "./generated/UsageStats";
 import type { UpdateOffer } from "./generated/UpdateOffer";
@@ -112,15 +113,15 @@ export interface Backend {
 
   /**
    * Up to `limit` of the messages the transcript of the session `id` from
-   * `source` shows, with `context` or without, in recorded order, from
-   * `offset` on, and how many it shows in all. Without context it holds the
-   * person's and the agent's messages and the markers between them. Tool
-   * output arrives cut to the core's size cap.
+   * `source` shows in `view`, in recorded order, from `offset` on, and how
+   * many it shows in all: the person's and the agent's messages and the
+   * markers between them, those and the context, or only the prompts the
+   * person typed. Tool output arrives cut to the core's size cap.
    */
   transcriptPage(
     source: Source,
     id: string,
-    context: boolean,
+    view: TranscriptView,
     offset: number,
     limit: number,
   ): Promise<TranscriptPage>;
@@ -133,25 +134,24 @@ export interface Backend {
 
   /**
    * Every place `query` occurs, ignoring case, in the transcript of the
-   * session `id` from `source`, shown with `context` or without: each part of
-   * a message it occurs in, collapsed or off screen, and how often.
+   * session `id` from `source` as `view` shows it: each part of a message it
+   * occurs in, collapsed or off screen, and how often.
    */
   transcriptFind(
     source: Source,
     id: string,
-    context: boolean,
+    view: TranscriptView,
     query: string,
   ): Promise<FindHit[]>;
 
   /**
    * Where the message at `order` in the session `id` from `source` is among
-   * those its transcript shows, with `context` or without: how many come
-   * before it.
+   * those its transcript shows in `view`: how many come before it.
    */
   transcriptPosition(
     source: Source,
     id: string,
-    context: boolean,
+    view: TranscriptView,
     order: number,
   ): Promise<number>;
 

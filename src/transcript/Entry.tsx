@@ -9,6 +9,11 @@ type EntryProps = {
   chips: Chips;
   /** The session's subagents by spawning call, once they have arrived. */
   subagents: ReadonlyMap<string, SubagentSummary> | null;
+  /**
+   * Shows the message at `order` in the conversation, where the list holds
+   * the person's prompts alone.
+   */
+  onShowInConversation?: (order: number) => void;
 };
 
 /**
@@ -16,7 +21,13 @@ type EntryProps = {
  * around it: whether it starts its author's run, and where it stands in a
  * rewound attempt.
  */
-export function Entry({ rows, index, chips, subagents }: EntryProps) {
+export function Entry({
+  rows,
+  index,
+  chips,
+  subagents,
+  onShowInConversation,
+}: EntryProps) {
   const entry = rows.rowAt(index)!;
   const { message } = entry;
   const before = rows.rowAt(index - 1);
@@ -26,7 +37,12 @@ export function Entry({ rows, index, chips, subagents }: EntryProps) {
   return (
     <MessageView
       entry={entry}
-      leads={before?.message.author !== message.author}
+      // Among the prompts alone, each is a turn of its own.
+      leads={
+        onShowInConversation !== undefined ||
+        before?.message.author !== message.author
+      }
+      onShowInConversation={onShowInConversation}
       open={chips.isOpen(message.order)}
       onToggle={chips.toggle}
       whole={chips.whole.get(message.order)}

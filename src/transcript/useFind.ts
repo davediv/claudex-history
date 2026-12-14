@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BridgeError, useBackend } from "../bridge";
 import type { FindHit } from "../bridge/generated/FindHit";
 import type { Source } from "../bridge/generated/Source";
+import type { TranscriptView } from "../bridge/generated/TranscriptView";
 import type { FindState, Occurrence } from "./find";
 import { useLatest } from "../ui/useLatest";
 
@@ -44,14 +45,14 @@ function matchAt({ hits, ends }: Found, nth: number): Occurrence | null {
 }
 
 /**
- * Find within the transcript of the session `id` from `source`, shown with
- * `context` or without. `onStep` is told each match stepped to, and what
+ * Find within the transcript of the session `id` from `source`, among the
+ * messages `view` shows. `onStep` is told each match stepped to, and what
  * is being found (lower case), so the transcript can bring it into view.
  */
 export function useFind(
   source: Source,
   id: string,
-  context: boolean,
+  view: TranscriptView,
   onStep: (match: Occurrence, needle: string) => void,
 ) {
   const backend = useBackend();
@@ -62,9 +63,9 @@ export function useFind(
   const [current, setCurrent] = useState(0);
   const step = useLatest(onStep);
 
-  // Which search the matches answer: a new query, session or context
-  // switch searches again.
-  const key = JSON.stringify([source, id, context, query.toLowerCase()]);
+  // Which search the matches answer: a new query, session or view
+  // searches again.
+  const key = JSON.stringify([source, id, view, query.toLowerCase()]);
   useEffect(() => {
     if (!open || !query) return;
     let live = true;
@@ -84,7 +85,7 @@ export function useFind(
         // The term goes with the match: this render's state predates it.
         if (first) step.current(first, query.toLowerCase());
       };
-      backend.transcriptFind(source, id, context, query).then(
+      backend.transcriptFind(source, id, view, query).then(
         (hits) => settle(hits),
         (reason: unknown) =>
           settle([], BridgeError.from("transcriptFind", reason).message),
@@ -94,7 +95,7 @@ export function useFind(
       live = false;
       clearTimeout(timer);
     };
-  }, [backend, source, id, context, query, open, key, step]);
+  }, [backend, source, id, view, query, open, key, step]);
 
   const answered = open && query && found?.key === key ? found : null;
   const total = answered ? (answered.ends.at(-1) ?? 0) : null;
@@ -125,7 +126,7 @@ export function useFind(
       setOpen(true);
       setFocusRequest((request) => request + 1);
     }, []),
-    close: () => setOpen(false),
+    close: useCallback(() => setOpen(false), []),
     step: (direction: 1 | -1) => {
       if (!answered || !total) return;
       const next = (current + direction + total) % total;

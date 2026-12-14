@@ -13,6 +13,7 @@ import type { IndexStatus } from "../bridge/generated/IndexStatus";
 import type { Message } from "../bridge/generated/Message";
 import type { SessionDetail } from "../bridge/generated/SessionDetail";
 import type { Source } from "../bridge/generated/Source";
+import type { TranscriptView } from "../bridge/generated/TranscriptView";
 import { occurrences, outputOf } from "../bridge/messages";
 import { usePager } from "../bridge/pager";
 import { ExportDialog } from "../export/ExportDialog";
@@ -70,9 +71,10 @@ type TranscriptProps = {
 
 /**
  * A session read as a conversation (US-09): a header naming it, then the
- * person's prompts and the agent's replies in recorded order. Only the
- * messages on screen are rendered, and their pages are fetched as they
- * scroll into view (D-79), so a 30 MB session opens at once (NFR-03).
+ * person's prompts and the agent's replies in recorded order, or the
+ * prompts alone, so one is found among them. Only the messages on screen
+ * are rendered, and their pages are fetched as they scroll into view
+ * (D-79), so a 30 MB session opens at once (NFR-03).
  */
 export function Transcript({
   source,
@@ -88,9 +90,24 @@ export function Transcript({
   const detailRevision = useRevision(headerRevision);
   // Injected text stays hidden until asked for (D-77).
   const [context, setContext] = useState(false);
+  // The person's prompts alone, without the agent's replies and tool calls.
+  const [promptsOnly, setPromptsOnly] = useState(false);
+  const view = viewOf(context, promptsOnly);
+  // A change of view keeps the reader's place: the message to land on.
+  const [place, setPlace] = useState<{ order: number } | null>(null);
+  // A search hit opens in the conversation, where its message is shown
+  // whoever it is from.
+  const [opened, setOpened] = useState(target);
+  if (target !== opened) {
+    setOpened(target);
+    if (target) {
+      setPromptsOnly(false);
+      setPlace(null);
+    }
+  }
   // Export opens its dialog over the transcript (US-31).
   const [exporting, setExporting] = useState(false);
-  const query = useMemo(() => ({ source, id, context }), [source, id, context]);
+  const query = useMemo(() => ({ source, id, view }), [source, id, view]);
   const pager = usePager(fetchTranscript, PAGE_SIZE, query, revision);
   const detail = useSessionDetail(source, id, detailRevision);
   const session = useMemo(() => ({ source, id }), [source, id]);
@@ -138,8 +155,8 @@ export function Transcript({
       }
     });
   }
-  const find = useFind(source, id, context, bringIntoView);
-  const { show: showFind } = find;
+  const find = useFind(source, id, view, bringIntoView);
+  const { show: showFind, close: closeFind } = find;
 
   // A search hit opens the transcript on its message, highlighted (US-15):
   // in this session, or in a subagent whose chip it opens (D-80).
@@ -148,12 +165,13 @@ export function Transcript({
   // The virtualizer can scroll once it knows how many messages there are.
   const counted = pager.total !== null;
   useEffect(() => {
-    if (!target || !counted) return;
+    // A place kept through a change of view is landed on instead.
+    if (!target || !counted || place) return;
     let live = true;
     const failed = () => undefined;
     if (target.sessionId === id) {
       backend
-        .transcriptPosition(source, id, context, target.order)
+        .transcriptPosition(source, id, view, target.order)
         .then((index) => {
           if (!live) return;
           const landing = landingAt(target, index);
@@ -166,20 +184,63 @@ export function Transcript({
       );
       const callOrder = subagent?.callOrder;
       if (callOrder === null || callOrder === undefined) return;
-      backend
-        .transcriptPosition(source, id, context, callOrder)
-        .then((index) => {
-          if (!live) return;
-          // The subagent's own transcript lands on the message.
-          land.current.chips.reveal(callOrder);
-          land.current.virtualizer.scrollToIndex(index, { align: "start" });
-        }, failed);
+      backend.transcriptPosition(source, id, view, callOrder).then((index) => {
+        if (!live) return;
+        // The subagent's own transcript lands on the message.
+        land.current.chips.reveal(callOrder);
+        land.current.virtualizer.scrollToIndex(index, { align: "start" });
+      }, failed);
     }
     return () => {
       live = false;
     };
-  }, [backend, source, id, context, target, subagents, counted, land]);
+  }, [backend, source, id, view, target, subagents, counted, place, land]);
   const marked = find.open ? find.state : markOf(target, landed);
+
+  /**
+   * Keeps the message at the top of the view there through a change of
+   * view. At the very top the new view starts from its start, and while
+   * find is searching it opens on find's first match there instead.
+   */
+  function keepPlace() {
+    const offset = virtualizer.scrollOffset ?? 0;
+    const kept = offset > 0 && !(find.open && find.query);
+    const top = kept && items.find((item) => item.end > offset);
+    const order = top ? pager.rowAt(top.index)?.message.order : undefined;
+    setPlace(order === undefined ? null : { order });
+  }
+
+  // The new view opens on the last message it shows at or before the place
+  // kept: that message itself, or the prompt a reply answers.
+  useEffect(() => {
+    if (!place || !counted) return;
+    let live = true;
+    backend.transcriptPosition(source, id, view, place.order + 1).then(
+      (through) => {
+        if (!live) return;
+        land.current.virtualizer.scrollToIndex(Math.max(0, through - 1), {
+          align: "start",
+        });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [backend, source, id, view, place, counted, land]);
+
+  /**
+   * Shows the prompt at `order` in the conversation around it. Find closes,
+   * so the conversation opens on the prompt, not on a match of its own.
+   */
+  const showInConversation = useCallback(
+    (order: number) => {
+      closeFind();
+      setPromptsOnly(false);
+      setPlace({ order });
+    },
+    [closeFind],
+  );
 
   // The registry's `find` shortcut finds in the open transcript.
   useEffect(() => {
@@ -201,7 +262,15 @@ export function Transcript({
       <TranscriptHeader
         detail={detail}
         context={context}
-        onContextChange={setContext}
+        onContextChange={(shown) => {
+          keepPlace();
+          setContext(shown);
+        }}
+        promptsOnly={promptsOnly}
+        onPromptsOnlyChange={(only) => {
+          keepPlace();
+          setPromptsOnly(only);
+        }}
         allOpen={chips.allOpen}
         onSetAll={chips.setAll}
         onExport={() => setExporting(true)}
@@ -253,12 +322,18 @@ export function Transcript({
           action={<Button onClick={() => pager.load(query)}>Try again</Button>}
         />
       )}
-      {pager.total === 0 && (
-        <EmptyState
-          title="Nothing to show"
-          description="This session holds no messages from you or the agent."
-        />
-      )}
+      {pager.total === 0 &&
+        (promptsOnly ? (
+          <EmptyState
+            title="No prompts"
+            description="This session holds no message you typed."
+          />
+        ) : (
+          <EmptyState
+            title="Nothing to show"
+            description="This session holds no messages from you or the agent."
+          />
+        ))}
       <div
         ref={scroller}
         className="transcript__scroller"
@@ -289,6 +364,9 @@ export function Transcript({
                         index={item.index}
                         chips={chips}
                         subagents={subagents}
+                        onShowInConversation={
+                          promptsOnly ? showInConversation : undefined
+                        }
                       />
                     ) : (
                       <div
@@ -313,6 +391,9 @@ type TranscriptHeaderProps = {
   /** Whether injected context is shown. */
   context: boolean;
   onContextChange: (context: boolean) => void;
+  /** Whether only the person's prompts are shown. */
+  promptsOnly: boolean;
+  onPromptsOnlyChange: (promptsOnly: boolean) => void;
   /** Whether every chip is open. */
   allOpen: boolean;
   /** Opens every chip, or closes every one. */
@@ -324,15 +405,18 @@ type TranscriptHeaderProps = {
 };
 
 /**
- * The session's title, source, project, branch and models, the one switch
- * that opens or closes every chip (D-39), and what can be done with the
- * session: resume it (US-27, US-28, US-29), export it, or take it out of
- * the app; then its star and tags (US-33, US-34), and what Resume last did.
+ * The session's title, source, project, branch and models, and what can be
+ * done with it: resume it (US-27, US-28, US-29), export it, or take it out
+ * of the app; then its star and tags (US-33, US-34) beside the switches that
+ * choose which of its messages are shown and the one that opens or closes
+ * every chip (D-39), and what Resume last did.
  */
 function TranscriptHeader({
   detail,
   context,
   onContextChange,
+  promptsOnly,
+  onPromptsOnlyChange,
   allOpen,
   onSetAll,
   onExport,
@@ -341,30 +425,24 @@ function TranscriptHeader({
   const resume = useResume();
   return (
     <header className="transcript__header">
-      <h2 className="transcript__title" dir="auto">
-        {detail ? sessionTitle(detail) : " "}
-      </h2>
-      {detail && (
-        <p className="transcript__meta">
-          <SourceBadge source={detail.source} />
-          <SourceDeletedMark state={detail.state} />
-          {[detail.project, detail.branch, detail.models.join(", ")]
-            .filter(Boolean)
-            .map((part) => (
-              <span key={part}>{part}</span>
-            ))}
-        </p>
-      )}
+      <div className="transcript__heading">
+        <h2 className="transcript__title" dir="auto">
+          {detail ? sessionTitle(detail) : " "}
+        </h2>
+        {detail && (
+          <p className="transcript__meta">
+            <SourceBadge source={detail.source} />
+            <SourceDeletedMark state={detail.state} />
+            {[detail.project, detail.branch, detail.models.join(", ")]
+              .filter(Boolean)
+              .map((part) => (
+                <span key={part}>{part}</span>
+              ))}
+          </p>
+        )}
+      </div>
       <div className="transcript__controls">
         {detail && <ResumeButton session={detail} actions={resume} />}
-        <Switch
-          label="Show context"
-          checked={context}
-          onChange={onContextChange}
-        />
-        <Button onClick={() => onSetAll(!allOpen)}>
-          {allOpen ? "Collapse all" : "Expand all"}
-        </Button>
         <Button
           aria-haspopup="dialog"
           title="Export as Markdown"
@@ -386,14 +464,31 @@ function TranscriptHeader({
           </Button>
         )}
       </div>
-      {detail && (
-        <div className="transcript__marks">
+      <div className="transcript__bar">
+        {detail && (
           <SessionMarksBar
             key={`${detail.source}:${detail.id}`}
             detail={detail}
           />
+        )}
+        <div className="transcript__view">
+          <Switch
+            label="Only my prompts"
+            checked={promptsOnly}
+            onChange={onPromptsOnlyChange}
+          />
+          {/* Nothing injected is a prompt: it waits for the conversation. */}
+          <Switch
+            label="Show context"
+            checked={context}
+            onChange={onContextChange}
+            disabled={promptsOnly}
+          />
+          <Button onClick={() => onSetAll(!allOpen)}>
+            {allOpen ? "Collapse all" : "Expand all"}
+          </Button>
         </div>
-      )}
+      </div>
       <div className="transcript__resume">
         <ResumeMessage session={detail} actions={resume} />
       </div>
@@ -461,6 +556,15 @@ function UnreadNotice({ detail }: { detail: SessionDetail }) {
       )}
     </div>
   );
+}
+
+/**
+ * Which messages the transcript shows: the prompts alone when only they
+ * are asked for, otherwise the conversation, with its context or without.
+ */
+function viewOf(context: boolean, promptsOnly: boolean): TranscriptView {
+  if (promptsOnly) return "prompts";
+  return context ? "withContext" : "conversation";
 }
 
 /**

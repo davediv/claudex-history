@@ -30,13 +30,13 @@ export function createTauriBackend(): Backend {
     openHit: (hit) => call("openHit", { hit }),
     projects: (filter) => call("projects", { filter }),
     sessionDetail: (source, id) => call("sessionDetail", { source, id }),
-    transcriptPage: (source, id, context, offset, limit) =>
-      call("transcriptPage", { source, id, context, offset, limit }),
+    transcriptPage: (source, id, view, offset, limit) =>
+      call("transcriptPage", { source, id, view, offset, limit }),
     unrecognisedRecords: (source, id) =>
       call("unrecognisedRecords", { source, id }),
     subagents: (source, id) => call("subagents", { source, id }),
-    transcriptFind: (source, id, context, query) =>
-      call("transcriptFind", { source, id, context, query }),
+    transcriptFind: (source, id, view, query) =>
+      call("transcriptFind", { source, id, view, query }),
     transcriptMessage: (source, id, order) =>
       call("transcriptMessage", { source, id, order }),
     messageMarkdown: (source, id, order) =>
@@ -77,8 +77,8 @@ export function createTauriBackend(): Backend {
     excludedProjects: () => call("excludedProjects"),
     includeProject: (root) => call("includeProject", { root }),
     search: (query) => call("search", { query }),
-    transcriptPosition: (source, id, context, order) =>
-      call("transcriptPosition", { source, id, context, order }),
+    transcriptPosition: (source, id, view, order) =>
+      call("transcriptPosition", { source, id, view, order }),
     settings: () => call("settings"),
     updateSettings: (changes) => call("updateSettings", { changes }),
     hotkeyProblem: () => call("hotkeyProblem"),

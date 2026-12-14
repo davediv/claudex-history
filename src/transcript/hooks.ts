@@ -6,19 +6,20 @@ import { useCallback, useMemo, useState } from "react";
 import { type Backend, BridgeError, useBackend, useCommand } from "../bridge";
 import type { Source } from "../bridge/generated/Source";
 import type { TranscriptEntry } from "../bridge/generated/TranscriptEntry";
+import type { TranscriptView } from "../bridge/generated/TranscriptView";
 import type { FetchPage } from "../bridge/pager";
 import type { Whole } from "./ToolDetail";
 
-/** Which transcript, with context or without. */
-type TranscriptQuery = { source: Source; id: string; context: boolean };
+/** Which transcript, and which of its messages. */
+type TranscriptQuery = { source: Source; id: string; view: TranscriptView };
 
 /** Fetches a page of a transcript, for its pager. */
 export const fetchTranscript: FetchPage<TranscriptQuery, TranscriptEntry> = (
   backend,
-  { source, id, context },
+  { source, id, view },
   offset,
   limit,
-) => backend.transcriptPage(source, id, context, offset, limit);
+) => backend.transcriptPage(source, id, view, offset, limit);
 
 /**
  * Which chips are open: every one when `all` is, except the toggled ones,

@@ -5,14 +5,27 @@
   min-height: 0;
 }
 
-/* The header: title and facts, with its switches beside them. */
-.transcript__header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-3);
+/* The header: title and facts, with what can be done beside them, then
+   the star and tags, with the switches that choose what is shown. In a
+   narrow pane each group goes under the one before, so none is squeezed. */
+.transcript__header,
+.transcript__controls,
+.transcript__bar,
+.transcript__view {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.transcript__header {
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-border);
+}
+
+.transcript__heading {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
 .transcript__title {
@@ -103,14 +116,22 @@
   gap: var(--space-1);
 }
 
-.message__aside .copy-message {
+.message__aside .copy-message,
+.message__jump {
   opacity: 0;
 }
 
 .message:hover .copy-message,
 .message .copy-message:focus-within,
-.message .copy-message:has([role="status"]) {
+.message .copy-message:has([role="status"]),
+.message:hover .message__jump,
+.message__jump:focus-visible {
   opacity: 1;
+}
+
+.message__jump {
+  width: 22px;
+  height: 22px;
 }
 
 .message__time {
@@ -322,21 +343,13 @@
   color: var(--color-success-text);
 }
 
-.transcript__controls {
-  display: flex;
-  grid-row: 1 / span 2;
-  grid-column: 2;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.transcript__marks,
+.transcript__bar,
 .transcript__resume {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 
-.transcript__marks {
-  margin-top: var(--space-2);
+.transcript__view {
+  margin-left: auto;
 }
 
 .transcript__resume:empty {

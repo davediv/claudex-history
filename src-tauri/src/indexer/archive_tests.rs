@@ -8,7 +8,7 @@ use std::io::Write;
 use serde_json::json;
 
 use super::*;
-use crate::db::{ArchiveState, SessionFilter};
+use crate::db::{ArchiveState, SessionFilter, TranscriptView};
 use crate::reader::claude;
 use crate::reader::codex;
 use crate::test_support::{
@@ -145,7 +145,9 @@ fn a_session_whose_source_is_deleted_stays_archived_marked_and_reads_as_before()
     let (_data, mut index) = corpus.indexed();
     let row = index.session_row(&claude::SOURCE, MAIN).unwrap().unwrap();
     let messages = index.messages(row).unwrap();
-    let page = |index: &Index| index.transcript_page(&claude::SOURCE, MAIN, true, 0, 500);
+    let page = |index: &Index| {
+        index.transcript_page(&claude::SOURCE, MAIN, TranscriptView::WithContext, 0, 500)
+    };
     let before = page(&index).unwrap();
 
     // The vendor deletes the session: its transcript and its folder.

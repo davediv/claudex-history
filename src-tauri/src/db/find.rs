@@ -9,7 +9,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::transcript::shown_query;
-use super::{DbError, Index, each_message};
+use super::{DbError, Index, TranscriptView, each_message};
 use crate::model::{DiffLine, MarkerKind, Message, MessageKind, Source, ToolCall};
 
 /// The part of a message a match is in, as the transcript shows it: the
@@ -55,14 +55,14 @@ pub struct FindHit {
 
 impl Index {
     /// Every place `query` occurs, ignoring case, in the transcript of the
-    /// session `id` from `source`, shown with `context` or without, in
-    /// recorded order. Messages are read one at a time, so a long session is
-    /// never held whole. `None` when the session is not indexed.
+    /// session `id` from `source` as `view` shows it, in recorded order.
+    /// Messages are read one at a time, so a long session is never held
+    /// whole. `None` when the session is not indexed.
     pub fn transcript_find(
         &self,
         source: &Source,
         id: &str,
-        context: bool,
+        view: TranscriptView,
         query: &str,
     ) -> Result<Option<Vec<FindHit>>, DbError> {
         let Some(row) = self.session_row(source, id)? else {
@@ -73,7 +73,7 @@ impl Index {
         if needle.is_empty() {
             return Ok(Some(hits));
         }
-        let mut statement = self.conn.prepare_cached(&shown_query(context))?;
+        let mut statement = self.conn.prepare_cached(&shown_query(view))?;
         let mut index = 0;
         each_message(statement.query(params![row, -1, 0])?, |message| {
             for (part, texts) in searchable(&message) {
@@ -160,9 +160,11 @@ mod tests {
     const CONTEXT: &str = "c1a0de00-0000-4000-8000-000000000002";
     const LARGE: &str = "c1a0de00-0000-4000-8000-000000000008";
 
-    fn find(index: &Index, id: &str, context: bool, query: &str) -> Vec<FindHit> {
+    const CONVERSATION: TranscriptView = TranscriptView::Conversation;
+
+    fn find(index: &Index, id: &str, view: TranscriptView, query: &str) -> Vec<FindHit> {
         index
-            .transcript_find(&CLAUDE, id, context, query)
+            .transcript_find(&CLAUDE, id, view, query)
             .unwrap()
             .unwrap()
     }
@@ -172,30 +174,37 @@ mod tests {
         let (_corpus, _data, index) = indexed_corpus();
         let markers = &expected()["markers"];
         let phrase = |key: &str| markers[key].as_str().unwrap().to_owned();
-        let only = |key: &str| find(&index, MAIN, false, &phrase(key));
+        let only = |key: &str| find(&index, MAIN, CONVERSATION, &phrase(key));
         // Only in a Bash tool output; in a thinking block, whatever its case;
         // in a command.
         assert_eq!(only("toolOutputOnly")[0].part, FindPart::Output);
-        let thinking = find(&index, MAIN, false, &phrase("thinkingOnly").to_uppercase());
+        let thinking = find(
+            &index,
+            MAIN,
+            CONVERSATION,
+            &phrase("thinkingOnly").to_uppercase(),
+        );
         assert_eq!(thinking[0].part, FindPart::Thinking);
         assert_eq!(only("commandOnly")[0].part, FindPart::Command);
         // Past the stored output's cut: the whole output is searched.
-        let large = find(&index, LARGE, false, &phrase("largeLineOnly"));
+        let large = find(&index, LARGE, CONVERSATION, &phrase("largeLineOnly"));
         assert_eq!(large.len(), 1);
         assert_eq!(large[0].part, FindPart::Output);
-        assert!(find(&index, MAIN, false, "no such phrase anywhere").is_empty());
-        assert!(find(&index, MAIN, false, "").is_empty());
+        assert!(find(&index, MAIN, CONVERSATION, "no such phrase anywhere").is_empty());
+        assert!(find(&index, MAIN, CONVERSATION, "").is_empty());
     }
 
     #[test]
     fn find_numbers_messages_as_the_transcript_pages_do() {
         let (_corpus, _data, index) = indexed_corpus();
-        for context in [false, true] {
+        for view in TranscriptView::ALL {
             let page = index
-                .transcript_page(&CLAUDE, CONTEXT, context, 0, 1_000)
+                .transcript_page(&CLAUDE, CONTEXT, view, 0, 1_000)
                 .unwrap()
                 .unwrap();
-            for hit in find(&index, CONTEXT, context, "a") {
+            let hits = find(&index, CONTEXT, view, "a");
+            assert!(!hits.is_empty());
+            for hit in hits {
                 let entry = &page.rows[hit.index as usize];
                 assert_eq!(entry.message.order, hit.order);
             }
@@ -205,13 +214,41 @@ mod tests {
     #[test]
     fn find_searches_context_only_while_it_is_shown() {
         let (_corpus, _data, index) = indexed_corpus();
-        assert!(find(&index, CONTEXT, false, "system-reminder").is_empty());
-        let shown = find(&index, CONTEXT, true, "system-reminder");
+        assert!(find(&index, CONTEXT, CONVERSATION, "system-reminder").is_empty());
+        let shown = find(
+            &index,
+            CONTEXT,
+            TranscriptView::WithContext,
+            "system-reminder",
+        );
         assert!(!shown.is_empty());
         assert!(shown.iter().all(|hit| hit.part == FindPart::Text));
         // A compaction's summary is found whether or not context is shown.
-        let summary = find(&index, CONTEXT, false, "continued from a previous");
+        let summary = find(&index, CONTEXT, CONVERSATION, "continued from a previous");
         assert_eq!(summary.len(), 1);
         assert_eq!(summary[0].part, FindPart::Summary);
+    }
+
+    #[test]
+    fn find_searches_only_the_prompts_while_only_they_are_shown() {
+        let (_corpus, _data, index) = indexed_corpus();
+        let everywhere = find(&index, MAIN, CONVERSATION, "ranking");
+        let typed = find(&index, MAIN, TranscriptView::Prompts, "ranking");
+        assert!(!typed.is_empty());
+        assert!(typed.len() < everywhere.len(), "the agent said it too");
+        assert!(typed.iter().all(|hit| hit.part == FindPart::Text));
+        // Each is one of the conversation's hits, in a message of the
+        // person's, numbered by its place among the prompts.
+        let orders = |hits: &[FindHit]| hits.iter().map(|hit| hit.order).collect::<Vec<_>>();
+        assert!(
+            orders(&typed)
+                .iter()
+                .all(|order| orders(&everywhere).contains(order))
+        );
+        assert!(typed.windows(2).all(|pair| pair[0].index < pair[1].index));
+        // Nothing the agent ran is found among them.
+        let markers = &expected()["markers"];
+        let command = markers["commandOnly"].as_str().unwrap();
+        assert!(find(&index, MAIN, TranscriptView::Prompts, command).is_empty());
     }
 }

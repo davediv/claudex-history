@@ -110,6 +110,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "search text places",
         sql: include_str!("schema/0019_search_text_places.sql"),
     },
+    Migration {
+        version: 20,
+        name: "typed messages",
+        sql: include_str!("schema/0020_typed_messages.sql"),
+    },
 ];
 
 /// The newest schema this build understands.
@@ -210,7 +215,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(migrate(&mut conn, 1_000).unwrap(), [18, 19]);
+        let later: Vec<u32> = (18..=latest_version()).collect();
+        assert_eq!(migrate(&mut conn, 1_000).unwrap(), later);
         let found: Vec<i64> = conn
             .prepare(
                 "SELECT rowid FROM message_trigram WHERE message_trigram MATCH '\"SessionMeta\"'",

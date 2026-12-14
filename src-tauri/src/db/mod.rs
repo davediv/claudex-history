@@ -50,7 +50,7 @@ pub use search::{
 pub use settings::{Settings, Theme};
 pub use subagents::SubagentSummary;
 pub use tags::{MarkCounts, SessionMarks, TAG_MAX_CHARS, TagCount, TagName};
-pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage};
+pub use transcript::{OUTPUT_CAP, SessionDetail, TranscriptEntry, TranscriptPage, TranscriptView};
 pub use usage::{
     Activity, ActivityDay, Bucket, DayRange, ModelSpend, ProjectSpend, SourceSpend, Spend,
     UsagePoint, UsageQuery, UsageStats, UsageSummary,

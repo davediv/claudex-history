@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockBackend, mockData } from "../bridge/mock";
 import { withGenerated } from "../bridge/mock-generate";
 import {
+  openSession,
   renderShell,
   searchField,
   searchFor,
@@ -75,6 +76,27 @@ describe("opening a search hit", () => {
     expect(
       nested.querySelector("[data-find-active]")!.textContent!.toLowerCase(),
     ).toBe("tamarindbeacon");
+  });
+
+  it("opens a hit in the conversation though only the prompts were shown", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await openSession(user, "Fix search ranking");
+    const only = () =>
+      within(transcript()).getByRole<HTMLInputElement>("switch", {
+        name: "Only my prompts",
+      });
+    await user.click(only());
+    await waitFor(() =>
+      expect(transcript().querySelectorAll("article")).toHaveLength(2),
+    );
+
+    // What only the agent said, in the session that is open.
+    await search(user, "CHANGELOG.md");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(activeMark()).toBeTruthy(), { timeout: 3_000 });
+    expect(activeMark()!.closest("article")!.dataset.author).toBe("agent");
+    expect(only().checked).toBe(false);
   });
 
   it("expands a rewound attempt a hit is inside", async () => {

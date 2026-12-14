@@ -332,17 +332,29 @@ fn listing_db_sessions_by_last_activity_and_by_project_uses_an_index() {
 #[test]
 fn the_library_and_transcript_queries_read_by_index_without_sorting() {
     let (_dir, index) = temp_index();
-    let shown_count = format!(
-        "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
-        transcript::shown(false)
-    );
+    let count = |view| {
+        format!(
+            "SELECT count(*) FROM messages WHERE session_id = ?1 AND {}",
+            transcript::shown(view)
+        )
+    };
+    let before = |view| format!("{} AND ord < ?2", count(view));
     for (sql, index_name) in [
         (library::rows_query(false), "sessions_by_last_active"),
         (library::rows_query(true), "sessions_by_project"),
         (library::total_query(false, false), "sessions_by_kind"),
         (library::total_query(true, false), "sessions_by_project"),
-        (transcript::shown_query(false), "messages_shown"),
-        (shown_count, "messages_shown"),
+        (
+            transcript::shown_query(TranscriptView::Conversation),
+            "messages_shown",
+        ),
+        (count(TranscriptView::Conversation), "messages_shown"),
+        (
+            transcript::shown_query(TranscriptView::Prompts),
+            "messages_typed",
+        ),
+        (count(TranscriptView::Prompts), "messages_typed"),
+        (before(TranscriptView::Prompts), "messages_typed"),
     ] {
         let plan = query_plan(&index, &sql);
         assert!(

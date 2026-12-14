@@ -124,6 +124,52 @@ describe("find within a transcript", () => {
     });
   });
 
+  it("searches the prompts alone while only they are shown", async () => {
+    const user = userEvent.setup();
+    renderTranscript(MAIN);
+    await user.type(await openFind(user), "ordering");
+    await waitFor(() => expect(count()).toMatch(/^1 of [3-9]$/));
+    await user.click(screen.getByRole("switch", { name: "Only my prompts" }));
+    await waitFor(() => expect(count()).toBe("1 of 2"));
+    await waitFor(() =>
+      expect(current()?.closest("article")?.dataset.author).toBe("person"),
+    );
+  });
+
+  it("closes when a prompt it found is shown in the conversation", async () => {
+    const user = userEvent.setup();
+    const long = generateSession(5_000);
+    renderTranscript(
+      long.row.id,
+      createMockBackend({
+        library: [long.row],
+        transcripts: { [sessionKey(long.row)]: long.transcript },
+      }),
+    );
+    const only = screen.getByRole("switch", { name: "Only my prompts" });
+    await user.click(only);
+    await user.type(await openFind(user), "turn 900:");
+    await waitFor(() => expect(count()).toBe("1 of 1"));
+    await waitFor(() => expect(current()).toBeTruthy(), { timeout: 3_000 });
+
+    await user.click(
+      within(current()!.closest("article")!).getByRole("button", {
+        name: "Show in conversation",
+      }),
+    );
+    expect(screen.queryByRole("search")).toBeNull();
+    await waitFor(
+      () => {
+        const shown = screen.queryAllByRole("article");
+        expect(shown.some((m) => m.dataset.author === "agent")).toBe(true);
+        expect(
+          shown.some((m) => m.textContent?.includes("Turn 900: run")),
+        ).toBe(true);
+      },
+      { timeout: 3_000 },
+    );
+  });
+
   it("searches context only while Show context is on", async () => {
     const user = userEvent.setup();
     renderTranscript(CONTEXT);

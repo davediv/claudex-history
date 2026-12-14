@@ -26,6 +26,7 @@ import type { SessionMarks } from "./generated/SessionMarks";
 import type { TagCount } from "./generated/TagCount";
 import type { Terminal } from "./generated/Terminal";
 import type { TranscriptEntry } from "./generated/TranscriptEntry";
+import type { TranscriptView } from "./generated/TranscriptView";
 import type { UpdateOffer } from "./generated/UpdateOffer";
 import { sameTag, TAG_MAX_CHARS, tagKey, tagName } from "../tags/names";
 import { knownSource, sourceName } from "../ui/sources";
@@ -218,11 +219,12 @@ function tagOrThrow(command: Command, raw: string): string {
 }
 
 /**
- * Whether a transcript shows `message`, with `context` or without: never a
- * turn boundary; without context, only the person's and the agent's
- * messages and the markers between them.
+ * Whether a transcript shows `message` in `view`: never a turn boundary;
+ * without context, only the person's and the agent's messages and the
+ * markers between them; as prompts, only what the person typed.
  */
-function shows(context: boolean, message: Message): boolean {
+function shows(view: TranscriptView, message: Message): boolean {
+  if (view === "prompts") return message.author === "person";
   const kind = message.kind;
   if (
     kind.type === "marker" &&
@@ -230,7 +232,11 @@ function shows(context: boolean, message: Message): boolean {
   ) {
     return false;
   }
-  return context || message.author !== "context" || kind.type === "marker";
+  return (
+    view === "withContext" ||
+    message.author !== "context" ||
+    kind.type === "marker"
+  );
 }
 
 /** `message` as a transcript page carries it: its tool output capped. */
@@ -750,9 +756,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       });
     },
 
-    async transcriptPage(source, id, context, offset, limit) {
+    async transcriptPage(source, id, view, offset, limit) {
       const shown = transcriptOf("transcriptPage", source, id).filter(
-        (message) => shows(context, message),
+        (message) => shows(view, message),
       );
       return respond("transcriptPage", {
         rows: page(shown, offset, limit).map(entry),
@@ -769,10 +775,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       );
     },
 
-    async transcriptFind(source, id, context, query) {
+    async transcriptFind(source, id, view, query) {
       const needle = query.toLowerCase();
       const shown = transcriptOf("transcriptFind", source, id).filter(
-        (message) => shows(context, message),
+        (message) => shows(view, message),
       );
       return respond(
         "transcriptFind",
@@ -790,9 +796,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       );
     },
 
-    async transcriptPosition(source, id, context, order) {
+    async transcriptPosition(source, id, view, order) {
       const shown = transcriptOf("transcriptPosition", source, id).filter(
-        (message) => shows(context, message),
+        (message) => shows(view, message),
       );
       return respond(
         "transcriptPosition",

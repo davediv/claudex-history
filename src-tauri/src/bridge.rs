@@ -17,8 +17,8 @@ use crate::db::{
     Activity, ChipFilters, DayRange, DbError, ExcludedProject, FindHit, FindPart, Index, Library,
     MarkCounts, ProjectList, ProjectTimeline, RemovedSession, SearchGroup, SearchHit, SearchQuery,
     SearchResults, SessionDetail, SessionFilter, SessionMarks, SessionPage, Settings, StoreOrigin,
-    StoredSession, SubagentSummary, SuggestKind, TagName, Theme, TranscriptPage, UsageQuery,
-    UsageStats,
+    StoredSession, SubagentSummary, SuggestKind, TagName, Theme, TranscriptPage, TranscriptView,
+    UsageQuery, UsageStats,
 };
 use crate::export::{self, ExportOptions, SessionMarkdown};
 use crate::indexer::stores::{self, FolderReport, Retention};
@@ -195,21 +195,21 @@ pub fn session_detail(
 }
 
 /// A page of the transcript of the session `id` from `source`: up to
-/// `limit` (at most [`MAX_PAGE`]) of the messages it shows, with `context`
-/// or without (D-77), in recorded order, from `offset` on, and how many it
-/// shows in all. Tool output is cut to a size cap (D-79), so a page of a
-/// 30 MB session arrives at once (NFR-03).
+/// `limit` (at most [`MAX_PAGE`]) of the messages `view` shows, with context
+/// or without it (D-77) or only the person's prompts, in recorded order,
+/// from `offset` on, and how many it shows in all. Tool output is cut to a
+/// size cap (D-79), so a page of a 30 MB session arrives at once (NFR-03).
 #[tauri::command(async)]
 pub fn transcript_page(
     library: State<'_, Library>,
     source: Source,
     id: String,
-    context: bool,
+    view: TranscriptView,
     offset: u32,
     limit: u32,
 ) -> CommandResult<TranscriptPage> {
     library
-        .read(|index| index.transcript_page(&source, &id, context, offset, limit.min(MAX_PAGE)))?
+        .read(|index| index.transcript_page(&source, &id, view, offset, limit.min(MAX_PAGE)))?
         .ok_or_else(not_indexed)
 }
 
@@ -255,18 +255,18 @@ pub fn subagents(
 }
 
 /// Every place `query` occurs, ignoring case, in the transcript of the
-/// session `id` from `source`, shown with `context` or without: each message
-/// part it occurs in, collapsed or off screen, and how often (US-13).
+/// session `id` from `source` as `view` shows it: each message part it
+/// occurs in, collapsed or off screen, and how often (US-13).
 #[tauri::command(async)]
 pub fn transcript_find(
     library: State<'_, Library>,
     source: Source,
     id: String,
-    context: bool,
+    view: TranscriptView,
     query: String,
 ) -> CommandResult<Vec<FindHit>> {
     library
-        .read(|index| index.transcript_find(&source, &id, context, &query))?
+        .read(|index| index.transcript_find(&source, &id, view, &query))?
         .ok_or_else(not_indexed)
 }
 
@@ -1195,18 +1195,18 @@ pub fn apply_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
 }
 
 /// Where the message at `order` in the session `id` from `source` is among
-/// those its transcript shows, with `context` or without: how many come
-/// before it, so a search hit opens on it (US-15).
+/// those its transcript shows in `view`: how many come before it, so a
+/// search hit opens on it (US-15), and a change of view keeps its place.
 #[tauri::command(async)]
 pub fn transcript_position(
     library: State<'_, Library>,
     source: Source,
     id: String,
-    context: bool,
+    view: TranscriptView,
     order: u64,
 ) -> CommandResult<u32> {
     library
-        .read(|index| index.transcript_position(&source, &id, context, order))?
+        .read(|index| index.transcript_position(&source, &id, view, order))?
         .ok_or_else(not_indexed)
 }
 
@@ -1415,9 +1415,13 @@ mod tests {
         let id = || "c1a0de00-0000-4000-8000-000000000001".to_owned();
         let detail = session_detail(app.state::<Library>(), source(), id()).unwrap();
         assert_eq!(detail.title.as_deref(), Some("Fix search ranking"));
-        let page = transcript_page(app.state::<Library>(), source(), id(), false, 0, 5).unwrap();
-        assert_eq!((page.rows.len(), page.total), (5, 14));
-        let missing = transcript_page(app.state::<Library>(), source(), "nope".into(), false, 0, 5);
+        let page = |view, id| transcript_page(app.state::<Library>(), source(), id, view, 0, 5);
+        let shown = page(TranscriptView::Conversation, id()).unwrap();
+        assert_eq!((shown.rows.len(), shown.total), (5, 14));
+        let prompts = page(TranscriptView::Prompts, id()).unwrap();
+        assert_eq!(prompts.rows.len() as u32, prompts.total);
+        assert!(prompts.total > 0 && prompts.total < shown.total);
+        let missing = page(TranscriptView::Conversation, "nope".into());
         assert_eq!(
             missing.unwrap_err().message,
             "This session is not in the library."

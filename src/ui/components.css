@@ -163,6 +163,12 @@ button.chip {
   cursor: pointer;
 }
 
+/* A switch that cannot be changed now. */
+.switch:has(:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .state-mark {
   display: inline-block;
   padding: 0 var(--space-1);

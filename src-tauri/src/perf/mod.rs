@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
-use crate::db::{ChipFilters, Index, SearchOrder, SearchQuery, SessionFilter};
+use crate::db::{ChipFilters, Index, SearchOrder, SearchQuery, SessionFilter, TranscriptView};
 use crate::indexer::stores::{self, Environment, Store};
 use crate::indexer::watch::{self, WatchConfig};
 use crate::indexer::{IndexStatus, Indexing};
@@ -525,7 +525,7 @@ fn first_content(data: &Path, source: &Source, id: &str) -> f64 {
         .expect("its header")
         .expect("an indexed session");
     let page = index
-        .transcript_page(source, id, false, 0, 50)
+        .transcript_page(source, id, TranscriptView::Conversation, 0, 50)
         .expect("its first page")
         .expect("an indexed session");
     assert!(!page.rows.is_empty(), "the transcript shows messages");

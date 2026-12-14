@@ -491,6 +491,133 @@ describe("a transcript's chips", () => {
   });
 });
 
+describe("a transcript's prompts", () => {
+  function promptsSwitch(): HTMLInputElement {
+    return screen.getByRole("switch", { name: "Only my prompts" });
+  }
+
+  /** A generated session of `count` messages, a prompt every fourth. */
+  function renderGenerated(count: number) {
+    const long = generateSession(count);
+    renderTranscript(
+      long.row.id,
+      createMockBackend({
+        library: [long.row],
+        transcripts: { [sessionKey(long.row)]: long.transcript },
+      }),
+    );
+  }
+
+  /** The turns the messages on the page say they belong to, in order. */
+  function turns(): number[] {
+    return messages().flatMap((message) => {
+      const turn = /Turn (\d+):/.exec(message.textContent ?? "");
+      return turn ? [Number(turn[1])] : [];
+    });
+  }
+
+  it("are shown alone on request, each named, and the conversation again after", async () => {
+    renderTranscript(MAIN);
+    expect(await untilShown()).toHaveLength(14);
+    expect(promptsSwitch().checked).toBe(false);
+
+    await userEvent.click(promptsSwitch());
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    for (const message of messages()) {
+      expect(message.dataset.author).toBe("person");
+      expect(
+        within(message).getByRole("heading", { name: "You" }),
+      ).toBeTruthy();
+    }
+    expect(messages()[1].textContent).toContain("Keep the old ordering");
+    // Nothing injected is a prompt: its switch waits.
+    const context = screen.getByRole("switch", { name: "Show context" });
+    expect((context as HTMLInputElement).disabled).toBe(true);
+
+    await userEvent.click(promptsSwitch());
+    await waitFor(() => expect(messages()).toHaveLength(14));
+    expect((context as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("say so when the person typed nothing in the session", async () => {
+    const session = generateSession(8);
+    renderTranscript(
+      session.row.id,
+      createMockBackend({
+        library: [session.row],
+        transcripts: {
+          [sessionKey(session.row)]: session.transcript.filter(
+            (message) => message.author !== "person",
+          ),
+        },
+      }),
+    );
+    await untilShown();
+    await userEvent.click(promptsSwitch());
+    expect(await screen.findByText("No prompts")).toBeTruthy();
+    expect(messages()).toHaveLength(0);
+  });
+
+  it("open on the prompt a reply answers, and the conversation on that prompt again", async () => {
+    renderGenerated(5_000);
+    await untilShown();
+    // Far into the conversation: its prompts are every fourth message.
+    fireEvent.scroll(screen.getByLabelText("Messages"), {
+      target: { scrollTop: 60 * 2_002 },
+    });
+    await waitFor(() => expect(Math.min(...turns())).toBeGreaterThan(100));
+    const [above] = turns();
+
+    await userEvent.click(promptsSwitch());
+    await waitFor(() =>
+      expect(messages().every((m) => m.dataset.author === "person")).toBe(true),
+    );
+    await waitFor(() => expect(turns()).toContain(above + 1), {
+      timeout: 3_000,
+    });
+    expect(turns()).not.toContain(0);
+
+    await userEvent.click(promptsSwitch());
+    await waitFor(
+      () =>
+        expect(messages().some((m) => m.dataset.author === "agent")).toBe(true),
+      { timeout: 3_000 },
+    );
+    await waitFor(() => expect(turns()).toContain(above + 1), {
+      timeout: 3_000,
+    });
+    expect(turns()).not.toContain(0);
+  });
+
+  it("each show themselves in the conversation around them", async () => {
+    renderGenerated(5_000);
+    await untilShown();
+    expect(
+      screen.queryByRole("button", { name: "Show in conversation" }),
+    ).toBeNull();
+    await userEvent.click(promptsSwitch());
+    const prompt = (
+      await screen.findByText("Turn 12: run the ranking tests")
+    ).closest("article")!;
+
+    await userEvent.click(
+      within(prompt).getByRole("button", { name: "Show in conversation" }),
+    );
+    expect(promptsSwitch().checked).toBe(false);
+    await waitFor(
+      () => {
+        expect(messages().some((m) => m.dataset.author === "agent")).toBe(true);
+        expect(turns()).toContain(12);
+      },
+      { timeout: 3_000 },
+    );
+    expect(turns()).not.toContain(0);
+    expect(
+      screen.queryByRole("button", { name: "Show in conversation" }),
+    ).toBeNull();
+  });
+});
+
 describe("a transcript's context", () => {
   async function showContext() {
     await userEvent.click(screen.getByRole("switch", { name: "Show context" }));

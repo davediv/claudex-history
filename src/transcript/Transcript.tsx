@@ -51,6 +51,7 @@ import {
 } from "./target";
 import { recordLabel } from "./tools";
 import { useFind } from "./useFind";
+import { loadPromptsOnly, savePromptsOnly } from "./view";
 import "./transcript.css";
 
 /** The messages fetched in one call. */
@@ -90,8 +91,12 @@ export function Transcript({
   const detailRevision = useRevision(headerRevision);
   // Injected text stays hidden until asked for (D-77).
   const [context, setContext] = useState(false);
-  // The person's prompts alone, without the agent's replies and tool calls.
-  const [promptsOnly, setPromptsOnly] = useState(false);
+  // The person's prompts alone, without the agent's replies and tool calls:
+  // as the switch was last left, in whichever session, unless a search hit
+  // opens this one.
+  const [promptsOnly, setPromptsOnly] = useState(
+    () => !target && loadPromptsOnly(),
+  );
   const view = viewOf(context, promptsOnly);
   // A change of view keeps the reader's place: the message to land on.
   const [place, setPlace] = useState<{ order: number } | null>(null);
@@ -270,6 +275,9 @@ export function Transcript({
         onPromptsOnlyChange={(only) => {
           keepPlace();
           setPromptsOnly(only);
+          // Only the switch is remembered: a search hit or Show in
+          // conversation leaves the prompts for this session alone.
+          savePromptsOnly(only);
         }}
         allOpen={chips.allOpen}
         onSetAll={chips.setAll}

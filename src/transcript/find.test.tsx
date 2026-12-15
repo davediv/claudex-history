@@ -10,7 +10,11 @@ import { renderOn, stubTranscriptLayout } from "../test/shell";
 import { splitAtMatches } from "./find";
 import { Transcript } from "./Transcript";
 
-beforeEach(() => stubTranscriptLayout());
+beforeEach(() => {
+  // The prompts switch is remembered between sessions.
+  localStorage.clear();
+  stubTranscriptLayout();
+});
 
 afterEach(() => {
   cleanup();

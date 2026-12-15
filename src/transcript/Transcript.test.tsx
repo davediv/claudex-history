@@ -18,7 +18,11 @@ import { Transcript } from "./Transcript";
 const VIEWPORT = 800;
 let viewport = VIEWPORT;
 
-beforeEach(() => stubTranscriptLayout({ viewport: () => viewport }));
+beforeEach(() => {
+  // The prompts switch is remembered between sessions.
+  localStorage.clear();
+  stubTranscriptLayout({ viewport: () => viewport });
+});
 
 afterEach(() => {
   cleanup();
@@ -615,6 +619,48 @@ describe("a transcript's prompts", () => {
     expect(
       screen.queryByRole("button", { name: "Show in conversation" }),
     ).toBeNull();
+  });
+
+  it("stay the only messages shown in the next session opened, until switched off", async () => {
+    renderTranscript(MAIN);
+    await untilShown();
+    await userEvent.click(promptsSwitch());
+    await waitFor(() => expect(messages()).toHaveLength(2));
+
+    // Another session opens as the switch was left.
+    cleanup();
+    renderTranscript(CODEX_MAIN, createMockBackend(), "codex");
+    expect(promptsSwitch().checked).toBe(true);
+    expect(await untilShown()).toHaveLength(2);
+    expect(messages().every((m) => m.dataset.author === "person")).toBe(true);
+
+    await userEvent.click(promptsSwitch());
+    await waitFor(() =>
+      expect(messages().some((m) => m.dataset.author === "agent")).toBe(true),
+    );
+    cleanup();
+    renderTranscript(MAIN);
+    expect(promptsSwitch().checked).toBe(false);
+    expect(await untilShown()).toHaveLength(14);
+  });
+
+  it("stay chosen for the next session after one is shown in the conversation", async () => {
+    renderTranscript(MAIN);
+    await untilShown();
+    await userEvent.click(promptsSwitch());
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    await userEvent.click(
+      within(messages()[1]).getByRole("button", {
+        name: "Show in conversation",
+      }),
+    );
+    expect(promptsSwitch().checked).toBe(false);
+
+    cleanup();
+    renderTranscript(CONTEXT);
+    expect(promptsSwitch().checked).toBe(true);
+    await untilShown();
+    expect(messages().every((m) => m.dataset.author === "person")).toBe(true);
   });
 });
 

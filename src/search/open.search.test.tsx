@@ -99,6 +99,35 @@ describe("opening a search hit", () => {
     expect(only().checked).toBe(false);
   });
 
+  it("opens a hit in another session in the conversation though the prompts alone were last chosen, and keeps that choice", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await openSession(user, "Fix search ranking");
+    const only = () =>
+      within(transcript()).getByRole<HTMLInputElement>("switch", {
+        name: "Only my prompts",
+      });
+    await user.click(only());
+    await waitFor(() =>
+      expect(transcript().querySelectorAll("article")).toHaveLength(2),
+    );
+
+    // What only the agent said, in a session that is not open.
+    await search(user, "outline");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(activeMark()).toBeTruthy(), { timeout: 3_000 });
+    expect(activeMark()!.closest("article")!.dataset.author).toBe("agent");
+    expect(only().checked).toBe(false);
+
+    // The next session opened from the list shows the prompts alone again.
+    await user.click(searchField());
+    await user.keyboard("{Escape}");
+    await openSession(user, "Tune search ranking");
+    expect(only().checked).toBe(true);
+    const shown = [...transcript().querySelectorAll("article")];
+    expect(shown.every((m) => m.dataset.author === "person")).toBe(true);
+  });
+
   it("expands a rewound attempt a hit is inside", async () => {
     const user = userEvent.setup();
     renderShell();
